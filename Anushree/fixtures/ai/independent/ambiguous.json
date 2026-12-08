@@ -1,0 +1,362 @@
+[
+  {
+    "id": "am-001",
+    "topic": "am-001",
+    "requirement": "The site must be modern and user friendly.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "Two subjective adjectives with no measure.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-002",
+    "topic": "performance",
+    "requirement": "Pages should load quickly.",
+    "category": "Performance",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "quickly is unmeasurable and no target is given.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-003",
+    "topic": "am-003",
+    "requirement": "The system must handle many users.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "relative_quantity"
+    ],
+    "explanation": "many is a quantity without a number.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-004",
+    "topic": "am-004",
+    "requirement": "The checkout must support several payment methods.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "relative_quantity"
+    ],
+    "explanation": "several is unbounded.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-005",
+    "topic": "am-005",
+    "requirement": "Reports are generated as needed.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "as needed defers the trigger indefinitely.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-006",
+    "topic": "am-006",
+    "requirement": "The checkout should be easy to use.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "easy is subjective.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-007",
+    "topic": "am-007",
+    "requirement": "Permissions must be configurable.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "unnamed_role"
+    ],
+    "explanation": "permission wording with no role named.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-008",
+    "topic": "am-008",
+    "requirement": "Access must be restricted to the right people.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "unnamed_role"
+    ],
+    "explanation": "no role is named for the restriction.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-009",
+    "topic": "am-009",
+    "requirement": "The dashboard must display the total.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "missing_error_handling"
+    ],
+    "explanation": "no empty or failure behaviour is described.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-010",
+    "topic": "am-010",
+    "requirement": "The catalogue must list products.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "missing_error_handling"
+    ],
+    "explanation": "nothing said about no results or invalid input.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-011",
+    "topic": "availability",
+    "requirement": "Uptime must be high.",
+    "category": "Non-functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "high has no number.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-012",
+    "topic": "scalability",
+    "requirement": "The system must be scalable.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "scalable names no limit.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-013",
+    "topic": "am-013",
+    "requirement": "Data must be stored securely.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "missing_error_handling"
+    ],
+    "explanation": "no failure or edge behaviour stated.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-014",
+    "topic": "performance",
+    "requirement": "The API must respond fast.",
+    "category": "Performance",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "fast without a budget.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-015",
+    "topic": "am-015",
+    "requirement": "Notifications should be sent promptly.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "missing_error_handling"
+    ],
+    "explanation": "no behaviour for missing or invalid input.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "am-016",
+    "topic": "am-016",
+    "requirement": "The website must look professional.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "professional is subjective.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-017",
+    "topic": "deadline",
+    "requirement": "The deadline should be ASAP.",
+    "category": "Deadline",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "ASAP is not a date.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-018",
+    "topic": "availability",
+    "requirement": "The system must be reliable.",
+    "category": "Non-functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "reliable has no target.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-019",
+    "topic": "am-019",
+    "requirement": "There must be a search feature.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "missing_error_handling"
+    ],
+    "explanation": "no behaviour described at all beyond existence.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-020",
+    "topic": "am-020",
+    "requirement": "Users must be able to recover their password.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "missing_error_handling"
+    ],
+    "explanation": "no expiry or failure behaviour.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-021",
+    "topic": "am-021",
+    "requirement": "The admin panel must be intuitive.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "intuitive is subjective.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-022",
+    "topic": "performance",
+    "requirement": "Load time must be acceptable.",
+    "category": "Performance",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "acceptable is not measurable.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-023",
+    "topic": "am-023",
+    "requirement": "The site must have lots of products.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "relative_quantity"
+    ],
+    "explanation": "lots of is unbounded.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-024",
+    "topic": "am-024",
+    "requirement": "Most pages should be cached.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "relative_quantity"
+    ],
+    "explanation": "most is not a number.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-025",
+    "topic": "storage",
+    "requirement": "Storage must be sufficient.",
+    "category": "Storage",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "missing_numeric_target"
+    ],
+    "explanation": "storage with no capacity target.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-026",
+    "topic": "am-026",
+    "requirement": "The footer must be clean and minimal.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "clean and minimal are subjective.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-027",
+    "topic": "am-027",
+    "requirement": "We need various integrations.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "various names nothing specific.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-028",
+    "topic": "am-028",
+    "requirement": "The app must support as many devices as possible.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "relative_quantity"
+    ],
+    "explanation": "as many as possible is unbounded.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "am-029",
+    "topic": "performance",
+    "requirement": "Performance must be excellent.",
+    "category": "Performance",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "excellent has no target.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "am-030",
+    "topic": "am-030",
+    "requirement": "The search must be better than the old site.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "better is a comparison without a criterion.",
+    "difficulty": "medium"
+  }
+]

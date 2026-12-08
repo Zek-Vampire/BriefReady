@@ -1,0 +1,784 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Copy as CopyIcon,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import {
+  apiV1,
+  apiUpload,
+  Project,
+  SegmentPage,
+  SourceDetail,
+  SourceEvidence,
+  SourceListing,
+  SourceSegment,
+  SourceText,
+  SourceVersionView,
+} from "../Anushree/compiler";
+import { Badge, Empty } from "./Controls";
+import "./sources.css";
+
+const ACCEPT = ".pdf,.docx,.txt,.md,.markdown,.xlsx,.csv";
+const EXTENSIONS = ["pdf", "docx", "txt", "md", "xlsx", "csv"];
+
+function bytes(size: number) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function when(iso: string) {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+
+function locatorLabel(segment: SourceSegment) {
+  const at = segment.locator || {};
+  if (typeof at.page === "number") return `Page ${at.page}`;
+  if (typeof at.cell === "string") return `${at.sheet ?? "sheet"} · ${at.cell}`;
+  if (typeof at.sheet === "string") return `${at.sheet} · row ${at.row ?? "?"}`;
+  if (typeof at.paragraph === "number")
+    return `¶ ${at.paragraph}${at.style ? ` · ${at.style}` : ""}`;
+  if (typeof at.line === "number")
+    return at.lines > 1 ? `Lines ${at.line}–${at.line + at.lines - 1}` : `Line ${at.line}`;
+  return segment.kind;
+}
+
+function quoteOf(segment: SourceSegment) {
+  return segment.text.length > 2000 ? segment.text.slice(0, 2000) : segment.text;
+}
+
+export function Sources({ token, project }: { token: string; project: Project }) {
+  const [listing, setListing] = useState<SourceListing | null>(null);
+  const [detail, setDetail] = useState<SourceDetail | null>(null);
+  const [selected, setSelected] = useState("");
+  const [versionId, setVersionId] = useState("");
+  const [segments, setSegments] = useState<SegmentPage | null>(null);
+  const [text, setText] = useState<SourceText | null>(null);
+  const [pane, setPane] = useState<"segments" | "text">("segments");
+  const [kind, setKind] = useState("");
+  const [pageNo, setPageNo] = useState<number | null>(null);
+  const [sheet, setSheet] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [drag, setDrag] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [verified, setVerified] = useState<SourceEvidence | null>(null);
+  const [checking, setChecking] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const root = `/projects/${encodeURIComponent(token)}/sources`;
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      setListing(await apiV1(root));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the source library.");
+    }
+  }, [root]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!selected) {
+      setDetail(null);
+      setSegments(null);
+      setText(null);
+      return;
+    }
+    let live = true;
+    apiV1(`${root}/${encodeURIComponent(selected)}`)
+      .then((value: SourceDetail) => {
+        if (!live) return;
+        setDetail(value);
+        const current =
+          value.source.current_version_id ||
+          value.versions[value.versions.length - 1]?.id ||
+          "";
+        setVersionId((previous) =>
+          value.versions.some((v) => v.id === previous) ? previous : current,
+        );
+      })
+      .catch((e) => {
+        if (live) setError(e instanceof Error ? e.message : "Could not load this source.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [root, selected]);
+
+  useEffect(() => {
+    setKind("");
+    setPageNo(null);
+    setSheet("");
+    setOffset(0);
+    setText(null);
+    setSegments(null);
+    setVerified(null);
+    setError("");
+  }, [versionId]);
+
+  useEffect(() => {
+    if (!selected || !versionId || pane !== "segments") return;
+    // A version that did not extract has no segments. Asking for them would surface a 409 as a
+    // page error instead of the failure state the reviewer needs to see.
+    const active = detail?.versions.find((item) => item.id === versionId);
+    if (!active || active.status !== "extracted") {
+      setSegments(null);
+      return;
+    }
+    let live = true;
+    const query = new URLSearchParams({ limit: "50", offset: String(offset) });
+    if (kind) query.set("kind", kind);
+    if (pageNo !== null) query.set("page", String(pageNo));
+    if (sheet) query.set("sheet", sheet);
+    apiV1(
+      `${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(versionId)}/segments?${query}`,
+    )
+      .then((value: SegmentPage) => {
+        if (live) setSegments(value);
+      })
+      .catch((e) => {
+        if (live) setError(e instanceof Error ? e.message : "Could not load segments.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [root, selected, versionId, pane, kind, pageNo, sheet, offset, detail]);
+
+  useEffect(() => {
+    if (!selected || !versionId || pane !== "text" || text) return;
+    const active = detail?.versions.find((item) => item.id === versionId);
+    if (!active || active.status !== "extracted") return;
+    let live = true;
+    setLoading(true);
+    apiV1(`${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(versionId)}/text`)
+      .then((value: SourceText) => {
+        if (live) setText(value);
+      })
+      .catch((e) => {
+        if (live) setError(e instanceof Error ? e.message : "Could not load the extracted text.");
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [root, selected, versionId, pane, text]);
+
+  const version: SourceVersionView | null =
+    detail?.versions.find((v) => v.id === versionId) ||
+    detail?.source.current ||
+    null;
+  const extraction = version?.extraction || null;
+  const meta = extraction?.meta || {};
+  const sheets: { name: string; state: string; rows: number; filled_cells: number }[] =
+    Array.isArray(meta.sheets) ? meta.sheets : [];
+  const pageCount = typeof meta.pages === "number" ? meta.pages : 0;
+
+  async function send(file: File, versionOf?: string) {
+    setError("");
+    setNotice("");
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    if (!EXTENSIONS.includes(ext)) {
+      setError(`.${ext || "?"} is not supported. Use ${ACCEPT.replaceAll(",", ", ")}.`);
+      return;
+    }
+    if (file.size > (listing?.limits?.upload_bytes ?? 10 * 1024 * 1024)) {
+      setError(`That file is ${bytes(file.size)}; the limit is 10 MiB.`);
+      return;
+    }
+    setUploading(true);
+    setProgress(0);
+    try {
+      const body = await apiUpload(
+        root,
+        file,
+        versionOf ? { version_of: versionOf } : {},
+        setProgress,
+      );
+      setNotice(body.reused ? body.message : `${file.name} uploaded and extracted.`);
+      await load();
+      setSelected(body.source.id);
+      setVersionId(body.version.id);
+      setPageNo(null);
+      setSheet("");
+      setOffset(0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+      setProgress(null);
+    }
+  }
+
+  async function retry() {
+    if (!version) return;
+    setError("");
+    setNotice("");
+    try {
+      await apiV1(
+        `${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(version.id)}/retry`,
+        "POST",
+        {},
+      );
+      const fresh: SourceDetail = await apiV1(`${root}/${encodeURIComponent(selected)}`);
+      setDetail(fresh);
+      setText(null);
+      setSegments(null);
+      setNotice("Extraction re-run finished. Status reflects the latest attempt.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Retry failed.");
+    }
+  }
+
+  async function remove() {
+    if (!detail) return;
+    const count = detail.source.version_count;
+    if (
+      !window.confirm(
+        `Remove "${detail.source.label}" and its ${count} version${count === 1 ? "" : "s"} from this project?\n\nThe document is kept on disk so citations that already exist still resolve.`,
+      )
+    )
+      return;
+    setError("");
+    try {
+      const body = await apiV1(
+        `${root}/${encodeURIComponent(detail.source.id)}/remove`,
+        "POST",
+        { revision: project.revision },
+      );
+      setNotice(body.note || "Source removed.");
+      setSelected("");
+      setDetail(null);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not remove the source.");
+    }
+  }
+
+  async function verify(segment: SourceSegment) {
+    if (!version) return;
+    setChecking(segment.id);
+    setVerified(null);
+    try {
+      const body = await apiV1(
+        `${root}/${encodeURIComponent(selected)}/evidence`,
+        "POST",
+        { version_id: version.id, quote: quoteOf(segment), segment_id: segment.id },
+      );
+      setVerified(body.evidence);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not verify the citation.");
+    } finally {
+      setChecking("");
+    }
+  }
+
+  const shown = segments?.segments || [];
+  const total = segments?.total ?? 0;
+
+  return (
+    <section className="src">
+      <div className="src-head">
+        <div>
+          <h2>Source library</h2>
+          <p className="sub">
+            Every document is stored as uploaded, checked by SHA-256, and extracted on this
+            server. Nothing is sent to an AI provider.
+          </p>
+        </div>
+        <button className="src-refresh" onClick={() => void load()} aria-label="Refresh sources">
+          <RefreshCw size={15} /> Refresh
+        </button>
+      </div>
+
+      {error && (
+        <p className="alert" role="alert">
+          {error}
+        </p>
+      )}
+      <p className="src-notice" role="status" aria-live="polite">
+        {uploading && progress !== null
+          ? `Uploading… ${progress}%`
+          : uploading
+            ? "Uploading…"
+            : notice}
+      </p>
+
+      <div
+        className={"src-drop" + (drag ? " over" : "")}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDrag(true);
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDrag(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file) void send(file);
+        }}
+      >
+        <UploadCloud size={26} aria-hidden="true" />
+        <div>
+          <strong>Drop a brief here, or choose a file</strong>
+          <p>
+            {EXTENSIONS.map((ext) => `.${ext}`).join(" · ")} — up to 10 MiB. Processing happens
+            immediately; there is no queue.
+          </p>
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          accept={ACCEPT}
+          className="src-file"
+          aria-label="Choose a document to upload"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void send(file);
+            e.target.value = "";
+          }}
+        />
+        <button
+          className="primary"
+          disabled={uploading}
+          onClick={() => fileInput.current?.click()}
+        >
+          {uploading ? "Uploading…" : "Choose file"}
+        </button>
+        {uploading && progress !== null && (
+          <progress className="src-progress" value={progress} max={100} aria-label="Upload progress" />
+        )}
+      </div>
+
+      <details className="src-original">
+        <summary>
+          <FileText size={15} /> Original request text · not a versioned file
+        </summary>
+        <p className="sub">
+          This is the text typed when the project was created. It is what existing requirements
+          and evidence already cite; it has no checksum or version history, and uploads do not
+          modify it.
+        </p>
+        <pre className="src-original-body">{project.source}</pre>
+      </details>
+
+      {!listing ? (
+        <p role="status">Loading the source library…</p>
+      ) : listing.sources.length === 0 ? (
+        <Empty>
+          No documents yet. This project still uses its original request text. Upload a brief,
+          specification, plan or spreadsheet to attach the source it came from.
+        </Empty>
+      ) : (
+        <div className="tablewrap">
+          <table>
+            <caption>
+              {listing.total} document{listing.total === 1 ? "" : "s"} in this project
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Document</th>
+                <th scope="col">Format</th>
+                <th scope="col">Size</th>
+                <th scope="col">Version</th>
+                <th scope="col">Status</th>
+                <th scope="col">Extraction</th>
+                <th scope="col">Uploaded</th>
+              </tr>
+            </thead>
+            <tbody>
+              {listing.sources.map((source) => {
+                const current = source.current;
+                return (
+                  <tr
+                    key={source.id}
+                    className={source.id === selected ? "selected" : ""}
+                    onClick={() => {
+                      setSelected(source.id);
+                      setOffset(0);
+                    }}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelected(source.id);
+                        setOffset(0);
+                      }
+                    }}
+                    aria-selected={source.id === selected}
+                  >
+                    <td>
+                      <button
+                        className="src-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelected(source.id);
+                          setOffset(0);
+                        }}
+                      >
+                        {source.label}
+                      </button>
+                    </td>
+                    <td>{(current?.ext || "").toUpperCase()}</td>
+                    <td>{current ? bytes(current.size) : "—"}</td>
+                    <td>v{current?.version ?? source.version_count}</td>
+                    <td>
+                      <Badge>{current?.status || "unknown"}</Badge>
+                    </td>
+                    <td>
+                      {current?.extraction ? (
+                        <>
+                          <Badge>{current.extraction.status}</Badge>{" "}
+                          {current.extraction.char_count.toLocaleString()} chars
+                        </>
+                      ) : current?.error ? (
+                        <span className="src-bad">{current.error.code}</span>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>{current ? when(current.uploaded) : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {detail && version && (
+        <div className="src-detail">
+          <div className="src-detail-head">
+            <div>
+              <h3>
+                {detail.source.label}{" "}
+                <small>
+                  v{version.version} of {detail.source.version_count}
+                </small>
+              </h3>
+              <p className="sub">
+                {version.filename} · {(version.ext || "").toUpperCase()} ·{" "}
+                {version.mime} · {bytes(version.size)} · uploaded {when(version.uploaded)}
+              </p>
+              <p className="src-hash">
+                SHA-256 <code>{version.sha256.slice(0, 16)}…</code>
+              </p>
+            </div>
+            <div className="src-actions">
+              <button onClick={() => void retry()}>
+                <RefreshCw size={14} /> Re-run extraction
+              </button>
+              <button className="src-danger" onClick={() => void remove()}>
+                <Trash2 size={14} /> Remove source
+              </button>
+            </div>
+          </div>
+
+          {version.error && (
+            <p className="alert" role="alert">
+              <strong>{version.error.code}</strong> — {version.error.message}
+            </p>
+          )}
+
+          {extraction && extraction.warnings.length > 0 && (
+            <div className="src-warnings">
+              <h4>
+                <AlertTriangle size={15} /> Extraction warnings ({extraction.warnings.length})
+              </h4>
+              <ul>
+                {extraction.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="src-columns">
+            <div>
+              <h4>Versions</h4>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Version</th>
+                    <th scope="col">File</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Uploaded</th>
+                    <th scope="col">View</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.versions.map((item) => (
+                    <tr key={item.id} className={item.id === version.id ? "selected" : ""}>
+                      <td>
+                        v{item.version}
+                        {item.id === detail.source.current_version_id ? " · current" : ""}
+                      </td>
+                      <td>{item.filename}</td>
+                      <td>
+                        <Badge>{item.status}</Badge>
+                      </td>
+                      <td>{when(item.uploaded)}</td>
+                      <td>
+                        <button className="src-link" onClick={() => setVersionId(item.id)}>
+                          Inspect
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <h4>Processing trail</h4>
+              <ul className="src-events">
+                {detail.events.slice(0, 8).map((event) => (
+                  <li key={event.id}>
+                    <strong>{event.label}</strong>
+                    <span>{when(event.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          {version.status !== "extracted" ? (
+            <div className="src-failed">
+              <h4>
+                <AlertTriangle size={15} /> Extraction did not complete
+              </h4>
+              <p>
+                {version.error?.message ||
+                  "This version has no usable extraction, so there is nothing to cite."}
+              </p>
+              <button onClick={() => void retry()}>
+                <RefreshCw size={14} /> Re-run extraction
+              </button>
+            </div>
+          ) : (
+          <div className="src-preview">
+            <div className="src-tabs" role="tablist" aria-label="Extraction preview">
+              <button
+                role="tab"
+                aria-selected={pane === "segments"}
+                className={pane === "segments" ? "active" : ""}
+                onClick={() => setPane("segments")}
+              >
+                Segments ({segments ? segments.all_total.toLocaleString() : "…"})
+              </button>
+              <button
+                role="tab"
+                aria-selected={pane === "text"}
+                className={pane === "text" ? "active" : ""}
+                onClick={() => setPane("text")}
+              >
+                Full text
+              </button>
+            </div>
+
+            {pane === "segments" ? (
+              <>
+                <div className="src-filters">
+                  {pageCount > 1 && (
+                    <label className="src-field">
+                      <span>Page</span>
+                      <select
+                        value={pageNo ?? ""}
+                        onChange={(e) => {
+                          setPageNo(e.target.value ? Number(e.target.value) : null);
+                          setOffset(0);
+                        }}
+                      >
+                        <option value="">All pages</option>
+                        {Array.from({ length: pageCount }, (_, i) => i + 1).map((n) => (
+                          <option key={n} value={n}>
+                            Page {n}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {sheets.length > 1 && (
+                    <label className="src-field">
+                      <span>Sheet</span>
+                      <select
+                        value={sheet}
+                        onChange={(e) => {
+                          setSheet(e.target.value);
+                          setOffset(0);
+                        }}
+                      >
+                        <option value="">All sheets</option>
+                        {sheets.map((s) => (
+                          <option key={s.name} value={s.name}>
+                            {s.name}
+                            {s.state !== "visible" ? " (hidden)" : ""} · {s.filled_cells}{" "}
+                            cell{s.filled_cells === 1 ? "" : "s"}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {segments && segments.kinds.length > 1 && (
+                    <label className="src-field">
+                      <span>Unit</span>
+                      <select
+                        value={kind}
+                        onChange={(e) => {
+                          setKind(e.target.value);
+                          setOffset(0);
+                        }}
+                      >
+                        <option value="">All units</option>
+                        {segments.kinds.map((k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <span className="src-count">
+                    {total.toLocaleString()} unit{total === 1 ? "" : "s"}
+                    {segments && segments.all_total !== total
+                      ? ` of ${segments.all_total.toLocaleString()}`
+                      : ""}
+                  </span>
+                </div>
+
+                {extraction?.status === "empty" ? (
+                  <Empty>
+                    No text was extracted from this version. A scanned PDF has no text layer;
+                    OCR is not available in this phase. The original file is stored unchanged.
+                  </Empty>
+                ) : shown.length === 0 ? (
+                  <Empty>No segments match this filter.</Empty>
+                ) : (
+                  <ol className="src-segments">
+                    {shown.map((segment) => (
+                      <li key={segment.id}>
+                        <div className="src-locator">
+                          <span>{locatorLabel(segment)}</span>
+                          <span className="src-offsets">
+                            {segment.start}–{segment.end}
+                          </span>
+                          <button
+                            className="src-ghost"
+                            title="Copy a citation for this unit"
+                            onClick={() =>
+                              void navigator.clipboard?.writeText(
+                                `${detail.source.label} v${version.version} · ${locatorLabel(segment)}\n"${segment.text}"`,
+                              )
+                            }
+                          >
+                            <CopyIcon size={13} /> Copy
+                          </button>
+                          <button
+                            className="src-ghost"
+                            disabled={checking === segment.id}
+                            onClick={() => void verify(segment)}
+                          >
+                            <ShieldCheck size={13} />{" "}
+                            {checking === segment.id ? "Checking…" : "Verify citation"}
+                          </button>
+                        </div>
+                        <p className="src-quote">{segment.text}</p>
+                        {verified && verified.segment === segment.id && (
+                          <p className="src-ok" role="status">
+                            <CheckCircle2 size={14} /> Verified against{" "}
+                            {detail.source.label} v{version.version} · {locatorLabel(segment)} ·
+                            offsets {verified.start}–{verified.end}
+                            {verified.occurrences > 1
+                              ? ` · appears ${verified.occurrences}× (first used)`
+                              : ""}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+
+                {total > 50 && (
+                  <div className="src-pager">
+                    <button
+                      disabled={offset === 0}
+                      onClick={() => setOffset(Math.max(0, offset - 50))}
+                    >
+                      Previous 50
+                    </button>
+                    <span>
+                      {offset + 1}–{Math.min(offset + 50, total)} of {total}
+                    </span>
+                    <button
+                      disabled={offset + 50 >= total}
+                      onClick={() => setOffset(offset + 50)}
+                    >
+                      Next 50
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : loading ? (
+              <p role="status">Loading extracted text…</p>
+            ) : text ? (
+              <>
+                <p className="src-count">
+                  {text.char_count.toLocaleString()} characters · offsets are Unicode code
+                  points
+                </p>
+                <pre className="src-text">{text.text}</pre>
+              </>
+            ) : (
+              <Empty>Extracted text is not available for this version.</Empty>
+            )}
+          </div>
+          )}
+        </div>
+      )}
+
+      {!selected && listing && listing.sources.length > 0 && (
+        <p className="src-hint">
+          <FolderOpen size={14} /> Select a document to inspect its extraction and version
+          history.
+        </p>
+      )}
+
+      {listing && (
+        <details className="src-formats">
+          <summary>
+            <FileSpreadsheet size={15} /> Supported formats and limits
+          </summary>
+          <ul>
+            {listing.formats.map((format) => (
+              <li key={format.ext}>
+                <strong>.{format.ext}</strong> — {format.family} extractor v{format.version}
+              </li>
+            ))}
+          </ul>
+          <p className="sub">
+            Limits: {bytes(listing.limits.upload_bytes)} per file,{" "}
+            {listing.limits.extracted_characters.toLocaleString()} extracted characters,{" "}
+            {listing.limits.pdf_pages} PDF pages, {listing.limits.sheet_rows.toLocaleString()}{" "}
+            rows per sheet, {listing.limits.csv_rows.toLocaleString()} CSV rows.
+          </p>
+        </details>
+      )}
+    </section>
+  );
+}

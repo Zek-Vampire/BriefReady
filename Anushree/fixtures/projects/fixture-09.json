@@ -1,0 +1,321 @@
+{
+  "project": {
+    "token": "fixture-09",
+    "name": "Fixture 09 · Client portal",
+    "project_type": "Client portal",
+    "source": "A client portal for reviewing files.",
+    "use_groq": false,
+    "draft": null,
+    "revision": 1,
+    "updated": "2026-12-08T04:54:37.436+00:00",
+    "rows": [
+      {
+        "id": "scope",
+        "title": "Deliverables",
+        "evidence": "A client portal for reviewing files.",
+        "question": "What should the first release deliver?",
+        "choices": [
+          "One focused landing page",
+          "A multi-page experience"
+        ],
+        "risk": "The team may estimate different deliverables.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "A client portal for reviewing files.",
+            "start": 0,
+            "end": 36,
+            "source": "original"
+          }
+        ],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {
+          "One focused landing page": "Limits navigation and content production for the first release.",
+          "A multi-page experience": "Requires a page inventory and review of each page."
+        },
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "design",
+        "title": "Visual direction",
+        "evidence": "",
+        "question": "What should the visual direction look like?",
+        "choices": [
+          "Minimal layout with generous space",
+          "Bold editorial layout with strong colour"
+        ],
+        "risk": "A subjective design target can trigger repeated revisions.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Design",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {
+          "Minimal layout with generous space": "Places more emphasis on photography and content hierarchy.",
+          "Bold editorial layout with strong colour": "Requires agreement on brand assets and visual contrast."
+        },
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "accounts",
+        "title": "Customer accounts",
+        "evidence": "",
+        "question": "Does the first release need customer accounts?",
+        "choices": [
+          "Yes, include customer accounts",
+          "No, exclude customer accounts"
+        ],
+        "risk": "Account requirements can change the delivery estimate.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {
+          "Yes, include customer accounts": "Adds sign-in, recovery and stored account data.",
+          "No, exclude customer accounts": "Leaves identity-free flows to define, including guest checkout when relevant."
+        },
+        "phase": "Unscheduled",
+        "severity": "Critical",
+        "priorityReason": "Controls 3 downstream decisions about identity and access.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "login",
+        "title": "Sign-in method",
+        "evidence": "",
+        "question": "How should customers sign in?",
+        "choices": [
+          "Email and password",
+          "Email sign-in link"
+        ],
+        "risk": "An unspecified sign-in method can delay onboarding.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Technical",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "recovery",
+        "title": "Account recovery",
+        "evidence": "",
+        "question": "How should users recover access?",
+        "choices": [
+          "Email recovery link",
+          "Support-assisted recovery"
+        ],
+        "risk": "Users may lose access to their accounts.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "data",
+        "title": "Account data",
+        "evidence": "",
+        "question": "Which account details should be stored?",
+        "choices": [
+          "Email address only",
+          "Email and display name"
+        ],
+        "risk": "The team may collect unnecessary customer data.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Technical",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "content",
+        "title": "Content ownership",
+        "evidence": "",
+        "question": "Who supplies the launch content?",
+        "choices": [
+          "Client supplies final copy and images",
+          "Delivery team prepares copy and images"
+        ],
+        "risk": "Launch can stall while both sides wait for content.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Content",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {
+          "Client supplies final copy and images": "Delivery depends on receiving approved assets.",
+          "Delivery team prepares copy and images": "Adds production and review work to scope."
+        },
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "deadline",
+        "title": "Delivery target",
+        "evidence": "",
+        "question": "What delivery milestone can both sides commit to?",
+        "choices": [
+          "Agree a launch date at kickoff",
+          "Schedule a prototype review first"
+        ],
+        "risk": "An undefined milestone creates conflicting expectations.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "acceptance",
+        "title": "Acceptance criteria",
+        "evidence": "",
+        "question": "How will the client accept the work?",
+        "choices": [
+          "Client approves the agreed checklist",
+          "Client signs off after a walkthrough"
+        ],
+        "risk": "The team may deliver without a shared definition of done.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "access",
+        "title": "Access",
+        "parent": "",
+        "evidence": "",
+        "question": "Who can access each part of the product?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Technical",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "files",
+        "title": "Files",
+        "parent": "",
+        "evidence": "A client portal for reviewing files.",
+        "question": "Which files can users share and with whom?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Functional",
+        "refs": [
+          {
+            "quote": "A client portal for reviewing files.",
+            "start": 0,
+            "end": 36,
+            "source": "original"
+          }
+        ],
+        "status": "unclear",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      }
+    ],
+    "records": [],
+    "transcript": []
+  },
+  "snapshots": [],
+  "events": [
+    {
+      "project": "Nlyc4L3nSRFA9HisiTFfKyU_o7jqSCKK",
+      "label": "Project created",
+      "at": "2026-12-08T04:54:37.436+00:00",
+      "before": "",
+      "after": ""
+    }
+  ]
+}

@@ -1,0 +1,874 @@
+{
+  "project": {
+    "token": "fixture-10",
+    "name": "Fixture 10 · E-commerce",
+    "project_type": "E-commerce",
+    "source": "A modern e-commerce website. 🧵 Customers should track their orders. Users should see their purchase status. Use Razorpay. Launch by the end of next month. We might introduce subscriptions later.",
+    "use_groq": false,
+    "draft": "Reviewed handoff from session one.",
+    "revision": 11,
+    "updated": "2026-12-08T04:55:21.654+00:00",
+    "rows": [
+      {
+        "id": "scope",
+        "title": "Deliverables",
+        "evidence": "A modern e-commerce website.",
+        "question": "What should the first release deliver?",
+        "choices": [
+          "One focused landing page",
+          "A multi-page experience"
+        ],
+        "risk": "The team may estimate different deliverables.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "A modern e-commerce website.",
+            "start": 0,
+            "end": 28,
+            "source": "original"
+          }
+        ],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {
+          "One focused landing page": "Limits navigation and content production for the first release.",
+          "A multi-page experience": "Requires a page inventory and review of each page."
+        },
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "design",
+        "title": "Visual direction",
+        "evidence": "A modern e-commerce website.",
+        "question": "Which reference design and observable visual details would meet your expectations?",
+        "choices": [
+          "Minimal layout with generous space",
+          "Bold editorial layout with strong colour"
+        ],
+        "risk": "A subjective design target can trigger repeated revisions.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "A modern e-commerce website.",
+            "start": 0,
+            "end": 28,
+            "source": "original"
+          }
+        ],
+        "category": "Design",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {
+          "Minimal layout with generous space": "Places more emphasis on photography and content hierarchy.",
+          "Bold editorial layout with strong colour": "Requires agreement on brand assets and visual contrast."
+        },
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "accounts",
+        "title": "Customer accounts",
+        "evidence": "",
+        "question": "Does the first release need customer accounts?",
+        "choices": [
+          "Yes, include customer accounts",
+          "No, exclude customer accounts"
+        ],
+        "risk": "Account requirements can change the delivery estimate.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {
+          "Yes, include customer accounts": "Adds sign-in, recovery and stored account data.",
+          "No, exclude customer accounts": "Leaves identity-free flows to define, including guest checkout when relevant."
+        },
+        "phase": "Unscheduled",
+        "severity": "Critical",
+        "priorityReason": "Controls 3 downstream decisions about identity and access.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "login",
+        "title": "Sign-in method",
+        "evidence": "",
+        "question": "How should customers sign in?",
+        "choices": [
+          "Email and password",
+          "Email sign-in link"
+        ],
+        "risk": "An unspecified sign-in method can delay onboarding.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Technical",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "recovery",
+        "title": "Account recovery",
+        "evidence": "",
+        "question": "How should users recover access?",
+        "choices": [
+          "Email recovery link",
+          "Support-assisted recovery"
+        ],
+        "risk": "Users may lose access to their accounts.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "data",
+        "title": "Account data",
+        "evidence": "",
+        "question": "Which account details should be stored?",
+        "choices": [
+          "Email address only",
+          "Email and display name"
+        ],
+        "risk": "The team may collect unnecessary customer data.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Technical",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "content",
+        "title": "Content ownership",
+        "evidence": "",
+        "question": "Who supplies the launch content?",
+        "choices": [
+          "Client supplies final copy and images",
+          "Delivery team prepares copy and images"
+        ],
+        "risk": "Launch can stall while both sides wait for content.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Content",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {
+          "Client supplies final copy and images": "Delivery depends on receiving approved assets.",
+          "Delivery team prepares copy and images": "Adds production and review work to scope."
+        },
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "deadline",
+        "title": "Delivery target",
+        "evidence": "Launch by the end of next month.",
+        "question": "Which calendar date and launch milestone can both sides commit to?",
+        "choices": [
+          "Agree a launch date at kickoff",
+          "Schedule a prototype review first"
+        ],
+        "risk": "An undefined milestone creates conflicting expectations.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "Launch by the end of next month.",
+            "start": 122,
+            "end": 154,
+            "source": "original"
+          }
+        ],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "acceptance",
+        "title": "Acceptance criteria",
+        "evidence": "",
+        "question": "How will the client accept the work?",
+        "choices": [
+          "Client approves the agreed checklist",
+          "Client signs off after a walkthrough"
+        ],
+        "risk": "The team may deliver without a shared definition of done.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "statement-28",
+        "title": "Source statement 1",
+        "evidence": "🧵 Customers should track their orders.",
+        "question": "What wording should enter the agreed scope?",
+        "choices": [
+          "🧵 Customers should track their orders."
+        ],
+        "risk": "Confirm the intended meaning with the client.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "🧵 Customers should track their orders.",
+            "start": 29,
+            "end": 67,
+            "source": "original"
+          }
+        ],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "statement-67",
+        "title": "Source statement 2",
+        "evidence": "Users should see their purchase status.",
+        "question": "What wording should enter the agreed scope?",
+        "choices": [
+          "Users should see their purchase status."
+        ],
+        "risk": "Confirm the intended meaning with the client.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "Users should see their purchase status.",
+            "start": 68,
+            "end": 107,
+            "source": "original"
+          }
+        ],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "statement-107",
+        "title": "Source statement 3",
+        "evidence": "Use Razorpay.",
+        "question": "What wording should enter the agreed scope?",
+        "choices": [
+          "Use Razorpay."
+        ],
+        "risk": "Confirm the intended meaning with the client.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "Use Razorpay.",
+            "start": 108,
+            "end": 121,
+            "source": "original"
+          }
+        ],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "statement-154",
+        "title": "Source statement 4",
+        "evidence": "We might introduce subscriptions later.",
+        "question": "What wording should enter the agreed scope?",
+        "choices": [
+          "We might introduce subscriptions later."
+        ],
+        "risk": "Confirm the intended meaning with the client.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "We might introduce subscriptions later.",
+            "start": 155,
+            "end": 194,
+            "source": "original"
+          }
+        ],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Future",
+        "tradeoffs": {},
+        "phase": "Future phase",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "catalogue",
+        "title": "Catalogue",
+        "parent": "",
+        "evidence": "",
+        "question": "Which products and details should customers see?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Functional",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "checkout",
+        "title": "Checkout",
+        "parent": "",
+        "evidence": "Users should see their purchase status.",
+        "question": "How should a customer complete a purchase?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Functional",
+        "refs": [
+          {
+            "quote": "Users should see their purchase status.",
+            "start": 68,
+            "end": 107,
+            "source": "original"
+          }
+        ],
+        "status": "unclear",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "payment",
+        "title": "Payment",
+        "parent": "",
+        "evidence": "Use Razorpay.",
+        "question": "Which payment provider and payment flows should be supported?",
+        "choices": [
+          "Use Razorpay",
+          "Use Stripe",
+          "No online payments"
+        ],
+        "risk": "",
+        "answer": "Use Stripe.",
+        "owner": "",
+        "category": "Technical",
+        "refs": [
+          {
+            "quote": "Use Razorpay.",
+            "start": 108,
+            "end": 121,
+            "source": "original"
+          },
+          {
+            "quote": "Use Stripe.",
+            "start": 0,
+            "end": 11,
+            "source": "75cb94804ff644388f3e9375d80f9c6b"
+          }
+        ],
+        "status": "confirmed",
+        "lifecycle": "Confirmed",
+        "origin": "Confirmed by client",
+        "intent": "Requested",
+        "tradeoffs": {
+          "Use Razorpay": "Requires a provider account and agreement on checkout, verification and refunds.",
+          "Use Stripe": "Requires integration with its checkout flow and confirmation of account access.",
+          "No online payments": "The project needs another way to record or collect payment."
+        },
+        "phase": "Initial release",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "orders",
+        "title": "Orders",
+        "parent": "",
+        "evidence": "",
+        "question": "Who processes orders and handles exceptions?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Operational",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "tracking",
+        "title": "Tracking",
+        "parent": "",
+        "evidence": "Users should see their purchase status.",
+        "question": "What order updates should customers see?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Functional",
+        "refs": [
+          {
+            "quote": "Users should see their purchase status.",
+            "start": 68,
+            "end": 107,
+            "source": "original"
+          }
+        ],
+        "status": "unclear",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": true
+      },
+      {
+        "id": "management",
+        "title": "Management",
+        "parent": "",
+        "evidence": "",
+        "question": "Who may manage products and what edits can they make?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Operational",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "billing",
+        "title": "Billing",
+        "parent": "",
+        "evidence": "We might introduce subscriptions later.",
+        "question": "Which billing features belong in this release?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Business",
+        "refs": [
+          {
+            "quote": "We might introduce subscriptions later.",
+            "start": 155,
+            "end": 194,
+            "source": "original"
+          }
+        ],
+        "status": "unclear",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Future",
+        "tradeoffs": {},
+        "phase": "Future phase",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "refunds",
+        "title": "Refunds",
+        "parent": "payment",
+        "evidence": "",
+        "question": "Who handles refunds, and which flow needs support?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Operational",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "fc7ec3a6319041ae80c31adec8e9bff4",
+        "title": "Tracking · separate statement",
+        "parent": "",
+        "evidence": "🧵 Customers should track their orders.",
+        "question": "What order updates should customers see?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Functional",
+        "refs": [
+          {
+            "quote": "🧵 Customers should track their orders.",
+            "start": 29,
+            "end": 67,
+            "source": "original"
+          }
+        ],
+        "status": "unclear",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": true,
+        "mergedInto": ""
+      }
+    ],
+    "records": [
+      {
+        "id": "cc292df64fff46599ef8dd60cf649e89",
+        "kind": "Integration",
+        "title": "Razorpay",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:15.842+00:00",
+        "updated": "2026-12-08T04:55:15.842+00:00",
+        "access": "Unverified",
+        "evidence": "Use Razorpay.",
+        "related": "payment",
+        "owner": "",
+        "reason": "",
+        "reference": {
+          "quote": "Use Razorpay.",
+          "start": 108,
+          "end": 121,
+          "source": "original"
+        }
+      },
+      {
+        "id": "1497164942f64416809206e75991c042",
+        "kind": "Milestone",
+        "title": "Launch by the end of next month.",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:15.842+00:00",
+        "updated": "2026-12-08T04:55:15.842+00:00",
+        "date": "",
+        "notes": "Verify the exact date.",
+        "evidence": "Launch by the end of next month.",
+        "related": "deadline",
+        "owner": "",
+        "reason": "",
+        "reference": {
+          "quote": "Launch by the end of next month.",
+          "start": 122,
+          "end": 154,
+          "source": "original"
+        }
+      },
+      {
+        "id": "75cb94804ff644388f3e9375d80f9c6b",
+        "kind": "Client response",
+        "title": "Use Stripe.",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:16.877+00:00",
+        "updated": "2026-12-08T04:55:16.877+00:00"
+      },
+      {
+        "id": "8f71e78b74974a9f89dd98872c563141",
+        "kind": "Response",
+        "title": "Use Stripe.",
+        "state": "Confirmed",
+        "created": "2026-12-08T04:55:16.878+00:00",
+        "updated": "2026-12-08T04:55:17.023+00:00",
+        "related": "payment",
+        "evidence": "Use Stripe.",
+        "reference": {
+          "quote": "Use Stripe.",
+          "start": 0,
+          "end": 11,
+          "source": "75cb94804ff644388f3e9375d80f9c6b"
+        },
+        "previous": ""
+      },
+      {
+        "id": "96e7f79d212d4604b272a23252be1850",
+        "kind": "Assumption",
+        "title": "Photographs will be supplied at kickoff.",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:17.963+00:00",
+        "updated": "2026-12-08T04:55:17.963+00:00",
+        "related": "",
+        "reason": "",
+        "owner": "",
+        "evidence": ""
+      },
+      {
+        "id": "0475df6a91cb401e86762b9a2db4347f",
+        "kind": "Deliverable",
+        "title": "Payment",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:18.510+00:00",
+        "updated": "2026-12-08T04:55:18.510+00:00",
+        "related": "payment"
+      },
+      {
+        "id": "463153b8c3b04ac8bec99951262b667d",
+        "kind": "Deliverable",
+        "title": "Use Stripe",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:18.510+00:00",
+        "updated": "2026-12-08T04:55:18.510+00:00",
+        "related": "payment",
+        "parent": "0475df6a91cb401e86762b9a2db4347f",
+        "position": "1"
+      },
+      {
+        "id": "4a996f65e5504b7c9e6f2815e83076b4",
+        "kind": "Responsibility",
+        "title": "Storefront handoff",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:19.030+00:00",
+        "updated": "2026-12-08T04:55:19.030+00:00",
+        "related": "",
+        "deliverable": "",
+        "implement": "Developer",
+        "supply": "",
+        "review": "",
+        "approve": "Client"
+      },
+      {
+        "id": "bcd88e47d75c4e7587e663d4d9b7846c",
+        "kind": "Criterion",
+        "title": "Demonstrate the agreed behaviour: Use Stripe.",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:19.511+00:00",
+        "updated": "2026-12-08T04:55:19.511+00:00",
+        "related": "payment",
+        "parent": "",
+        "position": "1"
+      },
+      {
+        "id": "43be45dacb824bfa97c4f47361dac5db",
+        "kind": "Criterion",
+        "title": "Have the reviewer verify the outcome against “Use Stripe.”.",
+        "state": "Proposed",
+        "created": "2026-12-08T04:55:19.511+00:00",
+        "updated": "2026-12-08T04:55:19.511+00:00",
+        "related": "payment",
+        "parent": "",
+        "position": "2"
+      }
+    ],
+    "transcript": []
+  },
+  "snapshots": [
+    {
+      "id": 5,
+      "project": "fixture-10",
+      "label": "Review one",
+      "at": "2026-12-08T04:55:21.527+00:00",
+      "body": "{\"token\": \"fixture-10\", \"name\": \"Fixture 10 \\u00b7 E-commerce\", \"project_type\": \"E-commerce\", \"source\": \"A modern e-commerce website. \\ud83e\\uddf5 Customers should track their orders. Users should see their purchase status. Use Razorpay. Launch by the end of next month. We might introduce subscriptions later.\", \"use_groq\": false, \"draft\": \"Reviewed handoff from session one.\", \"revision\": 9, \"updated\": \"2026-12-08T04:55:20.428+00:00\", \"rows\": [{\"id\": \"scope\", \"title\": \"Deliverables\", \"evidence\": \"A modern e-commerce website.\", \"question\": \"What should the first release deliver?\", \"choices\": [\"One focused landing page\", \"A multi-page experience\"], \"risk\": \"The team may estimate different deliverables.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"A modern e-commerce website.\", \"start\": 0, \"end\": 28, \"source\": \"original\"}], \"category\": \"Delivery\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {\"One focused landing page\": \"Limits navigation and content production for the first release.\", \"A multi-page experience\": \"Requires a page inventory and review of each page.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"design\", \"title\": \"Visual direction\", \"evidence\": \"A modern e-commerce website.\", \"question\": \"Which reference design and observable visual details would meet your expectations?\", \"choices\": [\"Minimal layout with generous space\", \"Bold editorial layout with strong colour\"], \"risk\": \"A subjective design target can trigger repeated revisions.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"A modern e-commerce website.\", \"start\": 0, \"end\": 28, \"source\": \"original\"}], \"category\": \"Design\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {\"Minimal layout with generous space\": \"Places more emphasis on photography and content hierarchy.\", \"Bold editorial layout with strong colour\": \"Requires agreement on brand assets and visual contrast.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"accounts\", \"title\": \"Customer accounts\", \"evidence\": \"\", \"question\": \"Does the first release need customer accounts?\", \"choices\": [\"Yes, include customer accounts\", \"No, exclude customer accounts\"], \"risk\": \"Account requirements can change the delivery estimate.\", \"parent\": \"\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {\"Yes, include customer accounts\": \"Adds sign-in, recovery and stored account data.\", \"No, exclude customer accounts\": \"Leaves identity-free flows to define, including guest checkout when relevant.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Critical\", \"priorityReason\": \"Controls 3 downstream decisions about identity and access.\", \"duplicateCandidate\": false}, {\"id\": \"login\", \"title\": \"Sign-in method\", \"evidence\": \"\", \"question\": \"How should customers sign in?\", \"choices\": [\"Email and password\", \"Email sign-in link\"], \"risk\": \"An unspecified sign-in method can delay onboarding.\", \"parent\": \"accounts\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Technical\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"High\", \"priorityReason\": \"Affects architecture or the applicability of downstream decisions.\", \"duplicateCandidate\": false}, {\"id\": \"recovery\", \"title\": \"Account recovery\", \"evidence\": \"\", \"question\": \"How should users recover access?\", \"choices\": [\"Email recovery link\", \"Support-assisted recovery\"], \"risk\": \"Users may lose access to their accounts.\", \"parent\": \"accounts\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"data\", \"title\": \"Account data\", \"evidence\": \"\", \"question\": \"Which account details should be stored?\", \"choices\": [\"Email address only\", \"Email and display name\"], \"risk\": \"The team may collect unnecessary customer data.\", \"parent\": \"accounts\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Technical\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"High\", \"priorityReason\": \"Affects architecture or the applicability of downstream decisions.\", \"duplicateCandidate\": false}, {\"id\": \"content\", \"title\": \"Content ownership\", \"evidence\": \"\", \"question\": \"Who supplies the launch content?\", \"choices\": [\"Client supplies final copy and images\", \"Delivery team prepares copy and images\"], \"risk\": \"Launch can stall while both sides wait for content.\", \"parent\": \"\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Content\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {\"Client supplies final copy and images\": \"Delivery depends on receiving approved assets.\", \"Delivery team prepares copy and images\": \"Adds production and review work to scope.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"deadline\", \"title\": \"Delivery target\", \"evidence\": \"Launch by the end of next month.\", \"question\": \"Which calendar date and launch milestone can both sides commit to?\", \"choices\": [\"Agree a launch date at kickoff\", \"Schedule a prototype review first\"], \"risk\": \"An undefined milestone creates conflicting expectations.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"Launch by the end of next month.\", \"start\": 122, \"end\": 154, \"source\": \"original\"}], \"category\": \"Delivery\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"acceptance\", \"title\": \"Acceptance criteria\", \"evidence\": \"\", \"question\": \"How will the client accept the work?\", \"choices\": [\"Client approves the agreed checklist\", \"Client signs off after a walkthrough\"], \"risk\": \"The team may deliver without a shared definition of done.\", \"parent\": \"\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Delivery\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-28\", \"title\": \"Source statement 1\", \"evidence\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"\\ud83e\\uddf5 Customers should track their orders.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"start\": 29, \"end\": 67, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-67\", \"title\": \"Source statement 2\", \"evidence\": \"Users should see their purchase status.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"Users should see their purchase status.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"Users should see their purchase status.\", \"start\": 68, \"end\": 107, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-107\", \"title\": \"Source statement 3\", \"evidence\": \"Use Razorpay.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"Use Razorpay.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"Use Razorpay.\", \"start\": 108, \"end\": 121, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-154\", \"title\": \"Source statement 4\", \"evidence\": \"We might introduce subscriptions later.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"We might introduce subscriptions later.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"We might introduce subscriptions later.\", \"start\": 155, \"end\": 194, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Future\", \"tradeoffs\": {}, \"phase\": \"Future phase\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"catalogue\", \"title\": \"Catalogue\", \"parent\": \"\", \"evidence\": \"\", \"question\": \"Which products and details should customers see?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"checkout\", \"title\": \"Checkout\", \"parent\": \"\", \"evidence\": \"Users should see their purchase status.\", \"question\": \"How should a customer complete a purchase?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [{\"quote\": \"Users should see their purchase status.\", \"start\": 68, \"end\": 107, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"payment\", \"title\": \"Payment\", \"parent\": \"\", \"evidence\": \"Use Razorpay.\", \"question\": \"Which payment provider and payment flows should be supported?\", \"choices\": [\"Use Razorpay\", \"Use Stripe\", \"No online payments\"], \"risk\": \"\", \"answer\": \"Use Stripe.\", \"owner\": \"\", \"category\": \"Technical\", \"refs\": [{\"quote\": \"Use Razorpay.\", \"start\": 108, \"end\": 121, \"source\": \"original\"}, {\"quote\": \"Use Stripe.\", \"start\": 0, \"end\": 11, \"source\": \"75cb94804ff644388f3e9375d80f9c6b\"}], \"status\": \"confirmed\", \"lifecycle\": \"Confirmed\", \"origin\": \"Confirmed by client\", \"intent\": \"Requested\", \"tradeoffs\": {\"Use Razorpay\": \"Requires a provider account and agreement on checkout, verification and refunds.\", \"Use Stripe\": \"Requires integration with its checkout flow and confirmation of account access.\", \"No online payments\": \"The project needs another way to record or collect payment.\"}, \"phase\": \"Initial release\", \"severity\": \"High\", \"priorityReason\": \"Affects architecture or the applicability of downstream decisions.\", \"duplicateCandidate\": false}, {\"id\": \"orders\", \"title\": \"Orders\", \"parent\": \"\", \"evidence\": \"\", \"question\": \"Who processes orders and handles exceptions?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Operational\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"tracking\", \"title\": \"Tracking\", \"parent\": \"\", \"evidence\": \"Users should see their purchase status.\", \"question\": \"What order updates should customers see?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [{\"quote\": \"Users should see their purchase status.\", \"start\": 68, \"end\": 107, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": true}, {\"id\": \"management\", \"title\": \"Management\", \"parent\": \"\", \"evidence\": \"\", \"question\": \"Who may manage products and what edits can they make?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Operational\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"billing\", \"title\": \"Billing\", \"parent\": \"\", \"evidence\": \"We might introduce subscriptions later.\", \"question\": \"Which billing features belong in this release?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Business\", \"refs\": [{\"quote\": \"We might introduce subscriptions later.\", \"start\": 155, \"end\": 194, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Future\", \"tradeoffs\": {}, \"phase\": \"Future phase\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"refunds\", \"title\": \"Refunds\", \"parent\": \"payment\", \"evidence\": \"\", \"question\": \"Who handles refunds, and which flow needs support?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Operational\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"fc7ec3a6319041ae80c31adec8e9bff4\", \"title\": \"Tracking \\u00b7 separate statement\", \"parent\": \"\", \"evidence\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"question\": \"What order updates should customers see?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [{\"quote\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"start\": 29, \"end\": 67, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": true, \"mergedInto\": \"\"}], \"records\": [{\"id\": \"cc292df64fff46599ef8dd60cf649e89\", \"kind\": \"Integration\", \"title\": \"Razorpay\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:15.842+00:00\", \"updated\": \"2026-12-08T04:55:15.842+00:00\", \"access\": \"Unverified\", \"evidence\": \"Use Razorpay.\", \"related\": \"payment\", \"owner\": \"\", \"reason\": \"\", \"reference\": {\"quote\": \"Use Razorpay.\", \"start\": 108, \"end\": 121, \"source\": \"original\"}}, {\"id\": \"1497164942f64416809206e75991c042\", \"kind\": \"Milestone\", \"title\": \"Launch by the end of next month.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:15.842+00:00\", \"updated\": \"2026-12-08T04:55:15.842+00:00\", \"date\": \"\", \"notes\": \"Verify the exact date.\", \"evidence\": \"Launch by the end of next month.\", \"related\": \"deadline\", \"owner\": \"\", \"reason\": \"\", \"reference\": {\"quote\": \"Launch by the end of next month.\", \"start\": 122, \"end\": 154, \"source\": \"original\"}}, {\"id\": \"75cb94804ff644388f3e9375d80f9c6b\", \"kind\": \"Client response\", \"title\": \"Use Stripe.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:16.877+00:00\", \"updated\": \"2026-12-08T04:55:16.877+00:00\"}, {\"id\": \"8f71e78b74974a9f89dd98872c563141\", \"kind\": \"Response\", \"title\": \"Use Stripe.\", \"state\": \"Confirmed\", \"created\": \"2026-12-08T04:55:16.878+00:00\", \"updated\": \"2026-12-08T04:55:17.023+00:00\", \"related\": \"payment\", \"evidence\": \"Use Stripe.\", \"reference\": {\"quote\": \"Use Stripe.\", \"start\": 0, \"end\": 11, \"source\": \"75cb94804ff644388f3e9375d80f9c6b\"}, \"previous\": \"\"}, {\"id\": \"96e7f79d212d4604b272a23252be1850\", \"kind\": \"Assumption\", \"title\": \"Photographs will be supplied at kickoff.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:17.963+00:00\", \"updated\": \"2026-12-08T04:55:17.963+00:00\", \"related\": \"\", \"reason\": \"\", \"owner\": \"\", \"evidence\": \"\"}, {\"id\": \"0475df6a91cb401e86762b9a2db4347f\", \"kind\": \"Deliverable\", \"title\": \"Payment\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:18.510+00:00\", \"updated\": \"2026-12-08T04:55:18.510+00:00\", \"related\": \"payment\"}, {\"id\": \"463153b8c3b04ac8bec99951262b667d\", \"kind\": \"Deliverable\", \"title\": \"Use Stripe\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:18.510+00:00\", \"updated\": \"2026-12-08T04:55:18.510+00:00\", \"related\": \"payment\", \"parent\": \"0475df6a91cb401e86762b9a2db4347f\", \"position\": \"1\"}, {\"id\": \"4a996f65e5504b7c9e6f2815e83076b4\", \"kind\": \"Responsibility\", \"title\": \"Storefront handoff\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:19.030+00:00\", \"updated\": \"2026-12-08T04:55:19.030+00:00\", \"related\": \"\", \"deliverable\": \"\", \"implement\": \"Developer\", \"supply\": \"\", \"review\": \"\", \"approve\": \"Client\"}, {\"id\": \"bcd88e47d75c4e7587e663d4d9b7846c\", \"kind\": \"Criterion\", \"title\": \"Demonstrate the agreed behaviour: Use Stripe.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:19.511+00:00\", \"updated\": \"2026-12-08T04:55:19.511+00:00\", \"related\": \"payment\", \"parent\": \"\", \"position\": \"1\"}, {\"id\": \"43be45dacb824bfa97c4f47361dac5db\", \"kind\": \"Criterion\", \"title\": \"Have the reviewer verify the outcome against \\u201cUse Stripe.\\u201d.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:19.511+00:00\", \"updated\": \"2026-12-08T04:55:19.511+00:00\", \"related\": \"payment\", \"parent\": \"\", \"position\": \"2\"}], \"transcript\": []}"
+    },
+    {
+      "id": 6,
+      "project": "fixture-10",
+      "label": "Before restore",
+      "at": "2026-12-08T04:55:21.654+00:00",
+      "body": "{\"token\": \"fixture-10\", \"name\": \"Fixture 10 \\u00b7 E-commerce\", \"project_type\": \"E-commerce\", \"source\": \"A modern e-commerce website. \\ud83e\\uddf5 Customers should track their orders. Users should see their purchase status. Use Razorpay. Launch by the end of next month. We might introduce subscriptions later.\", \"use_groq\": false, \"draft\": \"Reviewed handoff from session one.\", \"revision\": 10, \"updated\": \"2026-12-08T04:55:21.527+00:00\", \"rows\": [{\"id\": \"scope\", \"title\": \"Deliverables\", \"evidence\": \"A modern e-commerce website.\", \"question\": \"What should the first release deliver?\", \"choices\": [\"One focused landing page\", \"A multi-page experience\"], \"risk\": \"The team may estimate different deliverables.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"A modern e-commerce website.\", \"start\": 0, \"end\": 28, \"source\": \"original\"}], \"category\": \"Delivery\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {\"One focused landing page\": \"Limits navigation and content production for the first release.\", \"A multi-page experience\": \"Requires a page inventory and review of each page.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"design\", \"title\": \"Visual direction\", \"evidence\": \"A modern e-commerce website.\", \"question\": \"Which reference design and observable visual details would meet your expectations?\", \"choices\": [\"Minimal layout with generous space\", \"Bold editorial layout with strong colour\"], \"risk\": \"A subjective design target can trigger repeated revisions.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"A modern e-commerce website.\", \"start\": 0, \"end\": 28, \"source\": \"original\"}], \"category\": \"Design\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {\"Minimal layout with generous space\": \"Places more emphasis on photography and content hierarchy.\", \"Bold editorial layout with strong colour\": \"Requires agreement on brand assets and visual contrast.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"accounts\", \"title\": \"Customer accounts\", \"evidence\": \"\", \"question\": \"Does the first release need customer accounts?\", \"choices\": [\"Yes, include customer accounts\", \"No, exclude customer accounts\"], \"risk\": \"Account requirements can change the delivery estimate.\", \"parent\": \"\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {\"Yes, include customer accounts\": \"Adds sign-in, recovery and stored account data.\", \"No, exclude customer accounts\": \"Leaves identity-free flows to define, including guest checkout when relevant.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Critical\", \"priorityReason\": \"Controls 3 downstream decisions about identity and access.\", \"duplicateCandidate\": false}, {\"id\": \"login\", \"title\": \"Sign-in method\", \"evidence\": \"\", \"question\": \"How should customers sign in?\", \"choices\": [\"Email and password\", \"Email sign-in link\"], \"risk\": \"An unspecified sign-in method can delay onboarding.\", \"parent\": \"accounts\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Technical\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"High\", \"priorityReason\": \"Affects architecture or the applicability of downstream decisions.\", \"duplicateCandidate\": false}, {\"id\": \"recovery\", \"title\": \"Account recovery\", \"evidence\": \"\", \"question\": \"How should users recover access?\", \"choices\": [\"Email recovery link\", \"Support-assisted recovery\"], \"risk\": \"Users may lose access to their accounts.\", \"parent\": \"accounts\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"data\", \"title\": \"Account data\", \"evidence\": \"\", \"question\": \"Which account details should be stored?\", \"choices\": [\"Email address only\", \"Email and display name\"], \"risk\": \"The team may collect unnecessary customer data.\", \"parent\": \"accounts\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Technical\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"High\", \"priorityReason\": \"Affects architecture or the applicability of downstream decisions.\", \"duplicateCandidate\": false}, {\"id\": \"content\", \"title\": \"Content ownership\", \"evidence\": \"\", \"question\": \"Who supplies the launch content?\", \"choices\": [\"Client supplies final copy and images\", \"Delivery team prepares copy and images\"], \"risk\": \"Launch can stall while both sides wait for content.\", \"parent\": \"\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Content\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {\"Client supplies final copy and images\": \"Delivery depends on receiving approved assets.\", \"Delivery team prepares copy and images\": \"Adds production and review work to scope.\"}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"deadline\", \"title\": \"Delivery target\", \"evidence\": \"Launch by the end of next month.\", \"question\": \"Which calendar date and launch milestone can both sides commit to?\", \"choices\": [\"Agree a launch date at kickoff\", \"Schedule a prototype review first\"], \"risk\": \"An undefined milestone creates conflicting expectations.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"Launch by the end of next month.\", \"start\": 122, \"end\": 154, \"source\": \"original\"}], \"category\": \"Delivery\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"acceptance\", \"title\": \"Acceptance criteria\", \"evidence\": \"\", \"question\": \"How will the client accept the work?\", \"choices\": [\"Client approves the agreed checklist\", \"Client signs off after a walkthrough\"], \"risk\": \"The team may deliver without a shared definition of done.\", \"parent\": \"\", \"status\": \"missing\", \"answer\": \"\", \"owner\": \"\", \"refs\": [], \"category\": \"Delivery\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-28\", \"title\": \"Source statement 1\", \"evidence\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"\\ud83e\\uddf5 Customers should track their orders.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"start\": 29, \"end\": 67, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-67\", \"title\": \"Source statement 2\", \"evidence\": \"Users should see their purchase status.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"Users should see their purchase status.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"Users should see their purchase status.\", \"start\": 68, \"end\": 107, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-107\", \"title\": \"Source statement 3\", \"evidence\": \"Use Razorpay.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"Use Razorpay.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"Use Razorpay.\", \"start\": 108, \"end\": 121, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"statement-154\", \"title\": \"Source statement 4\", \"evidence\": \"We might introduce subscriptions later.\", \"question\": \"What wording should enter the agreed scope?\", \"choices\": [\"We might introduce subscriptions later.\"], \"risk\": \"Confirm the intended meaning with the client.\", \"parent\": \"\", \"status\": \"unclear\", \"answer\": \"\", \"owner\": \"\", \"refs\": [{\"quote\": \"We might introduce subscriptions later.\", \"start\": 155, \"end\": 194, \"source\": \"original\"}], \"category\": \"Functional\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Future\", \"tradeoffs\": {}, \"phase\": \"Future phase\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"catalogue\", \"title\": \"Catalogue\", \"parent\": \"\", \"evidence\": \"\", \"question\": \"Which products and details should customers see?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"checkout\", \"title\": \"Checkout\", \"parent\": \"\", \"evidence\": \"Users should see their purchase status.\", \"question\": \"How should a customer complete a purchase?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [{\"quote\": \"Users should see their purchase status.\", \"start\": 68, \"end\": 107, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"payment\", \"title\": \"Payment\", \"parent\": \"\", \"evidence\": \"Use Razorpay.\", \"question\": \"Which payment provider and payment flows should be supported?\", \"choices\": [\"Use Razorpay\", \"Use Stripe\", \"No online payments\"], \"risk\": \"\", \"answer\": \"Use Stripe.\", \"owner\": \"\", \"category\": \"Technical\", \"refs\": [{\"quote\": \"Use Razorpay.\", \"start\": 108, \"end\": 121, \"source\": \"original\"}, {\"quote\": \"Use Stripe.\", \"start\": 0, \"end\": 11, \"source\": \"75cb94804ff644388f3e9375d80f9c6b\"}], \"status\": \"confirmed\", \"lifecycle\": \"Confirmed\", \"origin\": \"Confirmed by client\", \"intent\": \"Requested\", \"tradeoffs\": {\"Use Razorpay\": \"Requires a provider account and agreement on checkout, verification and refunds.\", \"Use Stripe\": \"Requires integration with its checkout flow and confirmation of account access.\", \"No online payments\": \"The project needs another way to record or collect payment.\"}, \"phase\": \"Initial release\", \"severity\": \"High\", \"priorityReason\": \"Affects architecture or the applicability of downstream decisions.\", \"duplicateCandidate\": false}, {\"id\": \"orders\", \"title\": \"Orders\", \"parent\": \"\", \"evidence\": \"\", \"question\": \"Who processes orders and handles exceptions?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Operational\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"tracking\", \"title\": \"Tracking\", \"parent\": \"\", \"evidence\": \"Users should see their purchase status.\", \"question\": \"What order updates should customers see?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [{\"quote\": \"Users should see their purchase status.\", \"start\": 68, \"end\": 107, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": true}, {\"id\": \"management\", \"title\": \"Management\", \"parent\": \"\", \"evidence\": \"\", \"question\": \"Who may manage products and what edits can they make?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Operational\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"billing\", \"title\": \"Billing\", \"parent\": \"\", \"evidence\": \"We might introduce subscriptions later.\", \"question\": \"Which billing features belong in this release?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Business\", \"refs\": [{\"quote\": \"We might introduce subscriptions later.\", \"start\": 155, \"end\": 194, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Future\", \"tradeoffs\": {}, \"phase\": \"Future phase\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": false}, {\"id\": \"refunds\", \"title\": \"Refunds\", \"parent\": \"payment\", \"evidence\": \"\", \"question\": \"Who handles refunds, and which flow needs support?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Operational\", \"refs\": [], \"status\": \"missing\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Inferred\", \"intent\": \"Unspecified\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Low\", \"priorityReason\": \"Can usually be clarified during preparation of this deliverable.\", \"duplicateCandidate\": false}, {\"id\": \"fc7ec3a6319041ae80c31adec8e9bff4\", \"title\": \"Tracking \\u00b7 separate statement\", \"parent\": \"\", \"evidence\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"question\": \"What order updates should customers see?\", \"choices\": [], \"risk\": \"\", \"answer\": \"\", \"owner\": \"\", \"category\": \"Functional\", \"refs\": [{\"quote\": \"\\ud83e\\uddf5 Customers should track their orders.\", \"start\": 29, \"end\": 67, \"source\": \"original\"}], \"status\": \"unclear\", \"lifecycle\": \"Unreviewed\", \"origin\": \"Explicitly stated\", \"intent\": \"Requested\", \"tradeoffs\": {}, \"phase\": \"Unscheduled\", \"severity\": \"Medium\", \"priorityReason\": \"Affects release scope, verification or the delivery agreement.\", \"duplicateCandidate\": true, \"mergedInto\": \"\"}], \"records\": [{\"id\": \"cc292df64fff46599ef8dd60cf649e89\", \"kind\": \"Integration\", \"title\": \"Razorpay\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:15.842+00:00\", \"updated\": \"2026-12-08T04:55:15.842+00:00\", \"access\": \"Unverified\", \"evidence\": \"Use Razorpay.\", \"related\": \"payment\", \"owner\": \"\", \"reason\": \"\", \"reference\": {\"quote\": \"Use Razorpay.\", \"start\": 108, \"end\": 121, \"source\": \"original\"}}, {\"id\": \"1497164942f64416809206e75991c042\", \"kind\": \"Milestone\", \"title\": \"Launch by the end of next month.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:15.842+00:00\", \"updated\": \"2026-12-08T04:55:15.842+00:00\", \"date\": \"\", \"notes\": \"Verify the exact date.\", \"evidence\": \"Launch by the end of next month.\", \"related\": \"deadline\", \"owner\": \"\", \"reason\": \"\", \"reference\": {\"quote\": \"Launch by the end of next month.\", \"start\": 122, \"end\": 154, \"source\": \"original\"}}, {\"id\": \"75cb94804ff644388f3e9375d80f9c6b\", \"kind\": \"Client response\", \"title\": \"Use Stripe.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:16.877+00:00\", \"updated\": \"2026-12-08T04:55:16.877+00:00\"}, {\"id\": \"8f71e78b74974a9f89dd98872c563141\", \"kind\": \"Response\", \"title\": \"Use Stripe.\", \"state\": \"Confirmed\", \"created\": \"2026-12-08T04:55:16.878+00:00\", \"updated\": \"2026-12-08T04:55:17.023+00:00\", \"related\": \"payment\", \"evidence\": \"Use Stripe.\", \"reference\": {\"quote\": \"Use Stripe.\", \"start\": 0, \"end\": 11, \"source\": \"75cb94804ff644388f3e9375d80f9c6b\"}, \"previous\": \"\"}, {\"id\": \"96e7f79d212d4604b272a23252be1850\", \"kind\": \"Assumption\", \"title\": \"Photographs will be supplied at kickoff.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:17.963+00:00\", \"updated\": \"2026-12-08T04:55:17.963+00:00\", \"related\": \"\", \"reason\": \"\", \"owner\": \"\", \"evidence\": \"\"}, {\"id\": \"0475df6a91cb401e86762b9a2db4347f\", \"kind\": \"Deliverable\", \"title\": \"Payment\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:18.510+00:00\", \"updated\": \"2026-12-08T04:55:18.510+00:00\", \"related\": \"payment\"}, {\"id\": \"463153b8c3b04ac8bec99951262b667d\", \"kind\": \"Deliverable\", \"title\": \"Use Stripe\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:18.510+00:00\", \"updated\": \"2026-12-08T04:55:18.510+00:00\", \"related\": \"payment\", \"parent\": \"0475df6a91cb401e86762b9a2db4347f\", \"position\": \"1\"}, {\"id\": \"4a996f65e5504b7c9e6f2815e83076b4\", \"kind\": \"Responsibility\", \"title\": \"Storefront handoff\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:19.030+00:00\", \"updated\": \"2026-12-08T04:55:19.030+00:00\", \"related\": \"\", \"deliverable\": \"\", \"implement\": \"Developer\", \"supply\": \"\", \"review\": \"\", \"approve\": \"Client\"}, {\"id\": \"bcd88e47d75c4e7587e663d4d9b7846c\", \"kind\": \"Criterion\", \"title\": \"Demonstrate the agreed behaviour: Use Stripe.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:19.511+00:00\", \"updated\": \"2026-12-08T04:55:19.511+00:00\", \"related\": \"payment\", \"parent\": \"\", \"position\": \"1\"}, {\"id\": \"43be45dacb824bfa97c4f47361dac5db\", \"kind\": \"Criterion\", \"title\": \"Have the reviewer verify the outcome against \\u201cUse Stripe.\\u201d.\", \"state\": \"Proposed\", \"created\": \"2026-12-08T04:55:19.511+00:00\", \"updated\": \"2026-12-08T04:55:19.511+00:00\", \"related\": \"payment\", \"parent\": \"\", \"position\": \"2\"}], \"transcript\": []}"
+    }
+  ],
+  "events": [
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Project created",
+      "at": "2026-12-08T04:55:15.845+00:00",
+      "before": "",
+      "after": ""
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Separated evidence from Tracking",
+      "at": "2026-12-08T04:55:16.364+00:00",
+      "before": "",
+      "after": "0"
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Interpret",
+      "at": "2026-12-08T04:55:16.878+00:00",
+      "before": "",
+      "after": "Use Stripe."
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Response · Use Stripe.",
+      "at": "2026-12-08T04:55:17.024+00:00",
+      "before": "Use Stripe. · Proposed",
+      "after": "{'state': 'Confirmed'}"
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Assumption · Photographs will be supplied at kickoff.",
+      "at": "2026-12-08T04:55:17.964+00:00",
+      "before": "Photographs will be supplied at kickoff. · Proposed",
+      "after": "Photographs will be supplied at kickoff."
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Breakdown",
+      "at": "2026-12-08T04:55:18.510+00:00",
+      "before": "",
+      "after": "{}"
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Responsibility · Storefront handoff",
+      "at": "2026-12-08T04:55:19.030+00:00",
+      "before": "Storefront handoff · Proposed",
+      "after": "Storefront handoff"
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Criteria",
+      "at": "2026-12-08T04:55:19.511+00:00",
+      "before": "",
+      "after": "{}"
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Saved manual brief",
+      "at": "2026-12-08T04:55:20.428+00:00",
+      "before": "",
+      "after": "Reviewed handoff from session one."
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Saved snapshot",
+      "at": "2026-12-08T04:55:21.527+00:00",
+      "before": "",
+      "after": "Review one"
+    },
+    {
+      "project": "1G6F0NFXJ5Ynh3oUV9oWxZ8eyHWgrjvP",
+      "label": "Restored snapshot 5",
+      "at": "2026-12-08T04:55:21.654+00:00",
+      "before": "",
+      "after": "{}"
+    }
+  ]
+}

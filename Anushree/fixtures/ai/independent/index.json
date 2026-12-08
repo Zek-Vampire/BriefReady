@@ -1,0 +1,14 @@
+{
+  "authored": "2026-12-08",
+  "purpose": "Held-out evaluation for the Phase 1 deterministic intelligence.",
+  "independence": "Written as realistic client language against the requirements, without reading the rule patterns. No rule, threshold or lexicon was changed after the first run, so these cases were never used for tuning.",
+  "counts": {
+    "contradiction_positive.json": 50,
+    "contradiction_negative.json": 50,
+    "duplicate_positive.json": 50,
+    "related_distinct.json": 50,
+    "ambiguous.json": 30,
+    "complex.json": 20
+  },
+  "total": 250
+}

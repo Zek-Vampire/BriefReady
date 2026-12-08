@@ -1,0 +1,48 @@
+{
+  "note": "Labelled pairs for duplicate classification. 'expect' is the classification the engine must produce, or null when the pair is below the reporting floor. Scores were measured, not assumed; the taxonomy is lexical, so a paraphrase that shares no vocabulary is reported as related_distinct or not at all. That limitation is documented, not tuned away.",
+  "cases": [
+    {
+      "id": "identical",
+      "left": "The catalogue must list all products with prices.",
+      "right": "The catalogue must list all products with prices.",
+      "expect": "exact"
+    },
+    {
+      "id": "near-identical",
+      "left": "The catalogue must list all products with prices.",
+      "right": "The catalogue must list all products and prices.",
+      "expect": "exact"
+    },
+    {
+      "id": "verb-paraphrase",
+      "left": "Customers can purchase products online.",
+      "right": "Customers can buy products online.",
+      "expect": "paraphrase"
+    },
+    {
+      "id": "noun-paraphrase",
+      "left": "Users can upload documents securely.",
+      "right": "Users can upload files securely.",
+      "expect": "paraphrase"
+    },
+    {
+      "id": "shared-subject-different-action",
+      "left": "The checkout must accept card payments.",
+      "right": "The checkout must support refunds.",
+      "expect": "overlap"
+    },
+    {
+      "id": "unrelated",
+      "left": "Customers can track orders.",
+      "right": "Admins can export reports.",
+      "expect": null
+    },
+    {
+      "id": "lexically-distant-paraphrase",
+      "left": "Customers should be able to buy products online.",
+      "right": "Shoppers may purchase products on the website.",
+      "expect": "related_distinct",
+      "known_limitation": "A true paraphrase with almost no shared vocabulary. The deterministic layer can only reach the weakest band, which reports the pair as related but distinct and recommends retaining both. Raising sensitivity to merge it would also merge genuinely different requirements."
+    }
+  ]
+}

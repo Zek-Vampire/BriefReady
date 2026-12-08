@@ -1,0 +1,206 @@
+/* Intelligence destination. Every rule is scoped under `.intel` so nothing here can
+   change the appearance of the existing workspace pages. */
+
+.intel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.intel .intel-headline {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.intel .intel-headline h3 {
+  margin: 0 0 2px;
+}
+
+.intel .intel-runbar {
+  border-left: 3px solid var(--violet);
+}
+
+.intel .intel-runmeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin-bottom: 12px;
+}
+
+.intel .intel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.intel .intel-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.intel .intel-notice {
+  min-height: 1.2em;
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 8px 0 0;
+}
+
+.intel .intel-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.intel .intel-summary strong {
+  color: var(--ink);
+  font-size: 1.05rem;
+  margin-right: 2px;
+}
+
+.intel .findings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.intel .finding {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.intel .finding header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.intel .finding h4 {
+  margin: 0 0 6px;
+  font-size: 0.98rem;
+}
+
+.intel .finding .origin {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.intel .finding-quotes {
+  display: grid;
+  gap: 8px;
+}
+
+.intel .finding .source-text {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.intel .finding .source-text small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+  margin-top: 4px;
+}
+
+.intel .finding .question {
+  background: var(--wash);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.88rem;
+}
+
+.intel .finding-actions {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.intel .finding-actions .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.intel .chip {
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 0.76rem;
+  margin: 0 2px;
+}
+
+.intel .quality {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.intel .quality .dimensions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.intel .quality .deductions {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.82rem;
+}
+
+.intel .quality .deductions em {
+  color: var(--muted);
+  font-style: normal;
+}
+
+.intel .intel-quality {
+  display: grid;
+  gap: 14px;
+}
+
+.intel .intel-qualityrow {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+
+.intel .intel-qualityrow h4 {
+  margin: 0 0 8px;
+  font-size: 0.92rem;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.intel .intel-scope .intel-row {
+  margin-bottom: 10px;
+}
+
+@media (max-width: 760px) {
+  .intel .finding,
+  .intel .intel-qualityrow {
+    padding: 12px;
+  }
+
+  .intel .finding-actions .row button {
+    flex: 1 1 auto;
+  }
+}

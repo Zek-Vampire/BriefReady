@@ -1,0 +1,276 @@
+import React, { useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { Finding, FindingEvidence, QualityData } from "../Anushree/compiler";
+import { Badge, Copy, Empty } from "./Controls";
+import { ReviewAction } from "./useProject";
+
+const LABELS: Record<Finding["kind"], string> = {
+  contradiction: "Contradiction",
+  duplicate: "Duplicate",
+  quality: "Quality",
+  ambiguity: "Ambiguity",
+  scope_change: "Scope change",
+  risk: "Risk",
+};
+
+const NOTE_REQUIRED: ReviewAction[] = ["dismiss", "resolve"];
+const NEXT: Record<string, ReviewAction[]> = {
+  open: ["accept", "dismiss", "resolve"],
+  accepted: ["resolve", "dismiss"],
+  dismissed: ["accept", "resolve"],
+  resolved: ["dismiss"],
+};
+
+/** One quoted statement, with the same treatment the evidence explorer uses. */
+export function Quotation({ evidence }: { evidence: FindingEvidence }) {
+  return (
+    <blockquote className="source-text">
+      <mark>{evidence.quote}</mark>
+      <small>
+        {evidence.source === "original" ? "Original request" : "Client response"} ·
+        characters {evidence.start + 1}–{evidence.end}
+      </small>
+    </blockquote>
+  );
+}
+
+function Details({ finding }: { finding: Finding }) {
+  if (finding.kind === "contradiction") {
+    return (
+      <>
+        <div className="finding-quotes">
+          {finding.data.statements.map((statement, index) => (
+            <Quotation key={index} evidence={statement} />
+          ))}
+        </div>
+        <p>{finding.data.explanation}</p>
+      </>
+    );
+  }
+  if (finding.kind === "risk") {
+    return (
+      <>
+        <p>{finding.data.basis}</p>
+        <p className="sub">Mitigation: {finding.data.mitigation}</p>
+        <p className="sub">
+          Indicative risk, not a forecast. Probability {finding.data.probability} ×
+          impact {finding.data.impact}.
+        </p>
+      </>
+    );
+  }
+  if (finding.kind === "duplicate") {
+    return (
+      <>
+        <p>{finding.data.explanation}</p>
+        <p className="sub">
+          Similarity {Math.round(finding.data.similarity * 100)}% ·
+          recommended action: {finding.data.recommended_action}
+        </p>
+      </>
+    );
+  }
+  if (finding.kind === "quality") {
+    return <QualitySummary data={finding.data} />;
+  }
+  if (finding.kind === "ambiguity") {
+    return <p>{finding.data.explanation}</p>;
+  }
+  return (
+    <>
+      <p>{finding.data.requested}</p>
+      {finding.data.original && (
+        <p className="sub">Previously agreed: {finding.data.original}</p>
+      )}
+      <p className="sub">
+        Schedule: {finding.data.schedule_impact} · cost:{" "}
+        {finding.data.cost_impact} (indicative). {finding.data.basis}
+      </p>
+    </>
+  );
+}
+
+export function QualitySummary({ data }: { data: QualityData }) {
+  const deductions = data.deductions.filter((d) => d.kind === "deduction");
+  return (
+    <div className="quality">
+      <div className="dimensions">
+        {Object.entries(data.dimensions).map(([name, value]) => (
+          <span key={name}>
+            {name} {value}
+          </span>
+        ))}
+      </div>
+      <strong>{data.total}/100</strong>
+      {deductions.length > 0 && (
+        <ul className="deductions">
+          {deductions.map((entry) => (
+            <li key={entry.rule_id}>
+              <b>
+                {entry.points > 0 ? "+" : ""}
+                {entry.points}
+              </b>{" "}
+              {entry.rationale}
+              {entry.fix ? <em> Fix: {entry.fix}</em> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function FindingCard({
+  finding,
+  requirementTitle,
+  busy,
+  onReview,
+  onOpenEvidence,
+}: {
+  finding: Finding;
+  requirementTitle: (id: string | null) => string;
+  busy: boolean;
+  onReview: (action: ReviewAction, note: string) => Promise<boolean>;
+  onOpenEvidence: () => void;
+}) {
+  const [note, setNote] = useState("");
+  const allowed = NEXT[finding.status] || [];
+  // Only the payloads that define a question are allowed to render one; the others must
+  // not have wording invented for them in the client.
+  const question =
+    finding.kind === "contradiction" || finding.kind === "ambiguity"
+      ? finding.data.suggested_question
+      : "";
+  const affected =
+    "affected_requirements" in finding.data
+      ? finding.data.affected_requirements
+      : finding.requirement
+        ? [finding.requirement]
+        : [];
+
+  return (
+    <article className="finding">
+      <header>
+        <Badge>{LABELS[finding.kind]}</Badge>
+        <Badge>{finding.severity}</Badge>
+        {finding.kind === "contradiction" && (
+          <small className="origin">
+            {finding.data.detected_by === "rule"
+              ? `Detected by rule ${finding.data.rule_id}`
+              : "AI review (semantic pass)"}
+          </small>
+        )}
+        <small className="origin">
+          {finding.status === "open" ? "Awaiting review" : finding.status}
+        </small>
+      </header>
+
+      <h4>{requirementTitle(finding.requirement)}</h4>
+      <Details finding={finding} />
+
+      {affected.length > 0 && (
+        <p className="chips">
+          <span className="sub">Affects:</span>
+          {affected.map((id) => (
+            <span key={id} className="chip">
+              {requirementTitle(id)}
+            </span>
+          ))}
+        </p>
+      )}
+
+      {question && (
+        <p className="question">
+          <strong>Ask the client:</strong> {question} <Copy text={question} />
+        </p>
+      )}
+
+      {finding.review_note && (
+        <p className="sub">Review note: {finding.review_note}</p>
+      )}
+      {finding.resolution && (
+        <p className="sub">Resolution: {finding.resolution}</p>
+      )}
+
+      {allowed.length > 0 && (
+        <div className="finding-actions">
+          <label className="field">
+            <span>Review note {allowed.some((a) => NOTE_REQUIRED.includes(a)) ? "(required to dismiss or resolve)" : "(optional)"}</span>
+            <input
+              value={note}
+              maxLength={2000}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="What did the client decide?"
+            />
+          </label>
+          <div className="row">
+            {allowed.includes("accept") && (
+              <button
+                disabled={busy}
+                onClick={() => void onReview("accept", note.trim())}
+              >
+                Acknowledge
+              </button>
+            )}
+            {allowed.includes("resolve") && (
+              <button
+                disabled={busy || !note.trim()}
+                onClick={() => void onReview("resolve", note.trim())}
+              >
+                Resolve
+              </button>
+            )}
+            {allowed.includes("dismiss") && (
+              <button
+                disabled={busy || !note.trim()}
+                onClick={() => void onReview("dismiss", note.trim())}
+              >
+                Dismiss
+              </button>
+            )}
+            <button onClick={onOpenEvidence}>
+              <ExternalLink size={14} /> Open in Evidence explorer
+            </button>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function FindingList({
+  findings,
+  requirementTitle,
+  busy,
+  onReview,
+  onOpenEvidence,
+}: {
+  findings: Finding[];
+  requirementTitle: (id: string | null) => string;
+  busy: boolean;
+  onReview: (id: string, action: ReviewAction, note: string) => Promise<boolean>;
+  onOpenEvidence: () => void;
+}) {
+  if (!findings.length) {
+    return (
+      <Empty>
+        No findings match these filters. Run the analysis after changing the brief,
+        or clear the filters.
+      </Empty>
+    );
+  }
+  return (
+    <div className="findings">
+      {findings.map((finding) => (
+        <FindingCard
+          key={finding.id}
+          finding={finding}
+          requirementTitle={requirementTitle}
+          busy={busy}
+          onReview={(action, note) => onReview(finding.id, action, note)}
+          onOpenEvidence={onOpenEvidence}
+        />
+      ))}
+    </div>
+  );
+}

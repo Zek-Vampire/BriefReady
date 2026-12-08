@@ -1,0 +1,593 @@
+{
+  "project": {
+    "token": "fixture-05",
+    "name": "Fixture 05 · E-commerce",
+    "project_type": "E-commerce",
+    "source": "We want a modern website for our ceramics studio. Customers should browse the catalogue and buy online. We have product photos and want to launch quickly.",
+    "use_groq": true,
+    "draft": null,
+    "revision": 4,
+    "updated": "2026-12-08T04:51:54.147+00:00",
+    "rows": [
+      {
+        "id": "scope",
+        "title": "Deliverables",
+        "evidence": "We want a modern website for our ceramics studio.",
+        "question": "What should the first release deliver?",
+        "choices": [
+          "One focused landing page",
+          "A multi-page experience"
+        ],
+        "risk": "The team may estimate different deliverables.",
+        "parent": "",
+        "status": "confirmed",
+        "answer": "Launch a single‑page e‑commerce site with product catalogue, shopping cart, and checkout. No customer accounts, no admin panel. Use a hosted CMS like Shopify or BigCommerce.",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "We want a modern website for our ceramics studio.",
+            "start": 0,
+            "end": 49,
+            "source": "original"
+          },
+          {
+            "quote": "Customers should browse the catalogue and buy online.",
+            "start": 50,
+            "end": 103,
+            "source": "original"
+          }
+        ],
+        "category": "Delivery",
+        "lifecycle": "Confirmed",
+        "origin": "Explicitly stated",
+        "intent": "Excluded",
+        "tradeoffs": {
+          "One focused landing page": "Limits navigation and content production for the first release.",
+          "A multi-page experience": "Requires a page inventory and review of each page."
+        },
+        "phase": "Initial release",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": true,
+        "decisionOrigin": "Approved AI suggestion"
+      },
+      {
+        "id": "design",
+        "title": "Visual direction",
+        "evidence": "modern website",
+        "question": "Which reference design and observable visual details would meet your expectations?",
+        "choices": [
+          "Yes, it must be responsive",
+          "No, a fixed layout is fine"
+        ],
+        "risk": "A subjective design target can trigger repeated revisions.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "modern website",
+            "start": 10,
+            "end": 24,
+            "source": "original"
+          }
+        ],
+        "category": "Design",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {
+          "Minimal layout with generous space": "Places more emphasis on photography and content hierarchy.",
+          "Bold editorial layout with strong colour": "Requires agreement on brand assets and visual contrast."
+        },
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "accounts",
+        "title": "Customer accounts",
+        "evidence": "buy online",
+        "question": "Do you require user accounts for purchases?",
+        "choices": [
+          "Yes, include customer accounts",
+          "No, exclude customer accounts"
+        ],
+        "risk": "Account requirements can change the delivery estimate.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "buy online",
+            "start": 92,
+            "end": 102,
+            "source": "original"
+          }
+        ],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {
+          "Yes, include customer accounts": "Adds sign-in, recovery and stored account data.",
+          "No, exclude customer accounts": "Leaves identity-free flows to define, including guest checkout when relevant."
+        },
+        "phase": "Unscheduled",
+        "severity": "Critical",
+        "priorityReason": "Controls 3 downstream decisions about identity and access.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "login",
+        "title": "Sign-in method",
+        "evidence": "",
+        "question": "How should customers sign in?",
+        "choices": [
+          "Email and password",
+          "Email sign-in link"
+        ],
+        "risk": "An unspecified sign-in method can delay onboarding.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Technical",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "recovery",
+        "title": "Account recovery",
+        "evidence": "",
+        "question": "How should users recover access?",
+        "choices": [
+          "Email recovery link",
+          "Support-assisted recovery"
+        ],
+        "risk": "Users may lose access to their accounts.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "data",
+        "title": "Account data",
+        "evidence": "",
+        "question": "Which account details should be stored?",
+        "choices": [
+          "Email address only",
+          "Email and display name"
+        ],
+        "risk": "The team may collect unnecessary customer data.",
+        "parent": "accounts",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Technical",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "content",
+        "title": "Content ownership",
+        "evidence": "product photos",
+        "question": "Will you provide alt text for the photos?",
+        "choices": [
+          "Yes, alt text is provided",
+          "No, alt text is not needed"
+        ],
+        "risk": "Launch can stall while both sides wait for content.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "product photos",
+            "start": 112,
+            "end": 126,
+            "source": "original"
+          }
+        ],
+        "category": "Content",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {
+          "Client supplies final copy and images": "Delivery depends on receiving approved assets.",
+          "Delivery team prepares copy and images": "Adds production and review work to scope."
+        },
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "deadline",
+        "title": "Delivery target",
+        "evidence": "launch quickly",
+        "question": "Which calendar date and launch milestone can both sides commit to?",
+        "choices": [
+          "Yes, within 2 weeks",
+          "No, a longer timeline is acceptable"
+        ],
+        "risk": "An undefined milestone creates conflicting expectations.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "launch quickly",
+            "start": 139,
+            "end": 153,
+            "source": "original"
+          }
+        ],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "acceptance",
+        "title": "Acceptance criteria",
+        "evidence": "",
+        "question": "How will the client accept the work?",
+        "choices": [
+          "Client approves the agreed checklist",
+          "Client signs off after a walkthrough"
+        ],
+        "risk": "The team may deliver without a shared definition of done.",
+        "parent": "",
+        "status": "missing",
+        "answer": "",
+        "owner": "",
+        "refs": [],
+        "category": "Delivery",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "statement-49",
+        "title": "Source statement 1",
+        "evidence": "Customers should browse the catalogue and buy online.",
+        "question": "What wording should enter the agreed scope?",
+        "choices": [
+          "Customers should browse the catalogue and buy online."
+        ],
+        "risk": "Confirm the intended meaning with the client.",
+        "parent": "",
+        "status": "unclear",
+        "answer": "",
+        "owner": "",
+        "refs": [
+          {
+            "quote": "Customers should browse the catalogue and buy online.",
+            "start": 50,
+            "end": 103,
+            "source": "original"
+          }
+        ],
+        "category": "Functional",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "catalogue",
+        "title": "Catalogue",
+        "parent": "",
+        "evidence": "Customers should browse the catalogue and buy online.",
+        "question": "Which products and details should customers see?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Functional",
+        "refs": [
+          {
+            "quote": "Customers should browse the catalogue and buy online.",
+            "start": 50,
+            "end": 103,
+            "source": "original"
+          }
+        ],
+        "status": "unclear",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "checkout",
+        "title": "Checkout",
+        "parent": "",
+        "evidence": "Customers should browse the catalogue and buy online.",
+        "question": "How should a customer complete a purchase?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Functional",
+        "refs": [
+          {
+            "quote": "Customers should browse the catalogue and buy online.",
+            "start": 50,
+            "end": 103,
+            "source": "original"
+          }
+        ],
+        "status": "unclear",
+        "lifecycle": "Unreviewed",
+        "origin": "Explicitly stated",
+        "intent": "Requested",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Medium",
+        "priorityReason": "Affects release scope, verification or the delivery agreement.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "payment",
+        "title": "Payment",
+        "parent": "",
+        "evidence": "",
+        "question": "Which payment provider and payment flows should be supported?",
+        "choices": [
+          "Use Razorpay",
+          "Use Stripe",
+          "No online payments"
+        ],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Technical",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {
+          "Use Razorpay": "Requires a provider account and agreement on checkout, verification and refunds.",
+          "Use Stripe": "Requires integration with its checkout flow and confirmation of account access.",
+          "No online payments": "The project needs another way to record or collect payment."
+        },
+        "phase": "Unscheduled",
+        "severity": "High",
+        "priorityReason": "Affects architecture or the applicability of downstream decisions.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "orders",
+        "title": "Orders",
+        "parent": "",
+        "evidence": "",
+        "question": "Who processes orders and handles exceptions?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Operational",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "management",
+        "title": "Management",
+        "parent": "",
+        "evidence": "",
+        "question": "Who may manage products and what edits can they make?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Operational",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      },
+      {
+        "id": "refunds",
+        "title": "Refunds",
+        "parent": "payment",
+        "evidence": "",
+        "question": "Who handles refunds, and which flow needs support?",
+        "choices": [],
+        "risk": "",
+        "answer": "",
+        "owner": "",
+        "category": "Operational",
+        "refs": [],
+        "status": "missing",
+        "lifecycle": "Unreviewed",
+        "origin": "Inferred",
+        "intent": "Unspecified",
+        "tradeoffs": {},
+        "phase": "Unscheduled",
+        "severity": "Low",
+        "priorityReason": "Can usually be clarified during preparation of this deliverable.",
+        "duplicateCandidate": false
+      }
+    ],
+    "records": [
+      {
+        "id": "f42296a217b249ba87382dc7e35e6c02",
+        "kind": "Milestone",
+        "title": "We have product photos and want to launch quickly.",
+        "state": "Proposed",
+        "created": "2026-12-08T04:51:51.303+00:00",
+        "updated": "2026-12-08T04:51:51.303+00:00",
+        "date": "",
+        "notes": "Verify the exact date.",
+        "evidence": "We have product photos and want to launch quickly.",
+        "related": "scope",
+        "owner": "",
+        "reason": "",
+        "reference": {
+          "quote": "We have product photos and want to launch quickly.",
+          "start": 104,
+          "end": 154,
+          "source": "original"
+        }
+      },
+      {
+        "id": "cde3e66bf5624c7e89852ba7c076b308",
+        "kind": "Asset",
+        "title": "product photos",
+        "state": "Proposed",
+        "created": "2026-12-08T04:51:51.303+00:00",
+        "updated": "2026-12-08T04:51:51.303+00:00",
+        "access": "Not requested",
+        "evidence": "We have product photos and want to launch quickly.",
+        "related": "scope",
+        "owner": "",
+        "reason": "",
+        "reference": {
+          "quote": "We have product photos and want to launch quickly.",
+          "start": 104,
+          "end": 154,
+          "source": "original"
+        }
+      }
+    ],
+    "transcript": [
+      {
+        "user": "",
+        "assistant": {
+          "reply": "Here are three focused options you can pick for the first release of your ceramics studio website. Each keeps the launch fast while giving you a solid foundation for growth.",
+          "recommendations": [
+            {
+              "topic": "scope",
+              "proposal": "Launch a single‑page e‑commerce site with product catalogue, shopping cart, and checkout. No customer accounts, no admin panel. Use a hosted CMS like Shopify or BigCommerce.",
+              "reason": "Fast to build, minimal maintenance, and lets you start selling immediately with the photos you already have."
+            },
+            {
+              "topic": "design",
+              "proposal": "Adopt a clean, minimal visual style with high‑resolution product images and a light‑color palette. Use a responsive grid layout and simple navigation.",
+              "reason": "Matches the artisanal feel of ceramics, ensures images shine, and keeps development time short."
+            },
+            {
+              "topic": "payment",
+              "proposal": "Integrate a single payment gateway (e.g., Stripe) that supports credit cards and Apple Pay. Use the gateway’s hosted checkout to avoid PCI compliance work.",
+              "reason": "Reduces security overhead, speeds up development, and provides a reliable, trusted payment flow for customers."
+            }
+          ]
+        }
+      },
+      {
+        "user": "Can you suggest a simpler version for a one-week launch?",
+        "assistant": {
+          "reply": "Sure! Here are two ultra‑light options that can be ready in a week, each keeping the core buying flow but cutting out extra features.",
+          "recommendations": [
+            {
+              "topic": "scope",
+              "proposal": "Build a static site with a single product page per item and a simple ‘Add to Cart’ button that opens a modal checkout. No user accounts, no backend – just a static HTML/CSS/JS bundle hosted on Netlify or Vercel.",
+              "reason": "Zero server maintenance, instant deployment, and you can publish the photos you already have in under a week."
+            },
+            {
+              "topic": "payment",
+              "proposal": "Use Stripe’s Checkout Session embedded in the modal. The customer is redirected to Stripe’s secure page, then returned to your site with a confirmation page.",
+              "reason": "No PCI compliance work, instant integration, and you can start selling right away with minimal code."
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "snapshots": [],
+  "events": [
+    {
+      "project": "ajkU5tkF3Khgm0SH-Cm15eCbEGHDlEvN",
+      "label": "Project created",
+      "at": "2026-12-08T04:51:51.303+00:00",
+      "before": "",
+      "after": ""
+    },
+    {
+      "project": "ajkU5tkF3Khgm0SH-Cm15eCbEGHDlEvN",
+      "label": "Assistant conversation",
+      "at": "2026-12-08T04:51:53.006+00:00",
+      "before": "",
+      "after": ""
+    },
+    {
+      "project": "ajkU5tkF3Khgm0SH-Cm15eCbEGHDlEvN",
+      "label": "Assistant conversation",
+      "at": "2026-12-08T04:51:53.971+00:00",
+      "before": "",
+      "after": ""
+    },
+    {
+      "project": "ajkU5tkF3Khgm0SH-Cm15eCbEGHDlEvN",
+      "label": "Approved Deliverables",
+      "at": "2026-12-08T04:51:54.147+00:00",
+      "before": "",
+      "after": "Launch a single‑page e‑commerce site with product catalogue, shopping cart, and checkout. No customer accounts, no admin panel. Use a hosted CMS like Shopify or BigCommerce."
+    }
+  ]
+}

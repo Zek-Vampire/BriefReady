@@ -1,0 +1,402 @@
+[
+  {
+    "id": "dp-001",
+    "left": "Users can upload documents to their account.",
+    "right": "Customers can upload files into their account.",
+    "gold": "duplicate",
+    "explanation": "Same capability, different nouns.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-002",
+    "left": "The catalogue must list all products with prices.",
+    "right": "All products and their prices must appear in the catalogue.",
+    "gold": "duplicate",
+    "explanation": "Word order and voice differ; meaning is identical.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-003",
+    "left": "Customers can track the status of their order.",
+    "right": "Shoppers can see where their order is.",
+    "gold": "duplicate",
+    "explanation": "Same capability in plainer wording.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-004",
+    "left": "Admins must be able to add new products.",
+    "right": "Administrators can create new product listings.",
+    "gold": "duplicate",
+    "explanation": "add/create and product/listing are synonyms here.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-005",
+    "left": "The checkout must accept Visa and Mastercard.",
+    "right": "Checkout should support Visa and Mastercard payments.",
+    "gold": "duplicate",
+    "explanation": "Same payment methods.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-006",
+    "left": "The site must be available 99.9% of the time.",
+    "right": "Availability target is 99.9% uptime.",
+    "gold": "duplicate",
+    "explanation": "Same measurable target.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-007",
+    "left": "Users receive a confirmation email after ordering.",
+    "right": "An order confirmation email is sent to the customer.",
+    "gold": "duplicate",
+    "explanation": "Same notification.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-008",
+    "left": "Staff can export reports to CSV.",
+    "right": "Reports can be exported as CSV files by staff members.",
+    "gold": "duplicate",
+    "explanation": "Passive paraphrase of one capability.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-009",
+    "left": "The search must return results in under one second.",
+    "right": "Search results should appear within one second.",
+    "gold": "duplicate",
+    "explanation": "Same latency budget.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-010",
+    "left": "Passwords must be at least 12 characters.",
+    "right": "A password needs a minimum of 12 characters.",
+    "gold": "duplicate",
+    "explanation": "Same rule.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-011",
+    "left": "Customers can reset their password by email.",
+    "right": "Password reset is available through email for customers.",
+    "gold": "duplicate",
+    "explanation": "Same flow.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-012",
+    "left": "The mobile layout must work at 390 pixels.",
+    "right": "Mobile view must render correctly at 390 px.",
+    "gold": "duplicate",
+    "explanation": "Same breakpoint.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-013",
+    "left": "Products can be filtered by category and price.",
+    "right": "Filtering products by price and category is required.",
+    "gold": "duplicate",
+    "explanation": "Same filter set.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-014",
+    "left": "The invoice must be downloadable as a PDF.",
+    "right": "Customers can download their invoice in PDF format.",
+    "gold": "duplicate",
+    "explanation": "Same deliverable.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-015",
+    "left": "Orders over 100 GBP ship free.",
+    "right": "Free shipping applies to orders above 100 GBP.",
+    "gold": "duplicate",
+    "explanation": "Same threshold rule.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-016",
+    "left": "Admins can delete cancelled orders.",
+    "right": "Cancelled orders can be removed by an administrator.",
+    "gold": "duplicate",
+    "explanation": "Same permission.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-017",
+    "left": "The dashboard shows daily sales totals.",
+    "right": "Daily sales totals appear on the dashboard.",
+    "gold": "duplicate",
+    "explanation": "Same view.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-018",
+    "left": "New users must verify their email address.",
+    "right": "Email verification is required for new accounts.",
+    "gold": "duplicate",
+    "explanation": "Same gate.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-019",
+    "left": "The system must log every failed login.",
+    "right": "Every failed sign-in attempt is recorded in the system log.",
+    "gold": "duplicate",
+    "explanation": "log/record and login/sign-in are synonyms.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-020",
+    "left": "Only managers can approve refunds.",
+    "right": "Refund approval is restricted to managers.",
+    "gold": "duplicate",
+    "explanation": "Same restriction.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-021",
+    "left": "Shoppers should be able to buy products online.",
+    "right": "Customers can purchase items through the website.",
+    "gold": "duplicate",
+    "explanation": "buy/purchase, online/website.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "dp-022",
+    "left": "The site must feel fast to visitors.",
+    "right": "Pages should appear quickly for users.",
+    "gold": "duplicate",
+    "explanation": "Both state a speed expectation.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "dp-023",
+    "left": "We need a way for people to get in touch.",
+    "right": "There must be a contact option for visitors.",
+    "gold": "duplicate",
+    "explanation": "Same capability.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-024",
+    "left": "The client wants a blog.",
+    "right": "A news section is required on the site.",
+    "gold": "duplicate",
+    "explanation": "Same content type under a different name.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "dp-025",
+    "left": "Users must be able to log in.",
+    "right": "Sign-in must be available to customers.",
+    "gold": "duplicate",
+    "explanation": "Same capability.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-026",
+    "left": "Nothing should be usable without an account.",
+    "right": "Only registered users may access the site.",
+    "gold": "duplicate",
+    "explanation": "Same restriction.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-027",
+    "left": "Payments go through PayPal.",
+    "right": "We will take payments with PayPal.",
+    "gold": "duplicate",
+    "explanation": "Same provider.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-028",
+    "left": "The app should be available in French and German.",
+    "right": "We need localisation for French and German.",
+    "gold": "duplicate",
+    "explanation": "Same locales.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-029",
+    "left": "Customers can cancel an order before it ships.",
+    "right": "An order may be cancelled while it is still unshipped.",
+    "gold": "duplicate",
+    "explanation": "Same rule.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-030",
+    "left": "Reports must be produced monthly.",
+    "right": "Each month a report is generated.",
+    "gold": "duplicate",
+    "explanation": "Same cadence.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-031",
+    "left": "Admins receive an alert for failed payments.",
+    "right": "Failed payments trigger a notification to administrators.",
+    "gold": "duplicate",
+    "explanation": "Same alert.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-032",
+    "left": "Products must support multiple images.",
+    "right": "A product can have several photos.",
+    "gold": "duplicate",
+    "explanation": "imagess/photos, multiple/several.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-033",
+    "left": "Users can save items to a wishlist.",
+    "right": "Shoppers can add products to a favourites list.",
+    "gold": "duplicate",
+    "explanation": "wishlist/favourites, save/add.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-034",
+    "left": "The footer must show the company address.",
+    "right": "Company address appears at the bottom of every page.",
+    "gold": "duplicate",
+    "explanation": "Same placement.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-035",
+    "left": "Support tickets must be answered within one working day.",
+    "right": "A support request should get a reply in one business day.",
+    "gold": "duplicate",
+    "explanation": "working day / business day.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-036",
+    "left": "The data must be backed up nightly.",
+    "right": "Nightly backups of the database are required.",
+    "gold": "duplicate",
+    "explanation": "Same schedule.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-037",
+    "left": "Customers can pay with Apple Pay.",
+    "right": "Apple Pay is supported at checkout.",
+    "gold": "duplicate",
+    "explanation": "Same method.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-038",
+    "left": "Staff must not see customer card numbers.",
+    "right": "Card numbers are hidden from staff.",
+    "gold": "duplicate",
+    "explanation": "Same restriction.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-039",
+    "left": "The homepage must have a hero banner.",
+    "right": "A large banner is needed at the top of the homepage.",
+    "gold": "duplicate",
+    "explanation": "Same element.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-040",
+    "left": "Products out of stock are hidden.",
+    "right": "Out-of-stock products should not be displayed.",
+    "gold": "duplicate",
+    "explanation": "Same behaviour.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-041",
+    "left": "The client needs a privacy policy page.",
+    "right": "A privacy policy must be published.",
+    "gold": "duplicate",
+    "explanation": "Same deliverable.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-042",
+    "left": "Orders are confirmed by SMS.",
+    "right": "An SMS confirms each order.",
+    "gold": "duplicate",
+    "explanation": "Same channel.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-043",
+    "left": "Admins can impersonate a customer to help them.",
+    "right": "Support can log in as a customer to assist.",
+    "gold": "duplicate",
+    "explanation": "Same capability.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-044",
+    "left": "The site must block users after five failed attempts.",
+    "right": "Five failed sign-ins lock the account.",
+    "gold": "duplicate",
+    "explanation": "Same rule.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-045",
+    "left": "Customers can request a VAT invoice.",
+    "right": "A VAT receipt can be requested by customers.",
+    "gold": "duplicate",
+    "explanation": "invoice/receipt.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-046",
+    "left": "The checkout shows a delivery estimate.",
+    "right": "A delivery estimate appears during checkout.",
+    "gold": "duplicate",
+    "explanation": "Same element.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-047",
+    "left": "Products can be scheduled to publish later.",
+    "right": "Publishing a product can be scheduled in advance.",
+    "gold": "duplicate",
+    "explanation": "Same capability.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-048",
+    "left": "The team wants a staging environment.",
+    "right": "A staging server is required.",
+    "gold": "duplicate",
+    "explanation": "environment/server.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "dp-049",
+    "left": "Managers can reassign tasks between staff.",
+    "right": "Tasks can be reassigned by managers.",
+    "gold": "duplicate",
+    "explanation": "Passive paraphrase.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "dp-050",
+    "left": "The site must not require JavaScript to read articles.",
+    "right": "Articles must be readable with JavaScript disabled.",
+    "gold": "duplicate",
+    "explanation": "Same constraint.",
+    "difficulty": "medium"
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "database": "Siddharth\\briefready.sqlite3",
+  "user_version": 1,
+  "counts": {
+    "projects": 12,
+    "entities": 269,
+    "events": 68,
+    "snapshots": 8
+  },
+  "added_tables": {},
+  "entity_fingerprint": "b8b3d79a49cbb9eec5627f371e5a911d60acfb59a4abf85c45c759df506a3c40",
+  "problems": []
+}

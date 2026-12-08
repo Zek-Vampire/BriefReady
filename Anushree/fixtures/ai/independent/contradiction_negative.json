@@ -1,0 +1,602 @@
+[
+  {
+    "id": "cn-001",
+    "statements": [
+      "Users must register to save an address, and guest checkout is available.",
+      "Accounts are optional but recommended."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "One statement already describes the coexistence; a discount for signing up and an optional account are not in conflict.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-002",
+    "statements": [
+      "Include customer accounts in the MVP.",
+      "Without accounts, users can still order."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Accounts can exist and ordering can remain possible without one.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cn-003",
+    "statements": [
+      "Prices are shown in USD.",
+      "European customers see prices in EUR."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Per-region currency is a normal configuration, not a conflict.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-004",
+    "statements": [
+      "Support hours are 9 to 5 on weekdays.",
+      "Urgent issues are handled at weekends."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "The weekend service is an explicit exception to the stated hours.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-005",
+    "statements": [
+      "Delivery is 2027-07-01.",
+      "Delivery is 2027-07-01."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "The same date repeated.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-006",
+    "statements": [
+      "Managers can edit prices.",
+      "Managers can view prices."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Editing implies viewing; both hold.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-007",
+    "statements": [
+      "Staff can view customer records.",
+      "Staff can edit customer records."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two compatible permissions on the same role.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-008",
+    "statements": [
+      "The site must be fast.",
+      "The site must load in 2 seconds."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "The measurable target satisfies the subjective one.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-009",
+    "statements": [
+      "We must use Stripe.",
+      "We must use Stripe for card payments."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "The second statement narrows the first.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-010",
+    "statements": [
+      "The site must be mobile responsive.",
+      "Desktop must also be supported."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Both can be true of one responsive build.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-011",
+    "statements": [
+      "The build budget is 5000 GBP.",
+      "No ongoing cost is acceptable."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "One-off build cost and zero running cost are independent.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-012",
+    "statements": [
+      "Customers must register before checkout.",
+      "Registered customers can check out faster."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "A speed benefit for registered users does not remove the requirement.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-013",
+    "statements": [
+      "Guest checkout is available.",
+      "Guests can track orders by email."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Tracking without an account complements guest checkout.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-014",
+    "statements": [
+      "Accounts are optional.",
+      "Accounts require email verification."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Optional availability and verification of those that exist are compatible.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-015",
+    "statements": [
+      "Data is deleted after 30 days.",
+      "Backups are kept for 90 days."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Live data and backup retention are different stores.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-016",
+    "statements": [
+      "Page load must be under 2 seconds.",
+      "Images must be optimised."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Optimisation is a means to the target.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-017",
+    "statements": [
+      "Search must return results in 1 second.",
+      "Search must support filters."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Latency and features are independent requirements.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-018",
+    "statements": [
+      "Availability must be 99.9%.",
+      "Downtime must be announced in advance."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Communication about downtime does not change the target.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-019",
+    "statements": [
+      "Only managers can approve refunds.",
+      "Managers can reject refunds."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Approving and rejecting are both manager powers.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-020",
+    "statements": [
+      "Managers can approve refunds.",
+      "Admins can approve refunds."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two roles may hold the same permission.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-021",
+    "statements": [
+      "Reports go to the finance team.",
+      "Reports go to managers."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two recipients, one report.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-022",
+    "statements": [
+      "The logo must be supplied by the client.",
+      "The client will supply brand colours."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two assets, one supplier.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-023",
+    "statements": [
+      "Support is available 24/7.",
+      "Support has a 4 hour response target."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Coverage and response time are different commitments.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-024",
+    "statements": [
+      "The app must work on iOS.",
+      "The app must work on Android."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two platforms, one app.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-025",
+    "statements": [
+      "We need a monthly report.",
+      "Reports must be emailed on the 1st."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "The second statement schedules the first.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-026",
+    "statements": [
+      "Prices include VAT.",
+      "Invoices show VAT separately."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Display price and invoice breakdown can differ.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-027",
+    "statements": [
+      "Retail customers see retail prices.",
+      "Trade customers see trade prices."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two audiences, two prices.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-028",
+    "statements": [
+      "Product photos are required.",
+      "Product descriptions are required."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two different fields.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-029",
+    "statements": [
+      "Orders over 100 ship free.",
+      "Shipping is 5 GBP under 100."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "A threshold rule and its complement.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-030",
+    "statements": [
+      "Passwords need 12 characters.",
+      "Passwords must include a symbol."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two constraints that compose.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-031",
+    "statements": [
+      "The checkout must accept cards.",
+      "The checkout must accept PayPal."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two payment methods.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-032",
+    "statements": [
+      "Users can delete their account.",
+      "Deleting an account requires confirmation."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "A confirmation step for an allowed action.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-033",
+    "statements": [
+      "We must use Postgres.",
+      "The database must be relational."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Postgres is relational.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-034",
+    "statements": [
+      "We must use Postgres.",
+      "We must not use MySQL."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Requiring one database and banning another are compatible.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-035",
+    "statements": [
+      "The site launches 2027-03-01.",
+      "Marketing starts 2027-02-01."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two different events with two dates.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-036",
+    "statements": [
+      "Phase one ships 2027-05-05.",
+      "Phase two ships 2027-09-01."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two phases, two dates.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-037",
+    "statements": [
+      "We need it soon.",
+      "We need it done properly."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Speed and quality are in tension but both are achievable.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-038",
+    "statements": [
+      "This is urgent.",
+      "Quality matters more than speed."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "A priority statement, not an opposed requirement.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-039",
+    "statements": [
+      "Customers can request a refund within 30 days.",
+      "Refunds are processed by finance."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Who requests and who processes are different actors.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-040",
+    "statements": [
+      "Admins can export data.",
+      "Exports are logged."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "A permission and an audit trail.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-041",
+    "statements": [
+      "We do not want customer accounts.",
+      "Shoppers order as guests."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Both statements describe the same no-account model.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-042",
+    "statements": [
+      "Include accounts.",
+      "Accounts are required for checkout."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Inclusion and requirement are consistent.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-043",
+    "statements": [
+      "The client wants a fast site.",
+      "The client wants a modern design."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two vague wishes, no conflict.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-044",
+    "statements": [
+      "We cannot spend more than 5000 on the build.",
+      "There is no monthly fee."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Build budget and running cost are separate.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-045",
+    "statements": [
+      "The database must be backed up nightly.",
+      "Backups must be encrypted."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Frequency and protection compose.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-046",
+    "statements": [
+      "Users must sign in to see prices.",
+      "Trade customers must sign in to see trade prices."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "The second is a narrower case of the first.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cn-047",
+    "statements": [
+      "Emails are sent to customers.",
+      "Emails are sent to staff."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Different recipients, different emails.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-048",
+    "statements": [
+      "The site must support 1000 concurrent users.",
+      "The site must support 2000 concurrent users."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "A higher capacity satisfies the lower one; the stricter number governs.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cn-049",
+    "statements": [
+      "The build must use React.",
+      "The build must use TypeScript."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Two compatible technology choices.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cn-050",
+    "statements": [
+      "Product pages load in 1 second.",
+      "Checkout loads in 3 seconds."
+    ],
+    "gold": "none",
+    "expected_category": null,
+    "expected_evidence": [],
+    "explanation": "Different pages with different budgets.",
+    "difficulty": "medium"
+  }
+]

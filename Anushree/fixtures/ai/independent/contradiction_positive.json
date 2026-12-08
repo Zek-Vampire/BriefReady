@@ -1,0 +1,752 @@
+[
+  {
+    "id": "cp-001",
+    "statements": [
+      "We want guest checkout so people can buy without creating an account.",
+      "All customers must register before payment."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "We want guest checkout so people can buy without creating an account.",
+      "All customers must register before payment."
+    ],
+    "explanation": "The same visitor is allowed to buy without an account and required to have one.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-002",
+    "statements": [
+      "Shoppers can check out as guests.",
+      "Registration is required to place an order."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Shoppers can check out as guests.",
+      "Registration is required to place an order."
+    ],
+    "explanation": "Guest checkout removes the registration the second statement makes mandatory.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-003",
+    "statements": [
+      "Let visitors buy without registering.",
+      "Every visitor must sign in before purchase."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Let visitors buy without registering.",
+      "Every visitor must sign in before purchase."
+    ],
+    "explanation": "Both pace the same purchase step in incompatible ways.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-004",
+    "statements": [
+      "Guest checkout must stay available.",
+      "A user account is mandatory for checkout."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Guest checkout must stay available.",
+      "A user account is mandatory for checkout."
+    ],
+    "explanation": "Optional-guest and mandatory-account cannot both hold at checkout.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-005",
+    "statements": [
+      "People should be able to order without an account.",
+      "Accounts are required to complete a purchase."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "People should be able to order without an account.",
+      "Accounts are required to complete a purchase."
+    ],
+    "explanation": "An order can and cannot be placed without an account.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-006",
+    "statements": [
+      "The first release needs customer accounts for order history.",
+      "We do not want customer accounts in this release."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "The first release needs customer accounts for order history.",
+      "We do not want customer accounts in this release."
+    ],
+    "explanation": "Accounts are both in and out of the same release.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-007",
+    "statements": [
+      "Include user accounts so people can save favourites.",
+      "Exclude user accounts from the first release."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Include user accounts so people can save favourites.",
+      "Exclude user accounts from the first release."
+    ],
+    "explanation": "Direct include/exclude opposition.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-008",
+    "statements": [
+      "We require accounts for repeat customers.",
+      "There should be no accounts at all."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "We require accounts for repeat customers.",
+      "There should be no accounts at all."
+    ],
+    "explanation": "Accounts are required and forbidden.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-009",
+    "statements": [
+      "Customers need accounts to see past orders.",
+      "Customers can view order history without accounts."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Customers need accounts to see past orders.",
+      "Customers can view order history without accounts."
+    ],
+    "explanation": "The same information is gated and ungated.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-010",
+    "statements": [
+      "Managers can edit product prices.",
+      "Price editing is view only for managers."
+    ],
+    "gold": "contradiction",
+    "expected_category": "permission",
+    "expected_evidence": [
+      "Managers can edit product prices.",
+      "Price editing is view only for managers."
+    ],
+    "explanation": "One statement grants a write action the other forbids.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-011",
+    "statements": [
+      "Staff accounts are read-only for customer records.",
+      "Staff must be able to update customer addresses."
+    ],
+    "gold": "contradiction",
+    "expected_category": "permission",
+    "expected_evidence": [
+      "Staff accounts are read-only for customer records.",
+      "Staff must be able to update customer addresses."
+    ],
+    "explanation": "Read-only and update cannot both apply to the same staff role.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-012",
+    "statements": [
+      "The catalogue is read-only for the content team.",
+      "The content team manages catalogue entries."
+    ],
+    "gold": "contradiction",
+    "expected_category": "permission",
+    "expected_evidence": [
+      "The catalogue is read-only for the content team.",
+      "The content team manages catalogue entries."
+    ],
+    "explanation": "Management implies writes the read-only rule removes.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-013",
+    "statements": [
+      "Support can only view order notes.",
+      "Support can delete order notes."
+    ],
+    "gold": "contradiction",
+    "expected_category": "permission",
+    "expected_evidence": [
+      "Support can only view order notes.",
+      "Support can delete order notes."
+    ],
+    "explanation": "Deleting is a write action against a view-only role.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-014",
+    "statements": [
+      "There must be no ongoing cost for hosting.",
+      "Hosting will use a monthly subscription plan."
+    ],
+    "gold": "contradiction",
+    "expected_category": "constraint",
+    "expected_evidence": [
+      "There must be no ongoing cost for hosting.",
+      "Hosting will use a monthly subscription plan."
+    ],
+    "explanation": "A monthly subscription is exactly the ongoing cost ruled out.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-015",
+    "statements": [
+      "The database must have zero running cost.",
+      "We will use a paid plan for the database."
+    ],
+    "gold": "contradiction",
+    "expected_category": "constraint",
+    "expected_evidence": [
+      "The database must have zero running cost.",
+      "We will use a paid plan for the database."
+    ],
+    "explanation": "A paid plan contradicts zero running cost.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-016",
+    "statements": [
+      "No recurring fees are acceptable.",
+      "Send email through a service with recurring billing."
+    ],
+    "gold": "contradiction",
+    "expected_category": "constraint",
+    "expected_evidence": [
+      "No recurring fees are acceptable.",
+      "Send email through a service with recurring billing."
+    ],
+    "explanation": "Recurring billing is a recurring fee.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-017",
+    "statements": [
+      "We have no monthly fee budget.",
+      "Use a subscription tool for invoicing."
+    ],
+    "gold": "contradiction",
+    "expected_category": "constraint",
+    "expected_evidence": [
+      "We have no monthly fee budget.",
+      "Use a subscription tool for invoicing."
+    ],
+    "explanation": "A subscription is a monthly fee.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-018",
+    "statements": [
+      "Build the storefront with Shopify.",
+      "We must not use Shopify for this project."
+    ],
+    "gold": "contradiction",
+    "expected_category": "technical_decision",
+    "expected_evidence": [
+      "Build the storefront with Shopify.",
+      "We must not use Shopify for this project."
+    ],
+    "explanation": "The same technology is required and forbidden.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-019",
+    "statements": [
+      "Payments must use Stripe.",
+      "Avoid Stripe because of the fees."
+    ],
+    "gold": "contradiction",
+    "expected_category": "technical_decision",
+    "expected_evidence": [
+      "Payments must use Stripe.",
+      "Avoid Stripe because of the fees."
+    ],
+    "explanation": "The same provider is required and forbidden.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-020",
+    "statements": [
+      "The backend must run on Firebase.",
+      "Firebase is not allowed in this project."
+    ],
+    "gold": "contradiction",
+    "expected_category": "technical_decision",
+    "expected_evidence": [
+      "The backend must run on Firebase.",
+      "Firebase is not allowed in this project."
+    ],
+    "explanation": "A named technology is both mandated and banned.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-021",
+    "statements": [
+      "Launch is fixed at 2027-03-01.",
+      "Everything must be live by 2027-04-15."
+    ],
+    "gold": "contradiction",
+    "expected_category": "deadline",
+    "expected_evidence": [
+      "Launch is fixed at 2027-03-01.",
+      "Everything must be live by 2027-04-15."
+    ],
+    "explanation": "Two launch dates six weeks apart.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-022",
+    "statements": [
+      "Go live on 2027-01-10.",
+      "Final delivery is 2027-01-24."
+    ],
+    "gold": "contradiction",
+    "expected_category": "deadline",
+    "expected_evidence": [
+      "Go live on 2027-01-10.",
+      "Final delivery is 2027-01-24."
+    ],
+    "explanation": "Two different go-live dates for the same delivery.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-023",
+    "statements": [
+      "Phase one ships 2027-05-05.",
+      "Phase one ships 2027-06-01."
+    ],
+    "gold": "contradiction",
+    "expected_category": "deadline",
+    "expected_evidence": [
+      "Phase one ships 2027-05-05.",
+      "Phase one ships 2027-06-01."
+    ],
+    "explanation": "One phase, two dates.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-024",
+    "statements": [
+      "We need it ASAP.",
+      "The delivery date is 2027-02-01."
+    ],
+    "gold": "contradiction",
+    "expected_category": "deadline",
+    "expected_evidence": [
+      "We need it ASAP.",
+      "The delivery date is 2027-02-01."
+    ],
+    "explanation": "Unbounded urgency cannot be scheduled against a fixed date.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-025",
+    "statements": [
+      "This is urgent.",
+      "Handover on 2027-09-30."
+    ],
+    "gold": "contradiction",
+    "expected_category": "deadline",
+    "expected_evidence": [
+      "This is urgent.",
+      "Handover on 2027-09-30."
+    ],
+    "explanation": "Urgency and a distant fixed date pace the same delivery.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-026",
+    "statements": [
+      "Product pages must load in 2 seconds.",
+      "Every page must load within 500 ms."
+    ],
+    "gold": "contradiction",
+    "expected_category": "numeric_target",
+    "expected_evidence": [
+      "Product pages must load in 2 seconds.",
+      "Every page must load within 500 ms."
+    ],
+    "explanation": "400% apart; only one can be the acceptance criterion.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-027",
+    "statements": [
+      "Search must respond in under 200 milliseconds.",
+      "Search response time must be 1 s."
+    ],
+    "gold": "contradiction",
+    "expected_category": "numeric_target",
+    "expected_evidence": [
+      "Search must respond in under 200 milliseconds.",
+      "Search response time must be 1 s."
+    ],
+    "explanation": "Two incompatible latency budgets for search.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-028",
+    "statements": [
+      "Uptime must be 99%.",
+      "Availability must be 99.9%."
+    ],
+    "gold": "contradiction",
+    "expected_category": "numeric_target",
+    "expected_evidence": [
+      "Uptime must be 99%.",
+      "Availability must be 99.9%."
+    ],
+    "explanation": "Two availability targets for the same service.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-029",
+    "statements": [
+      "Everyone must sign in before browsing.",
+      "Visitors can browse the catalogue freely."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Everyone must sign in before browsing.",
+      "Visitors can browse the catalogue freely."
+    ],
+    "explanation": "Browsing is gated in one statement and open in the other. Phrased without either canonical pattern.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-030",
+    "statements": [
+      "Only staff may issue refunds.",
+      "Customers can issue refunds from their account."
+    ],
+    "gold": "contradiction",
+    "expected_category": "permission",
+    "expected_evidence": [
+      "Only staff may issue refunds.",
+      "Customers can issue refunds from their account."
+    ],
+    "explanation": "Refund authority is exclusive to staff and also granted to customers.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-031",
+    "statements": [
+      "The mobile app is out of scope for this phase.",
+      "The first phase includes an iOS app."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "The mobile app is out of scope for this phase.",
+      "The first phase includes an iOS app."
+    ],
+    "explanation": "The same deliverable is excluded and included.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-032",
+    "statements": [
+      "We do not want any automated emails.",
+      "Customers receive an email when their order ships."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "We do not want any automated emails.",
+      "Customers receive an email when their order ships."
+    ],
+    "explanation": "Automated email is forbidden and required.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-033",
+    "statements": [
+      "Data must be deleted after 30 days.",
+      "Orders are retained indefinitely for reporting."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "Data must be deleted after 30 days.",
+      "Orders are retained indefinitely for reporting."
+    ],
+    "explanation": "Retention is bounded and unbounded for the same data.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-034",
+    "statements": [
+      "The site must work on desktop only.",
+      "The site must be fully responsive on mobile."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "The site must work on desktop only.",
+      "The site must be fully responsive on mobile."
+    ],
+    "explanation": "Mobile support is excluded and required.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-035",
+    "statements": [
+      "There is no budget for third-party services.",
+      "Use Twilio for SMS notifications."
+    ],
+    "gold": "contradiction",
+    "expected_category": "constraint",
+    "expected_evidence": [
+      "There is no budget for third-party services.",
+      "Use Twilio for SMS notifications."
+    ],
+    "explanation": "Twilio is a paid third-party service.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-036",
+    "statements": [
+      "Admin users cannot see customer email addresses.",
+      "Admin users can export customer email addresses."
+    ],
+    "gold": "contradiction",
+    "expected_category": "permission",
+    "expected_evidence": [
+      "Admin users cannot see customer email addresses.",
+      "Admin users can export customer email addresses."
+    ],
+    "explanation": "Exporting reveals what the first statement hides.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-037",
+    "statements": [
+      "Checkout must accept card payments only.",
+      "Checkout must accept PayPal and bank transfer."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "Checkout must accept card payments only.",
+      "Checkout must accept PayPal and bank transfer."
+    ],
+    "explanation": "Exclusive card-only and multi-method cannot both hold.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-038",
+    "statements": [
+      "The logo must be supplied by the client.",
+      "Our team will design the logo."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "The logo must be supplied by the client.",
+      "Our team will design the logo."
+    ],
+    "explanation": "Two different owners for one deliverable.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-039",
+    "statements": [
+      "Support is available 24/7.",
+      "Support hours are Monday to Friday, 9 to 5."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "Support is available 24/7.",
+      "Support hours are Monday to Friday, 9 to 5."
+    ],
+    "explanation": "Coverage is all-hours and office-hours.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-040",
+    "statements": [
+      "Customers must register to check out.",
+      "Guest checkout is available at checkout."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Customers must register to check out.",
+      "Guest checkout is available at checkout."
+    ],
+    "explanation": "The same checkout step is gated and open.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-041",
+    "statements": [
+      "Registration is required for all orders.",
+      "Visitors can check out as guests."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "Registration is required for all orders.",
+      "Visitors can check out as guests."
+    ],
+    "explanation": "Ordering requires and does not require registration.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-042",
+    "statements": [
+      "We need accounts for the loyalty scheme.",
+      "There are no accounts in this release."
+    ],
+    "gold": "contradiction",
+    "expected_category": "access_rule",
+    "expected_evidence": [
+      "We need accounts for the loyalty scheme.",
+      "There are no accounts in this release."
+    ],
+    "explanation": "Accounts required and excluded.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-043",
+    "statements": [
+      "Product images are view only for editors.",
+      "Editors can update product images."
+    ],
+    "gold": "contradiction",
+    "expected_category": "permission",
+    "expected_evidence": [
+      "Product images are view only for editors.",
+      "Editors can update product images."
+    ],
+    "explanation": "Read-only and update for the same role and object.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-044",
+    "statements": [
+      "We must use Postgres.",
+      "We must not use Postgres."
+    ],
+    "gold": "contradiction",
+    "expected_category": "technical_decision",
+    "expected_evidence": [
+      "We must use Postgres.",
+      "We must not use Postgres."
+    ],
+    "explanation": "Direct mandate and ban.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cp-045",
+    "statements": [
+      "Everyone must accept cookies to view the site.",
+      "No cookie consent is needed."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "Everyone must accept cookies to view the site.",
+      "No cookie consent is needed."
+    ],
+    "explanation": "Consent is mandatory and unnecessary.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-046",
+    "statements": [
+      "Page weight must stay under 300 kb.",
+      "Page weight must stay under 1 mb."
+    ],
+    "gold": "contradiction",
+    "expected_category": "numeric_target",
+    "expected_evidence": [
+      "Page weight must stay under 300 kb.",
+      "Page weight must stay under 1 mb."
+    ],
+    "explanation": "Two different budgets; technical, not a contradiction of principle.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-047",
+    "statements": [
+      "Reports must be emailed weekly.",
+      "Reports must never be emailed."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "Reports must be emailed weekly.",
+      "Reports must never be emailed."
+    ],
+    "explanation": "The delivery channel is required and forbidden.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cp-048",
+    "statements": [
+      "The site must work offline.",
+      "The site requires a live internet connection."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "The site must work offline.",
+      "The site requires a live internet connection."
+    ],
+    "explanation": "Offline capability and a hard online dependency.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-049",
+    "statements": [
+      "All customer data must stay in the EU.",
+      "Customer data will be stored on US servers."
+    ],
+    "gold": "contradiction",
+    "expected_category": "constraint",
+    "expected_evidence": [
+      "All customer data must stay in the EU.",
+      "Customer data will be stored on US servers."
+    ],
+    "explanation": "Data residency is both EU-only and US.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cp-050",
+    "statements": [
+      "The client will provide all product photography.",
+      "Our team will photograph the products."
+    ],
+    "gold": "contradiction",
+    "expected_category": "business_rule",
+    "expected_evidence": [
+      "The client will provide all product photography.",
+      "Our team will photograph the products."
+    ],
+    "explanation": "Two owners for the same asset set.",
+    "difficulty": "hard"
+  }
+]

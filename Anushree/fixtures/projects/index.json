@@ -1,0 +1,137 @@
+{
+  "note": "Sanitised copies of the 12 stored projects. Tokens replaced; source text, requirements, evidence spans and relationships preserved verbatim so all offsets stay valid.",
+  "fixtures": [
+    {
+      "fixture": "fixture-01",
+      "file": "fixture-01.json",
+      "project_type": "E-commerce",
+      "requirements": 16,
+      "records": 2,
+      "transcript": 2,
+      "snapshots": 0,
+      "events": 4,
+      "source_chars": 154
+    },
+    {
+      "fixture": "fixture-02",
+      "file": "fixture-02.json",
+      "project_type": "E-commerce",
+      "requirements": 16,
+      "records": 2,
+      "transcript": 0,
+      "snapshots": 0,
+      "events": 3,
+      "source_chars": 154
+    },
+    {
+      "fixture": "fixture-03",
+      "file": "fixture-03.json",
+      "project_type": "E-commerce",
+      "requirements": 16,
+      "records": 2,
+      "transcript": 0,
+      "snapshots": 0,
+      "events": 3,
+      "source_chars": 154
+    },
+    {
+      "fixture": "fixture-04",
+      "file": "fixture-04.json",
+      "project_type": "E-commerce",
+      "requirements": 22,
+      "records": 9,
+      "transcript": 0,
+      "snapshots": 2,
+      "events": 10,
+      "source_chars": 194
+    },
+    {
+      "fixture": "fixture-05",
+      "file": "fixture-05.json",
+      "project_type": "E-commerce",
+      "requirements": 16,
+      "records": 2,
+      "transcript": 2,
+      "snapshots": 0,
+      "events": 4,
+      "source_chars": 154
+    },
+    {
+      "fixture": "fixture-06",
+      "file": "fixture-06.json",
+      "project_type": "E-commerce",
+      "requirements": 16,
+      "records": 2,
+      "transcript": 0,
+      "snapshots": 0,
+      "events": 3,
+      "source_chars": 154
+    },
+    {
+      "fixture": "fixture-07",
+      "file": "fixture-07.json",
+      "project_type": "E-commerce",
+      "requirements": 22,
+      "records": 9,
+      "transcript": 0,
+      "snapshots": 2,
+      "events": 10,
+      "source_chars": 194
+    },
+    {
+      "fixture": "fixture-08",
+      "file": "fixture-08.json",
+      "project_type": "E-commerce",
+      "requirements": 16,
+      "records": 2,
+      "transcript": 0,
+      "snapshots": 0,
+      "events": 3,
+      "source_chars": 154
+    },
+    {
+      "fixture": "fixture-09",
+      "file": "fixture-09.json",
+      "project_type": "Client portal",
+      "requirements": 11,
+      "records": 0,
+      "transcript": 0,
+      "snapshots": 0,
+      "events": 1,
+      "source_chars": 36
+    },
+    {
+      "fixture": "fixture-10",
+      "file": "fixture-10.json",
+      "project_type": "E-commerce",
+      "requirements": 22,
+      "records": 10,
+      "transcript": 0,
+      "snapshots": 2,
+      "events": 11,
+      "source_chars": 194
+    },
+    {
+      "fixture": "fixture-11",
+      "file": "fixture-11.json",
+      "project_type": "E-commerce",
+      "requirements": 22,
+      "records": 10,
+      "transcript": 0,
+      "snapshots": 2,
+      "events": 11,
+      "source_chars": 194
+    },
+    {
+      "fixture": "fixture-12",
+      "file": "fixture-12.json",
+      "project_type": "E-commerce",
+      "requirements": 16,
+      "records": 3,
+      "transcript": 1,
+      "snapshots": 0,
+      "events": 5,
+      "source_chars": 154
+    }
+  ]
+}

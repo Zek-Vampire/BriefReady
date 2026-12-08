@@ -1,0 +1,31 @@
+{
+  "note": "A recorded response for the semantic_conflicts@2 prompt, used by the tests instead of a live call. The first entry is valid; the second paraphrases its quotation and must be rejected by the evidence guard; the third quotes the same pair as a deterministic rule so it must be rejected as a duplicate.",
+  "response": {
+    "conflicts": [
+      {
+        "a_quote": "The first release will not include a client portal.",
+        "b_quote": "Clients will sign in to the portal to review documents.",
+        "category": "access_rule",
+        "explanation": "One statement removes the client portal from the release while the other depends on it being available.",
+        "severity": "High",
+        "suggested_question": "Is the client portal inside the first release or not?"
+      },
+      {
+        "a_quote": "The first release excludes any client portal",
+        "b_quote": "Clients will sign in to the portal to review documents.",
+        "category": "access_rule",
+        "explanation": "Fabricated paraphrase: the quotation does not appear in the source and must never be stored.",
+        "severity": "High",
+        "suggested_question": "Which statement governs access?"
+      },
+      {
+        "a_quote": "Guest checkout must be available.",
+        "b_quote": "Customers must register before payment.",
+        "category": "access_rule",
+        "explanation": "This pair is already detected by access.guest_vs_required and must not be stored twice.",
+        "severity": "Medium",
+        "suggested_question": "Are accounts required?"
+      }
+    ]
+  }
+}

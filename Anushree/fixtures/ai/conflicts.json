@@ -1,0 +1,119 @@
+{
+  "note": "Labelled evaluation corpus for the deterministic contradiction layer. Each case is a small project text; 'expect' lists the rule ids that must fire and nothing else. Negative cases exist because precision matters more than recall for a reviewer-facing queue.",
+  "cases": [
+    {
+      "id": "access-guest-vs-register",
+      "family": "access.guest_vs_required",
+      "text": "Guest checkout must be available. Customers must register before payment.",
+      "expect": ["access.guest_vs_required"]
+    },
+    {
+      "id": "access-accounts-yes-no",
+      "family": "access.accounts_yes_no",
+      "text": "We need customer accounts for the shop. We do not need customer accounts for browsing.",
+      "expect": ["access.accounts_yes_no"]
+    },
+    {
+      "id": "permission-view-vs-edit",
+      "family": "permission.read_write_conflict",
+      "text": "Administrators have view only access to invoices. Administrators can edit invoices.",
+      "expect": ["permission.read_write_conflict"]
+    },
+    {
+      "id": "constraint-budget",
+      "family": "constraint.budget_conflict",
+      "text": "There is no ongoing cost for hosting. The hosting subscription is billed monthly.",
+      "expect": ["constraint.budget_conflict"]
+    },
+    {
+      "id": "stack-must-vs-must-not",
+      "family": "stack.must_vs_must_not",
+      "text": "We must use Firebase for authentication. We must not use Firebase in this project.",
+      "expect": ["stack.must_vs_must_not"]
+    },
+    {
+      "id": "deadline-two-dates",
+      "family": "deadline.multiple_dates",
+      "text": "The launch is planned for 2026-06-01. Final delivery is 2026-08-15.",
+      "expect": ["deadline.multiple_dates"]
+    },
+    {
+      "id": "deadline-relative-and-fixed",
+      "family": "deadline.relative_vs_fixed",
+      "text": "Please deliver this ASAP. The launch is planned for 2026-06-01.",
+      "expect": ["deadline.relative_vs_fixed"]
+    },
+    {
+      "id": "nfr-two-targets",
+      "family": "nfr.target_conflict",
+      "text": "Product pages must load in under 1s. Product pages must load in under 100ms.",
+      "expect": ["nfr.target_conflict"]
+    },
+    {
+      "id": "intent-opposition",
+      "family": "intent.opposition",
+      "text": "We want loyalty rewards in the first release. Loyalty rewards are not required.",
+      "expect": ["intent.opposition"]
+    },
+    {
+      "id": "negative-guest-with-optional-account",
+      "family": "none",
+      "text": "Guest checkout must be available for returning customers. Customers must register to save an address.",
+      "expect": []
+    },
+    {
+      "id": "negative-register-and-history",
+      "family": "none",
+      "text": "Customers must register before payment. Customers can view their order history.",
+      "expect": []
+    },
+    {
+      "id": "negative-single-target",
+      "family": "none",
+      "text": "The site must load in under 2 seconds. We must use Stripe for payments.",
+      "expect": []
+    },
+    {
+      "id": "negative-future-subscriptions",
+      "family": "none",
+      "text": "We might introduce subscriptions later. Payments must use Stripe.",
+      "expect": []
+    },
+    {
+      "id": "negative-two-different-features",
+      "family": "none",
+      "text": "The checkout must accept card payments. The checkout must support refunds.",
+      "expect": []
+    },
+    {
+      "id": "negative-cost-without-subscription",
+      "family": "none",
+      "text": "There is no ongoing cost for support. Support is handled by email.",
+      "expect": []
+    },
+    {
+      "id": "negative-advisory-wording",
+      "family": "none",
+      "text": "Admins can view reports only. Admins can view and edit dashboards.",
+      "expect": []
+    },
+    {
+      "id": "negative-identical-date",
+      "family": "none",
+      "text": "Launch is planned for 2026-06-01. The prototype review is 2026-06-01.",
+      "expect": []
+    },
+    {
+      "id": "negative-identical-target",
+      "family": "none",
+      "text": "Pages must respond within 500 ms. The API must respond within 500 ms.",
+      "expect": []
+    },
+    {
+      "id": "negative-unrelated-statements",
+      "family": "none",
+      "text": "Products must be displayed with prices. Orders must be confirmed by email.",
+      "expect": []
+    }
+  ]
+}

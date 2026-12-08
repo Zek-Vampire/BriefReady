@@ -1,0 +1,204 @@
+[
+  {
+    "id": "cx-001",
+    "topic": "cx-001",
+    "requirement": "If the customer is signed in, the cart is restored; otherwise a guest cart is created and merged at sign-in.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Every branch is specified, including the merge.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-002",
+    "topic": "cx-002",
+    "requirement": "Orders over 100 GBP ship free; orders under 100 GBP are charged 5 GBP and delivery takes 3 days.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Thresholds and both branches are stated with numbers.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-003",
+    "topic": "cx-003",
+    "requirement": "When payment fails, the order is held for 24 hours, the customer is emailed, and the cart is preserved.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Failure behaviour is explicit.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-004",
+    "topic": "cx-004",
+    "requirement": "Users can upload up to 5 files per requirement, each no larger than 10 MB, in PNG, JPG or PDF.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Limits and formats are given.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-005",
+    "topic": "cx-005",
+    "requirement": "Admins can export reports as CSV or XLSX for a chosen date range, up to 50000 rows.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Formats and a row cap are stated.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-006",
+    "topic": "cx-006",
+    "requirement": "If stock is zero, the product page shows an out-of-stock notice and hides the add-to-cart button.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "The empty case is specified.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-007",
+    "topic": "cx-007",
+    "requirement": "Sessions expire after 30 minutes of inactivity; on expiry the user is redirected to sign-in.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Expiry and its consequence are stated.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-008",
+    "topic": "cx-008",
+    "requirement": "The password policy requires 12 characters, one number and one symbol; five failed attempts lock the account for 15 minutes.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Policy and lockout are both quantified.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-009",
+    "topic": "performance",
+    "requirement": "Search returns results within 1 second for catalogues up to 100000 products on a 4G connection.",
+    "category": "Performance",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Target, scale and conditions are stated.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-010",
+    "topic": "cx-010",
+    "requirement": "Prices are shown in USD for US customers and in EUR for EU customers at the daily exchange rate.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Per-region behaviour is explicit.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-011",
+    "topic": "cx-011",
+    "requirement": "When a refund is approved, the payment provider is called within 1 hour and the customer is emailed.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Trigger and timing are stated.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-012",
+    "topic": "availability",
+    "requirement": "The site remains available at 99.9% monthly, excluding scheduled maintenance announced 48 hours ahead.",
+    "category": "Non-functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Target and exclusion are both quantified.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-013",
+    "topic": "cx-013",
+    "requirement": "Users can cancel an order before it ships; after shipping only a return can be requested within 14 days.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "The boundary between cancellation and return is stated.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-014",
+    "topic": "cx-014",
+    "requirement": "If the client supplies no logo by 2027-03-01, the agency uses the placeholder and schedules a follow-up.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "The missing-asset branch is specified with a date.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cx-015",
+    "topic": "cx-015",
+    "requirement": "Only managers and finance staff can approve refunds; support staff can view them.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Both the write and read permissions name roles.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cx-016",
+    "topic": "cx-016",
+    "requirement": "The site must be modern.",
+    "category": "Functional",
+    "gold": "ambiguous",
+    "expected_checks": [
+      "vague_term"
+    ],
+    "explanation": "Control case: a single subjective adjective must still be flagged.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-017",
+    "topic": "performance",
+    "requirement": "Many customers use mobile, so the site must load in under 2 seconds on mobile.",
+    "category": "Performance",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "The vague quantifier is resolved by a measurable target.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "cx-018",
+    "topic": "cx-018",
+    "requirement": "Reports are generated nightly at 02:00 and emailed to finance by 02:15.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Schedule and recipient are explicit.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-019",
+    "topic": "cx-019",
+    "requirement": "Customers can pay by card or PayPal; failed payments are retried twice over 24 hours.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "Methods and retry policy are stated.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "cx-020",
+    "topic": "cx-020",
+    "requirement": "The admin dashboard shows daily sales totals, and if no sales occurred the panel shows zero.",
+    "category": "Functional",
+    "gold": "clear",
+    "expected_checks": [],
+    "explanation": "The empty case is specified.",
+    "difficulty": "easy"
+  }
+]

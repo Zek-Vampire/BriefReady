@@ -1,0 +1,402 @@
+[
+  {
+    "id": "rd-001",
+    "left": "Customers can track the status of their order.",
+    "right": "Admins can view all orders in a dashboard.",
+    "gold": "distinct",
+    "explanation": "Two roles, two capabilities.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-002",
+    "left": "Users can upload documents.",
+    "right": "Users can upload profile photos.",
+    "gold": "distinct",
+    "explanation": "Different artefacts, different handling.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-003",
+    "left": "Checkout accepts card payments.",
+    "right": "Checkout supports refunds.",
+    "gold": "distinct",
+    "explanation": "Payment capture and reversal are different features.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-004",
+    "left": "The site must load in under 2 seconds.",
+    "right": "The site must be available 99.9% of the time.",
+    "gold": "distinct",
+    "explanation": "Performance and availability.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-005",
+    "left": "Customers can reset their password.",
+    "right": "Customers can change their email address.",
+    "gold": "distinct",
+    "explanation": "Two account operations.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-006",
+    "left": "The catalogue lists products with prices.",
+    "right": "The catalogue supports product categories.",
+    "gold": "distinct",
+    "explanation": "Presentation and taxonomy.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-007",
+    "left": "Staff can export reports.",
+    "right": "Staff can print invoices.",
+    "gold": "distinct",
+    "explanation": "Export and print.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-008",
+    "left": "New users must verify email.",
+    "right": "New users must accept terms.",
+    "gold": "distinct",
+    "explanation": "Two onboarding gates.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-009",
+    "left": "Reviews can be left by customers.",
+    "right": "Reviews can be moderated by admins.",
+    "gold": "distinct",
+    "explanation": "Authoring and moderation.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-010",
+    "left": "The footer shows the company address.",
+    "right": "The footer links to social profiles.",
+    "gold": "distinct",
+    "explanation": "Two footer contents.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-011",
+    "left": "Mobile layout must work at 390 pixels.",
+    "right": "Tablet layout must work at 768 pixels.",
+    "gold": "distinct",
+    "explanation": "Two breakpoints.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-012",
+    "left": "Orders over 100 ship free.",
+    "right": "Orders can be returned within 30 days.",
+    "gold": "distinct",
+    "explanation": "Shipping cost and returns policy.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-013",
+    "left": "The dashboard shows daily sales totals.",
+    "right": "The dashboard shows stock levels.",
+    "gold": "distinct",
+    "explanation": "Two panels.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-014",
+    "left": "Passwords must be 12 characters.",
+    "right": "Sessions must expire after 30 minutes.",
+    "gold": "distinct",
+    "explanation": "Credential strength and session lifetime.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-015",
+    "left": "Customers receive an order confirmation email.",
+    "right": "Customers receive a shipping notification.",
+    "gold": "distinct",
+    "explanation": "Two notifications at different points.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-016",
+    "left": "Admins can delete cancelled orders.",
+    "right": "Admins can archive completed orders.",
+    "gold": "distinct",
+    "explanation": "Delete and archive are different operations.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-017",
+    "left": "The homepage has a hero banner.",
+    "right": "The homepage has a featured products section.",
+    "gold": "distinct",
+    "explanation": "Two page sections.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-018",
+    "left": "Products support multiple images.",
+    "right": "Products support size variants.",
+    "gold": "distinct",
+    "explanation": "Media and variants.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-019",
+    "left": "Users can save items to a wishlist.",
+    "right": "Users can share a wishlist by email.",
+    "gold": "distinct",
+    "explanation": "Saving and sharing.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-020",
+    "left": "Search returns results in under one second.",
+    "right": "Search supports filtering by category.",
+    "gold": "distinct",
+    "explanation": "Latency and features.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-021",
+    "left": "Customers can pay by card.",
+    "right": "Customers can pay in instalments.",
+    "gold": "distinct",
+    "explanation": "Two payment options with different mechanics.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-022",
+    "left": "Admins can create discount codes.",
+    "right": "Admins can deactivate discount codes.",
+    "gold": "distinct",
+    "explanation": "Creation and retirement.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-023",
+    "left": "The site must support 1000 concurrent users.",
+    "right": "The site must support 5000 concurrent users.",
+    "gold": "distinct",
+    "explanation": "Capacity targets may conflict, but these describe different load levels.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "rd-024",
+    "left": "Orders must be exportable to CSV.",
+    "right": "Orders must be visible in the admin list.",
+    "gold": "distinct",
+    "explanation": "Export and on-screen listing.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-025",
+    "left": "The checkout must show delivery costs before payment.",
+    "right": "The checkout must support saved addresses.",
+    "gold": "distinct",
+    "explanation": "Cost transparency and address reuse.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-026",
+    "left": "Users can follow a vendor.",
+    "right": "Users can receive vendor updates.",
+    "gold": "distinct",
+    "explanation": "Following is a relation; updates are notifications.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-027",
+    "left": "The API must return JSON.",
+    "right": "The API must be versioned.",
+    "gold": "distinct",
+    "explanation": "Format and versioning.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-028",
+    "left": "Products can be imported from a spreadsheet.",
+    "right": "Products can be exported to a spreadsheet.",
+    "gold": "distinct",
+    "explanation": "Import and export.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-029",
+    "left": "The site must have a cookie banner.",
+    "right": "The site must have a privacy policy.",
+    "gold": "distinct",
+    "explanation": "Two compliance artefacts.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-030",
+    "left": "Customers can request a refund.",
+    "right": "Customers can track a refund.",
+    "gold": "distinct",
+    "explanation": "Requesting and tracking.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-031",
+    "left": "Admins can block a customer account.",
+    "right": "Admins can unblock a customer account.",
+    "gold": "distinct",
+    "explanation": "Two opposite but complementary operations.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-032",
+    "left": "The homepage loads in 1 second.",
+    "right": "The product page loads in 2 seconds.",
+    "gold": "distinct",
+    "explanation": "Per-page budgets.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "rd-033",
+    "left": "Emails must be sent from the company domain.",
+    "right": "Emails must be logged for audit.",
+    "gold": "distinct",
+    "explanation": "Sender identity and logging.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-034",
+    "left": "Customers can save a payment method.",
+    "right": "Customers can remove a saved payment method.",
+    "gold": "distinct",
+    "explanation": "Add and remove.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-035",
+    "left": "The dashboard shows revenue for the last 30 days.",
+    "right": "The dashboard shows revenue for the last 12 months.",
+    "gold": "distinct",
+    "explanation": "Two time windows.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-036",
+    "left": "Staff can reassign a task.",
+    "right": "Staff can mark a task complete.",
+    "gold": "distinct",
+    "explanation": "Assignment and status.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-037",
+    "left": "The catalogue supports bulk price updates.",
+    "right": "The catalogue supports scheduled price changes.",
+    "gold": "distinct",
+    "explanation": "Immediate bulk edit and timed edit.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-038",
+    "left": "Users must verify their email to comment.",
+    "right": "Users must verify their email to buy.",
+    "gold": "distinct",
+    "explanation": "Same gate applied to two different actions.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-039",
+    "left": "The mobile app supports push notifications.",
+    "right": "The mobile app supports offline reading.",
+    "gold": "distinct",
+    "explanation": "Two mobile capabilities.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-040",
+    "left": "Reports can be scheduled weekly.",
+    "right": "Reports can be downloaded on demand.",
+    "gold": "distinct",
+    "explanation": "Scheduled and manual delivery.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-041",
+    "left": "Checkout requires a delivery address.",
+    "right": "Checkout requires a billing address.",
+    "gold": "distinct",
+    "explanation": "Two addresses.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-042",
+    "left": "Admins can restore a deleted product.",
+    "right": "Admins can permanently delete a product.",
+    "gold": "distinct",
+    "explanation": "Reversible and irreversible deletion.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-043",
+    "left": "The site must be indexed by search engines.",
+    "right": "The site must have a sitemap.",
+    "gold": "distinct",
+    "explanation": "Discoverability and a technical artefact.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-044",
+    "left": "Customers can filter orders by date.",
+    "right": "Customers can sort orders by value.",
+    "gold": "distinct",
+    "explanation": "Filtering and sorting.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-045",
+    "left": "The system must alert on failed payments.",
+    "right": "The system must retry failed payments.",
+    "gold": "distinct",
+    "explanation": "Alerting and retrying.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-046",
+    "left": "Users can update their profile name.",
+    "right": "Users can update their profile photo.",
+    "gold": "distinct",
+    "explanation": "Two profile fields.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "rd-047",
+    "left": "The site must support right-to-left languages.",
+    "right": "The site must support French.",
+    "gold": "distinct",
+    "explanation": "Layout direction and language.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-048",
+    "left": "Orders must be archived after 12 months.",
+    "right": "Orders must be searchable after archiving.",
+    "gold": "distinct",
+    "explanation": "Retention and retrieval.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-049",
+    "left": "Admins can send a message to all customers.",
+    "right": "Admins can send a message to one customer.",
+    "gold": "distinct",
+    "explanation": "Broadcast and direct message.",
+    "difficulty": "medium"
+  },
+  {
+    "id": "rd-050",
+    "left": "The checkout must accept gift cards.",
+    "right": "The checkout must accept discount codes.",
+    "gold": "distinct",
+    "explanation": "Two redemption mechanisms.",
+    "difficulty": "medium"
+  }
+]
