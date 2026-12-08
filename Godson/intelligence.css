@@ -1,5 +1,5 @@
 /* Intelligence destination. Every rule is scoped under `.intel` so nothing here can
-   change the appearance of the existing workspace pages. */
+ *  change the appearance of the existing workspace pages. */
 
 .intel {
   display: flex;
@@ -20,6 +20,16 @@
 
 .intel .intel-runbar {
   border-left: 3px solid var(--violet);
+}
+
+/* folio.css forces `.app-shell .panel` to white, and the night theme only re-skins
+ *  `.pagepanel` / `.intake-desk .panel`. These panels sit inside the dark `.pagepanel`,
+ *  so they stayed white with light text. Use the theme tokens in dark mode only. */
+.night-workspace .intel .panel {
+  background: var(--wash);
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: none;
 }
 
 .intel .intel-runmeta {

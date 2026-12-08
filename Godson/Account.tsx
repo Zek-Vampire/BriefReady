@@ -1,3 +1,5 @@
+import { Layers3, ArrowRight } from "lucide-react";
+import { Wireframe } from "./Wireframe";
 import React, { useEffect, useState } from "react";
 import { Field } from "./Controls";
 export type User = { id: string; handle: string };
@@ -21,7 +23,7 @@ export async function request(path: string, method = "GET", body?: unknown) {
 export function Account({
   children,
 }: {
-  children: (u: User | null) => React.ReactNode;
+  children: (u: User | null, controls: React.ReactNode) => React.ReactNode;
 }) {
   const [state, set] = useState<{ mode: string; user: User | null } | null>(
       null,
@@ -46,9 +48,7 @@ export function Account({
     );
   if (state.mode === "personal" || state.user)
     return (
-      <>
-        {children(state.user)}
-        {state.user && (
+      children(state.user, state.user && (
           <div className="accountbar">
             <span>{state.user.handle}</span>
             <button
@@ -66,13 +66,17 @@ export function Account({
             </button>
             {error}
           </div>
-        )}
-      </>
+        ))
     );
   return (
-    <main className="signin panel">
-      <h1>BriefReady</h1>
-      <h2>{register ? "Create an account" : "Sign in"}</h2>
+    <main className="access-shell night-access">
+      <section className="access-cover">
+        <h1 className="access-brand"><Layers3 aria-hidden="true"/>BriefReady<span>.</span></h1>
+        <div className="cover-art"><Wireframe variant={register?"register":"login"}/></div>
+        <div className="cover-caption"><p>From first request<br/>to final brief.</p><span>Gather evidence, resolve decisions, and hand off a build-ready specification.</span></div>
+      </section>
+      <section className="access-form">
+      <h2>{register ? "Create an account" : "Sign in"}</h2><p>{register ? "Choose a handle for your project workspace." : "Open your projects and continue where you left off."}</p>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -114,14 +118,14 @@ export function Account({
           />
         </Field>
         <button className="primary" disabled={busy}>
-          {register ? "Register" : "Sign in"}
+          {register ? "Register" : "Sign in"} <ArrowRight size={17} aria-hidden="true"/>
         </button>
       </form>
-      <button onClick={() => toggle(!register)}>
+      <button className="access-switch" onClick={() => toggle(!register)}>
         {register ? "Use existing account" : "Create account"}
       </button>
       {error && <p role="alert">{error}</p>}
-    </main>
+      </section></main>
   );
 }
 export function Invitation({ open }: { open: (t: string) => void }) {

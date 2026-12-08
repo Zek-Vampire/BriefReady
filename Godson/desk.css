@@ -1,0 +1,59 @@
+/* A workspace organized around the current collection rather than a permanent tool rail. */
+@media screen {
+body:has(.deskbar) {background:#f8f7f3;color:#292a27}
+.app-shell:has(.deskbar) {display:block;min-height:100vh}
+.deskbar {--inset:clamp(20px,5.7vw,112px);height:auto;min-height:76px;padding:0 var(--inset);display:grid;grid-template-columns:auto 1fr auto;column-gap:clamp(16px,4vw,72px);align-items:center;background:#fdfcf8;border-bottom:1px solid #cccac2;}
+.desk-brand {grid-row:1;grid-column:1;display:flex;align-items:center;gap:9px;color:#282825;font-weight:760;letter-spacing:-1.1px;font-size:23px;text-decoration:none;}
+.desk-mark {display:grid;place-items:center;color:#fff;background:#403c52;width:33px;height:33px;border-radius:50%;}
+.desk-links {display:contents}
+.desk-links>button {grid-column:2;grid-row:1;justify-self:start;flex:none;width:auto;height:76px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:#5a5953;display:inline-flex;flex-direction:row;align-items:center;gap:7px;font-size:14px;padding:0 8px;}
+.desk-links>button:nth-child(2) {margin-left:144px}
+.desk-links button[aria-current=page] {border-color:#645580;color:#292734;font-weight:750}
+.desk-tools {grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;gap:2px 7px;padding:9px 0;border-top:1px solid #e3e0d9}
+.desk-tools button {display:inline-flex;align-items:center;flex:0 0 auto;gap:6px;padding:7px 9px;background:transparent;border:0;border-radius:5px;font-size:12px;color:#55544d}
+.desk-tools button[aria-current=page]{background:#e7e2f2}
+.desk-account {grid-row:1;grid-column:3;justify-self:end;font-size:13px}.desk-account .accountbar {position:static;display:flex;background:transparent;border:0;color:#47473f;gap:12px}.desk-account button {background:transparent;border-color:#cbc9c0}
+.desk-menu {display:none}
+.app-shell:has(.deskbar) main {width:100%;max-width:1640px;margin:auto;padding:0 clamp(20px,6vw,110px) 24px}
+.app-shell .notices:empty {min-height:0;padding:0;}
+.desk-title,.desk-project-title {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:clamp(32px,5vw,76px) 0 23px;border-bottom:2px solid #393831;}
+.desk-title h1,.desk-project-title h1 {color:#282825;font:650 clamp(40px,5.6vw,92px)/1 system-ui,sans-serif;letter-spacing:-.082em;margin:0;}
+.empty-desk {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:center;gap:clamp(25px,5vw,94px);padding:clamp(26px,4vw,65px) 0;}
+.folder-scene {display:grid;place-items:center;min-height:clamp(270px,25vw,400px);background-color:#eeeae4;background-image:radial-gradient(#b5aea36b .85px,transparent .85px);background-size:9px 9px;overflow:hidden;}
+.physical-folder {width:57%;max-width:340px;aspect-ratio:1.46;position:relative;transform:rotate(-9deg);filter:drop-shadow(7px 17px 10px #50415633);transition:transform .45s ease;}
+.physical-folder i {display:block;position:absolute;inset:0;border-radius:6px}
+.physical-folder .folder-back {background:#aa96c9;inset:-2% 2% 0 0}
+.folder-back:before {content:'';position:absolute;top:-10%;width:39%;height:15%;border-radius:8px 10px 0 0;background:inherit}
+.physical-folder .sheet {background:#fffcf1;border:1px solid #c7bfc4;inset:3% 4% 8%;transition:transform .55s cubic-bezier(.2,.8,.2,1)}
+.physical-folder .sheet-one{transform:translate(3%,-8%) rotate(6deg)}
+.physical-folder .sheet-two{transform:translate(0,-3%) rotate(2deg);background:repeating-linear-gradient(0deg,transparent 0 13px,#c1bec4 14px,transparent 15px) center/70% 55% no-repeat,#faf9f0}
+.physical-folder .folder-front {inset:18% -1% -1%;background:linear-gradient(115deg,#dfd2f4,#bdacd9);border:1px solid #a99bbd;border-top:2px solid #f3ecff;box-shadow:inset 0 -4px 0 #b6a4cf;display:flex;align-items:end;justify-content:space-between;padding:8%;color:#514660;}
+.folder-front span {background:#f8f3e8;padding:4px 10px;font:500 clamp(10px,1vw,14px) monospace;letter-spacing:.02em}
+.empty-desk:hover .physical-folder {transform:rotate(-6deg) translateY(-4px)}
+.empty-desk:hover .sheet-one {transform:translate(4%,-18%) rotate(8deg)}
+.empty-copy h2 {font:500 clamp(35px,4vw,63px)/1.04 Georgia,serif;letter-spacing:-.055em;color:#292a27;margin:0;}
+.empty-copy p {font-size:clamp(15px,1.25vw,19px);line-height:1.55;max-width:37ch;color:#605f59;margin:17px 0 24px;}
+.app-shell button.desk-action {background:#33332d;color:white;display:inline-flex;align-items:center;gap:9px;padding:12px 19px;border-radius:30px;border:0}
+.app-shell button.desk-action:hover {background:#554966;}
+.desk-invite {border-block:1px solid #ceccc3}.desk-invite details {border:0;margin:0;padding:18px 0;max-width:440px}.desk-invite summary {color:#514561}
+.folder-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:27px 17px;padding:40px 0;}
+.app-shell .saved-folder {--paper:#e1d6ee;position:relative;display:grid;grid-template-rows:auto 1fr auto;gap:20px;text-align:left;min-width:0;min-height:175px;padding:22px;background:var(--paper);color:#303028;border:1px solid #aaa5a0;border-radius:0 10px 8px 8px;animation:folio-enter .4s backwards;}
+.saved-folder:before {content:'';position:absolute;bottom:100%;left:-1px;width:36%;height:9px;background:var(--paper);border:1px solid #aaa5a0;border-bottom:0;border-radius:8px 12px 0 0}
+.app-shell .tone-1{--paper:#dfebdd}.app-shell .tone-2{--paper:#eee0cb}.saved-folder strong {overflow-wrap:anywhere;font-size:24px;letter-spacing:-.05em}.folder-type,.folder-bottom {display:flex;align-items:center;gap:8px;font-weight:500;font-size:12px}.folder-bottom{justify-content:space-between}
+.desk-project-title {padding-top:32px}.desk-project-title h1 {font-size:clamp(32px,4vw,62px);margin:9px 0}
+.desk-project-title .kicker {color:#645d70;letter-spacing:.02em}.desk-project-title p {margin:0;color:#646057}.desk-project-title .score {color:#36332e;background:none;border:0;}
+.intake-desk .layout{grid-template-columns:minmax(0,2fr) minmax(210px,1fr);margin-top:22px}.intake-desk .panel,.app-shell .pagepanel {border:0;border-radius:0;box-shadow:none;background:transparent}
+.intake-desk .panel {padding:12px 0}.intake-desk .guidecard {padding:24px;background:#ece8df;border-left:3px solid #b5a3c9}
+.app-shell footer {border-top:1px solid #dedbd3;margin-top:30px}
+@media(max-width:750px) {
+ .deskbar {padding:0 12px;min-height:60px;grid-template-columns:1fr auto auto;column-gap:9px;}
+ .desk-brand {font-size:20px}.desk-mark {width:26px;height:26px}.desk-menu {display:grid;place-items:center;grid-column:3;grid-row:1;padding:6px;background:transparent}
+ .desk-account {grid-column:2}.desk-account .accountbar {padding:0;gap:6px}.desk-account .accountbar span {max-width:14vw;overflow:hidden;text-overflow:ellipsis;}
+ .desk-links {display:none}.desk-links.is-open {display:grid;grid-column:1/-1;grid-row:2;grid-template-columns:1fr 1fr;border:0;border-top:1px solid #ceccc3;background:transparent;margin:0;padding:8px 0}
+ .desk-links>button,.desk-links>button:nth-child(2) {grid-column:auto;grid-row:auto;margin:0;height:auto;min-height:40px;justify-self:stretch}
+ .desk-tools {display:grid;grid-template-columns:1fr 1fr;width:100%}.desk-tools button {justify-content:start;flex-direction:row;white-space:normal}
+ .empty-desk {grid-template-columns:1fr;gap:22px}.folder-scene {min-height:200px}.physical-folder {width:48%}
+ .desk-title {padding-top:32px}.intake-desk .layout {grid-template-columns:1fr}.desk-title h1{font-size:clamp(34px,9vw,56px)}
+}
+}
+@media print {.deskbar,.desk-project-title{display:none}}

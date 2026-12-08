@@ -1,0 +1,93 @@
+/* The folio cover, workspace paper and motion primitives share one palette. */
+:root {
+  --ink:#162948; --muted:#52647c; --violet:#294fbc; --line:#d3deec; --wash:#eff5fb;
+  --radius:18px; --shadow:0 10px 32px -22px #233c6690;
+  color:var(--ink);background:#edf3f9;font-family:"Aptos","Segoe UI",system-ui,sans-serif;
+}
+body {background:radial-gradient(ellipse at 85% 12%,#dce7fc 0,transparent 44%),#eff4f9;}
+button,input,select,textarea {accent-color:#335bc2;}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {outline:3px solid #2478ca;outline-offset:3px}
+.access-shell {max-width:1350px;width:calc(100% - clamp(24px,7vw,110px));min-height:min(800px,88svh);margin:6svh auto;display:grid;grid-template-columns:1.16fr 1fr;background:#fff;border:1px solid var(--line);border-radius:28px;overflow:hidden;box-shadow:0 32px 70px -40px #253d68a1}
+.access-cover,.folio-hero,.projecthead {position:relative;isolation:isolate;overflow:hidden;color:white;background:linear-gradient(132deg,#0b1d46 10%,#1c3973 58%,#30549a);border:1px solid #48689a}
+.access-cover::before,.hero.folio-hero::before,.projecthead::before {content:"";position:absolute;z-index:-2;inset:0;background-image:linear-gradient(#bedaff13 1px,transparent 1px),linear-gradient(90deg,#bedaff13 1px,transparent 1px);background-size:30px 30px;mask-image:linear-gradient(115deg,#0007,#000);}
+.access-cover::after,.folio-hero::after,.projecthead::after {content:"";position:absolute;z-index:-1;inset:-30%;background:radial-gradient(ellipse at 65% 52%,#769cff55,transparent 30%),radial-gradient(ellipse at 35% 62%,#387dce45,transparent 34%);animation:folio-aurora 11s ease-in-out infinite alternate;pointer-events:none}
+.access-cover {display:flex;flex-direction:column;justify-content:space-between;padding:clamp(28px,4vw,62px);border:0;}
+.access-brand {font-size:clamp(23px,2.2vw,32px);display:flex;align-items:center;letter-spacing:-.065em;margin:0;z-index:1}
+.access-brand svg {margin-right:9px;color:#aacaed}.access-brand span,.brandDot {color:#9bd8ee}
+.cover-art {flex:1;display:grid;place-items:center;min-height:165px;}
+.cover-art svg {width:min(110%,460px);height:auto}
+.cover-caption p,.folio-hero h1,.projecthead h1 {font-family:Georgia,"Times New Roman",serif;font-weight:400;letter-spacing:-.055em}
+.cover-caption p {font-size:clamp(40px,5.3vw,76px);line-height:1.03;margin:0 0 16px}
+.cover-caption>span {display:block;color:#d1dff4;font-size:15px;line-height:1.6;max-width:36ch}
+.access-form {align-self:center;width:min(100%,440px);margin:auto;padding:32px clamp(22px,3vw,44px);}
+.access-form h2 {font:400 clamp(36px,3.6vw,54px)/1.1 Georgia,serif;letter-spacing:-.06em;margin:0 0 14px}
+.access-form>p {color:var(--muted);font-size:15px}.access-form form {margin-top:30px}
+.access-form .field {margin:17px 0}.access-form .primary {width:100%;justify-content:space-between;margin-top:24px}
+.access-form .access-switch{padding:10px 0;border:0;color:var(--violet);background:none;margin-top:12px}
+.folio-art {display:block;width:100%;height:100%;overflow:visible;pointer-events:none}
+.folio-float {animation:folio-hover 6s ease-in-out infinite;filter:drop-shadow(0 12px 10px #06143266)}
+.folio-layer {animation:folio-unfold 1s cubic-bezier(.18,.84,.27,1) backwards}
+.layer-1 {animation-delay:80ms}.layer-0 {animation-delay:160ms}
+@keyframes folio-hover {50%{transform:translateY(-8px) rotate(.8deg)}}
+@keyframes folio-unfold {from{transform:translateY(18px);opacity:.15}}
+@keyframes folio-aurora {to{transform:translate(-6%,4%) scale(1.12)}}
+@keyframes folio-enter {from{opacity:.2;transform:translateY(9px)}}
+.rail {background:linear-gradient(167deg,#112747,#132e51 62%,#192b49);border-right:1px solid #203c61;}
+.rail .brand {font-size:25px;letter-spacing:-1.4px}.rail .mark {background:linear-gradient(140deg,#9bdffc,#809aff);color:#162b51;box-shadow:0 0 18px #75aafd43;}
+.rail nav button {flex:0 0 auto;border-radius:8px;font-weight:500;transition:background .22s,color .22s,translate .25s;}
+.rail nav button.active {background:linear-gradient(90deg,#345787,#2a4870);box-shadow:inset 3px 0 #93ddff;color:white;}
+.rail nav button:disabled {color:#aabbd0}.rail nav button:hover:enabled {background:#304f78;translate:2px 0}
+.railfoot,.navlabel {color:#b8cbe0}.railfoot{border-top:1px solid #38506c;}
+.topline {border-bottom-color:#ccd8e6}.topline .session {color:#38546a;background:#e6f0f6;border-color:#cbdce7}
+.notices:empty {min-height:16px}
+.hero.folio-hero {min-height:clamp(210px,20vw,320px);padding:clamp(26px,3.8vw,62px);border-radius:22px}
+.folio-hero h1 {font-size:clamp(46px,5.8vw,88px);margin:0 0 12px;color:#fff}.folio-hero h1 span {color:#9cdcf2}
+.folio-hero .heroText {max-width:59%}.folio-hero p,.projecthead p {color:#e0eafa;max-width:47ch}
+.folio-hero .plot {position:absolute;right:1%;top:0;width:42%;height:100%;margin:0;}
+.projecthead {min-height:150px;border-radius:18px;padding:24px clamp(20px,3vw,46px)}
+.projecthead h1 {font-size:clamp(34px,3.9vw,59px)}.projecthead .kicker {color:#c7e1ff;letter-spacing:.045em}
+.project-art {position:absolute;z-index:-1;top:-15%;height:140%;width:32%;right:12%;opacity:.44;}
+.score {background:#10274ccf;border:1px solid #6686ac;border-radius:12px;padding:12px 14px}.score progress {accent-color:#99ddfb}
+.app-shell :is(.panel,.pagepanel,.side) {border-color:var(--line);background:#fff;box-shadow:var(--shadow)}
+.app-shell h2,.app-shell h3 {color:#182d4d}.app-shell h2 {letter-spacing:-.055em}
+.app-shell .guidecard {background:linear-gradient(155deg,#e6f2ff,#f2f6ff 72%);position:relative;overflow:hidden;}
+.stage {gap:12px}.stage span {background:#fff;border:1px solid #cbd9ef;border-radius:50%;padding:6px;color:#35558e;}
+.stage,.record,.libraryrow {animation:folio-enter .45s backwards}
+.stage:nth-of-type(2),.record:nth-of-type(2){animation-delay:55ms}.stage:nth-of-type(3),.record:nth-of-type(3){animation-delay:100ms}.stage:nth-of-type(4){animation-delay:145ms}
+.sectionIcon {background:#deebff;color:#3559a6;}
+input:not([type=checkbox]):not([type=radio]),textarea,select {border-color:#bfccde;background:#f8fbff;color:#192d48;border-radius:9px;transition:border-color .2s,box-shadow .2s;}
+:is(input,textarea,select):focus {border-color:#5482c6;box-shadow:0 0 0 3px #448cdb20;}
+button.primary,.app-shell .primary {position:relative;overflow:hidden;background:#2854ad;color:white;border-color:#234c9f;border-radius:10px;box-shadow:0 3px 10px #264fa22a}
+.primary::after {content:"";position:absolute;inset:-15% auto -15% -40%;width:30%;background:linear-gradient(90deg,transparent,#ffffff50,transparent);transform:skew(-20deg);pointer-events:none}
+.primary:is(:hover,:focus-visible)::after {animation:sweep .7s ease-out}.primary:active:enabled {scale:.98}
+@keyframes sweep {to{left:115%}}
+.app-shell .primary:hover:enabled,.access-form .primary:hover:enabled {background:#20468f}
+.tabs button {border-radius:20px;padding-inline:16px}.tabs button[aria-pressed=true],.choices [aria-pressed=true]{background:#dceafa;border-color:#7c9dc9;color:#153c74}
+.bench .ledger,.proposal,.libraryrow,.record {border:1px solid var(--line);border-radius:12px;background-color:#fcfdff;}
+.bench .ledger {padding:16px;margin:14px 0;overflow-wrap:anywhere}
+.bench label.ledger input[type=checkbox]{width:auto;margin-right:10px}
+.bench .ledger a {color:#2450a2}
+.bubble.client {background:#e3edfc}.bubble.advisor {background:#f0f5f9}.bubble b,summary {color:#325a99}
+blockquote {border-color:#75a3d6;background:#f0f6fc}
+@media(hover:hover) and (pointer:fine) {
+  :is(.libraryrow,.record,.proposal,.bench .ledger):hover {background-image:radial-gradient(260px circle at var(--glow-x,50%) var(--glow-y,50%),#a9ceff42,transparent);border-color:#91b1d7;box-shadow:0 6px 20px -16px #264c85}
+}
+@media(max-width:680px){
+  .access-shell {width:calc(100% - 24px);min-height:auto;margin:14px auto;display:block;border-radius:20px}
+  .access-cover {padding:22px;min-height:215px}.cover-art {position:absolute;right:0;top:24px;width:44%;height:150px;min-height:0}.cover-art svg{width:100%}
+  .cover-caption {margin-top:28px}.cover-caption p{font-size:35px;margin-bottom:8px}.cover-caption>span {max-width:29ch;font-size:12px}
+  .access-form {padding:24px}.access-form form {margin-top:16px}
+  .hero.folio-hero {padding:21px;min-height:190px}.folio-hero .heroText {max-width:71%}.folio-hero h1{font-size:clamp(34px,8vw,48px)}.folio-hero .plot{right:-6%;top:9%;width:43%;height:80%}
+  .project-art {opacity:.22;right:12%}.projecthead {min-height:132px}.score {padding:8px;min-width:72px}
+  .projecthead h1 {overflow-wrap:anywhere}.rail .brand {font-size:22px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.folio-float{transform:none}.primary::after{display:none}}
+@media print{.project-art,.accountbar{display:none}body{background:#fff}}
+@media(max-width:680px){
+  .access-cover {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(80px,1fr);align-items:center;column-gap:2px}
+  .access-brand {grid-column:1/-1}
+  .cover-caption {grid-column:1;grid-row:2;margin-top:18px}
+  .cover-caption p {font-size:clamp(27px,7.3vw,38px)}
+  .cover-art {position:static;grid-column:2;grid-row:2;width:100%;height:auto}
+  .folio-hero .plot {right:0;width:36%}
+}

@@ -84,6 +84,7 @@ export function Evidence({
               )}
               <button
                 className={r?.id === x.id ? "chosen" : ""}
+                aria-current={r?.id === x.id ? "true" : undefined}
                 onClick={() => {
                   select(x.id);
                   setIdx(0);

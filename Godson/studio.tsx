@@ -12,6 +12,8 @@ import {
   Archive,
   ArrowRight,
   AudioLines,
+  Plus,
+  Menu,
   BookOpen,
   CheckCheck,
   ChevronRight,
@@ -35,7 +37,7 @@ import {
   checks,
 } from "../Anushree/compiler";
 import { Assistant, Recommendation, Turn } from "./Assistant";
-import { Signal } from "./Signal";
+
 import { Evidence } from "./Evidence";
 import { Sources } from "./Sources";
 import { Intelligence } from "./Intelligence";
@@ -44,6 +46,10 @@ import { Registers } from "./Registers";
 import { Badge, Empty, Field, Pick } from "./Controls";
 import "./studio.css";
 import "./workspace.css";
+import "./folio.css";
+import "./desk.css";
+import {Wireframe} from "./Wireframe";
+import "./night.css";
 const History = lazy(() =>
   import("./History").then((m) => ({ default: m.History })),
 );
@@ -53,7 +59,8 @@ const Planning = lazy(() =>
 const Draft = lazy(() =>
   import("../Anushree/Draft").then((m) => ({ default: m.Draft })),
 );
-import {Account,Invitation,User,request} from "./Account";
+import {ProjectLibrary} from "./ProjectLibrary";
+import {Account,User,request} from "./Account";
 const Workbench=lazy(()=>import("./Workbench").then(m=>({default:m.Workbench})));
 const destinations = [
   ["library", "Project library", FolderOpen],
@@ -117,7 +124,7 @@ function route() {
 function go(page: string, token = "") {
   location.hash = token + "/" + page;
 }
-function App({user}:{user:User|null}) {
+function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
   const [path, setPath] = useState(route),
     [p, setProject] = useState<Project | null>(null),
     [projects, setProjects] = useState<Summary[]>(()=>user?[]:recent());
@@ -284,59 +291,24 @@ function App({user}:{user:User|null}) {
       >
         Skip to content
       </a>
-      <div className="app-shell">
-        <aside className="rail">
-          <a className="brand" href="#/library">
-            <span className="mark">
-              <AudioLines size={21} />
-            </span>
-            BriefReady<span className="brandDot">.</span>
-          </a>
-          <button
-            className="menu-toggle"
-            aria-expanded={showMenu}
-            aria-controls="project-navigation"
-            onClick={() => menu(!showMenu)}
-          >
-            Workspace menu
-          </button>
-          <nav
-            id="project-navigation"
-            className={showMenu ? "menu-open" : ""}
-            aria-label="Workspace navigation"
-          >
-            {destinations.map(([key, label, Icon], i) => (
-              <React.Fragment key={key}>
-                {i === 2 && <span className="navlabel">Project workspace</span>}
-                <button
-                  disabled={busy || (!p && i > 1)}
-                  className={key === page ? "active" : ""}
-                  aria-current={key === page ? "page" : undefined}
-                  onClick={() => go(key, i > 1 ? token : "")}
-                >
-                  <Icon size={17} />
-                  {label}
-                </button>
-              </React.Fragment>
-            ))}
+      <div className="app-shell night-workspace" onPointerMove={e=>{
+        if(e.pointerType !== "mouse" || !(e.target instanceof Element))return;
+        const card=e.target.closest<HTMLElement>(".ledger,.proposal,.record,.libraryrow");
+        if(!card)return;
+        const box=card.getBoundingClientRect();
+        card.style.setProperty("--glow-x",(e.clientX-box.left)+"px");
+        card.style.setProperty("--glow-y",(e.clientY-box.top)+"px");
+      }}>
+        <header className="deskbar">
+          <a className="desk-brand" href="#/library"><span className="desk-mark" aria-hidden="true"><Layers3 size={21}/></span>BriefReady</a>
+          <button className="desk-menu" aria-label="Workspace menu" aria-expanded={showMenu} aria-controls="workspace-links" onClick={()=>menu(!showMenu)}><Menu size={20}/></button>
+          <nav id="workspace-links" className={'desk-links '+(showMenu?'is-open':'')} aria-label="Workspace navigation">
+            {destinations.slice(0,2).map(([key,label,Icon])=><button key={key} aria-current={key===page?'page':undefined} disabled={busy} onClick={()=>{menu(false);go(key)}}><Icon size={16}/>{label}</button>)}
+            {p&&<div className="desk-tools">{destinations.slice(2).map(([key,label,Icon])=><button key={key} aria-current={key===page?'page':undefined} disabled={busy} onClick={()=>{menu(false);go(key,token)}}><Icon size={15}/>{label}</button>)}</div>}
           </nav>
-          <div className="railfoot">
-            <AudioLines size={16} /> Team Ghouls
-          </div>
-        </aside>
+          <div className="desk-account">{controls||<span>Personal workspace</span>}</div>
+        </header>
         <main id="main-content" tabIndex={-1}>
-          <header className="topline">
-            <span>
-              <BookOpen size={15} />
-              {projectView ? p?.name || "Project" : "Workspace"}
-              <ChevronRight size={14} />
-              {title}
-            </span>
-            <span className="session">
-              <i />
-              {p && projectView ? "Saved workspace" : "Local workspace"}
-            </span>
-          </header>
           {error && (
             <p className="alert" role="alert">
               {error}{" "}
@@ -354,67 +326,12 @@ function App({user}:{user:User|null}) {
           </div>
           {!projectView ? (
             <>
-              <section className="hero">
-                <div className="heroText">
-                  <span className="kicker">
-                    <i /> REQUIREMENT INTELLIGENCE
-                  </span>
-                  <h1>
-                    {page === "new" ? "Clarity Studio" : "Project library"}
-                    <span aria-hidden="true">.</span>
-                  </h1>
-                  <p>
-                    {page === "new"
-                      ? "Turn a rough client request into a brief you can build from."
-                      : "Resume a saved project and review its outstanding decisions."}
-                  </p>
-                </div>
-                <div className="plot">
-                  <div className="plotLabels">
-                    <span>INPUT SIGNAL</span>
-                    <span>RESOLVED SCOPE</span>
-                  </div>
-                  <Signal />
-                  <div className="ruler" />
-                </div>
-              </section>
               {page === "library" ? (
-                <section className="panel">
-                  <div className="line">
-                    <h2>Saved projects</h2>
-                    <button className="primary" onClick={() => go("new")}>
-                      New project
-                    </button>
-                  </div>
-                  {user&&<Invitation open={t=>go("workbench",t)}/>}
-                  {projects.length ? (
-                    projects.map((s) => (
-                      <button
-                        className="libraryrow"
-                        key={s.token}
-                        onClick={() => go("analysis", s.token)}
-                      >
-                        <div>
-                          <strong>{s.name}</strong>
-                          <small>
-                            {s.project_type} · last saved{" "}
-                            {new Date(s.updated).toLocaleString()}
-                          </small>
-                        </div>
-                        <span>
-                          {s.open===undefined?"Open project":s.open+" open · "+s.readiness+"% approved"}
-                        </span>
-                        <ArrowRight size={16} />
-                      </button>
-                    ))
-                  ) : (
-                    <Empty>
-                      Your first saved project will appear here after analysis.
-                    </Empty>
-                  )}
-                </section>
+                <ProjectLibrary projects={projects} signedIn={!!user} samples={examples}
+                  open={id=>go("analysis",id)} join={id=>go("workbench",id)}
+                  start={sample=>{if(sample)setSource(sample);go("new")}}/>
               ) : (
-                <div className="layout">
+                <div className="intake-desk"><div className="desk-title"><h1>New project</h1><div className="route-art"><Wireframe variant="new"/></div></div><div className="layout">
                   <section className="panel">
                     <div className="sectionIcon">
                       <NotebookPen />
@@ -497,12 +414,12 @@ function App({user}:{user:User|null}) {
                       </div>
                     ))}
                   </aside>
-                </div>
+                </div></div>
               )}
             </>
           ) : p ? (
             <>
-              <section className="projecthead">
+              <section className="desk-project-title" key={page}>
                 <div>
                   <span className="kicker">
                     {p.project_type} /{" "}
@@ -511,6 +428,7 @@ function App({user}:{user:User|null}) {
                   <h1>{title}</h1>
                   <p>{p.name}</p>
                 </div>
+                <div className="route-art"><Wireframe variant={page}/></div>
                 <div className="score">
                   <strong>{p.readiness}%</strong>
                   <small>Decisions approved</small>
@@ -657,4 +575,4 @@ function App({user}:{user:User|null}) {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<Account>{user=><App user={user} key={user?.id||"personal"}/>}</Account>);
+createRoot(document.getElementById("root")!).render(<Account>{(user,controls)=><App user={user} controls={controls} key={user?.id||"personal"}/>}</Account>);

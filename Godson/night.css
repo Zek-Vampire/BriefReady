@@ -1,0 +1,144 @@
+@media screen {
+html:has(.night-access){background:#15151b;color-scheme:dark}
+#root:has(>.night-access){display:flow-root;min-height:100svh}
+body:has(:is(.night-workspace,.night-access)){background:#15151b;color:#f4f1f7}
+:is(.night-workspace,.night-access){
+ --ink:#f2edf5;--muted:#beb5c7;--line:#49414f;--wash:#29242f;--surface:#221f28;--violet:#d9baf1;
+ color:var(--ink);color-scheme:dark;
+}
+.night-workspace .deskbar{background:#19191f;border-color:#393640}
+.night-workspace :is(.desk-brand,.desk-account,.accountbar){color:#ebe4f0}
+.night-workspace .desk-mark{background:#ffae92;color:#251c27;border-radius:9px}
+.night-workspace .deskbar button{color:#d4cbdc;background:transparent}
+.night-workspace .deskbar button[aria-current=page]{border-color:#ffac8f;color:white}
+.night-workspace .desk-tools{border-color:#413944}
+.night-workspace .desk-tools button[aria-current=page]{background:#3c303e}
+.night-workspace footer{border-color:#393541;color:#aba2b4}
+.night-workspace :is(.desk-title,.desk-project-title){position:relative;isolation:isolate;overflow:hidden;min-height:160px;padding:28px clamp(16px,2.8vw,44px);margin:24px 0 18px;gap:12px;background:radial-gradient(ellipse at 78% 85%,#3c2c40,transparent 54%),#211e28;border:1px solid var(--line);border-radius:16px}
+.night-workspace :is(.desk-title,.desk-project-title) h1{font:500 clamp(32px,4.6vw,72px)/1.05 Georgia,serif;letter-spacing:-.055em;color:#fff5eb;margin:6px 0}
+.night-workspace .desk-project-title>div:first-child{max-width:54%}
+.night-workspace .desk-project-title :is(.kicker,p,.score){color:#d6c8db}
+.route-art{position:absolute;z-index:-1;inset:0 15% 0 auto;width:33%;display:grid;place-items:center;pointer-events:none}
+.desk-title .route-art{right:4%}
+.route-art .prism{width:100%;height:100%;max-height:190px}
+.night-workspace .desk-project-title .score{border-left:1px solid #66536a;border-radius:0;padding-left:16px}
+.night-workspace .score progress{accent-color:#ffb294}
+.night-workspace :where(.pagepanel,.intake-desk) :is(h2,h3,h4){color:#f2ebf4}
+.night-workspace .intake-desk .guidecard,.night-workspace .pagepanel{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.night-workspace .intake-desk .panel:not(.guidecard){background:transparent;color:var(--ink)}
+.night-workspace .intake-desk .layout{gap:clamp(18px,3vw,48px)}
+.night-workspace .pagepanel {padding:clamp(16px,2.3vw,34px)}
+.night-workspace :is(.stage span,.sectionIcon){background:#3a2e41;color:#ecc8f4;border-color:#614d6b}
+.night-workspace :is(.sub,.fieldmeta,.examples>span,.risk,.meta,.notices,.check p,.record small,.proposal p,.src-count){color:var(--muted)}
+:is(.night-workspace,.night-access) :is(.field input,.field select,.field textarea,textarea,select,.compose input){color:#f5edf7;background:#1a181f;border-color:#584d60}
+.night-workspace :is(.pagepanel,.intake-desk) button,.night-access button.access-switch{background:#342c39;color:#f0e5f6;border-color:#55475d}
+.night-workspace :is(.pagepanel,.intake-desk) button:hover:enabled,.night-access button.access-switch:hover{background:#4c3c50;border-color:#967da2}
+.night-workspace :is(.pagepanel,.intake-desk) button:is(.active,.selected,.chosen,[aria-pressed=true]){background:#524054;border-color:#b09abb;color:#fff}
+.night-workspace :is(.pagepanel,.intake-desk) button.primary,.night-access button.primary{color:#301f25;background:#ffb296;border-color:#ffd3c1}
+.night-workspace :is(.pagepanel,.intake-desk) button.primary:hover:enabled,.night-access button.primary:hover:enabled{background:#ffcab5}
+.night-workspace button:disabled,.night-access button:disabled{opacity:.58}
+.night-workspace :is(.src-drop,.src-segments li,.bench .ledger,.proposal,.check,.record,.editor,.side,.readiness,.note,.compare section,.bubble.advisor,.source-text,blockquote){background:#292430;color:var(--ink);border-color:var(--line)}
+.night-workspace :is(.src-drop.over,.src tbody tr.selected,.src tbody tr:hover,.bubble.client){background:#3c3042}
+.night-workspace :is(summary,.bench .ledger a,.src-link,.bubble b,.proposal small,.note p,.intel .chip){color:#dfc0ee}
+.night-workspace :is(.alert,.src-failed,.src-danger){background:#41272f;color:#ffbec8}
+.night-workspace :is(.src-warnings,.src-historical-notice,.conflict-link){background:#423428;color:#ffdfb5}
+.night-workspace .src-tabs button.active{background:#584061;color:#fff}
+.night-workspace .empty{background:var(--wash);color:var(--muted)}
+.night-workspace :is(input,textarea)::placeholder,.night-access input::placeholder{color:#a798b1}
+.night-access.access-shell{border-color:#514654;background:#211e27;box-shadow:0 32px 70px -35px #000}
+.night-access .access-cover{background:radial-gradient(ellipse at 50% 54%,#473449,transparent 68%),#211c27;border-right:1px solid #463b4b}
+.night-access .access-cover::before{background-image:linear-gradient(#f7d2ef09 1px,transparent 1px),linear-gradient(90deg,#f7d2ef09 1px,transparent 1px)}
+.night-access .access-cover::after{background:radial-gradient(ellipse at 62% 50%,#bc758126,transparent 48%)}
+.night-access .access-brand svg,.night-access .access-brand span{color:#ffb296}
+.night-access .cover-caption>span,.night-access .access-form>p{color:var(--muted)}
+.night-access .cover-art{min-width:0}
+.night-access .cover-art .prism{width:100%;max-width:510px;height:auto}
+.night-access .access-form .access-switch{
+ display:block;width:100%;min-height:46px;padding:11px 16px;
+ border:1px solid #68566f;border-radius:10px;background:#342c39;color:#f0e5f6;
+}
+.night-access .access-form .access-switch:hover{background:#4c3c50;border-color:#967da2}
+.night-access [role=alert]{color:#ffc1cb}
+@media(max-width:680px){
+ .night-workspace :is(.desk-title,.desk-project-title){min-height:145px;padding:16px;margin-top:14px}
+ .night-workspace .desk-project-title{display:grid;grid-template-columns:minmax(0,1fr) 30%}
+ .night-workspace .desk-project-title>div:first-child{max-width:none}
+ .night-workspace .desk-project-title .score{grid-column:1;display:flex;align-items:center;max-width:none;min-width:0;gap:5px;padding:0;border:0}
+ .night-workspace .score strong{font-size:15px}.night-workspace .score progress{width:40px}
+ .route-art,.desk-title .route-art{right:0;width:32%}
+ .night-access .cover-art .prism{height:100%;min-width:0}
+}
+}
+@media print{.route-art{display:none}}
+
+/* Shared interaction states for the dark workspace and account forms. */
+@media screen {
+  html:has(.night-workspace, .night-access) {
+    color-scheme: dark;
+    --scroll-track: #211e26;
+    --scroll-thumb: #75687e;
+    --scroll-hover: #a18ead;
+    --control-focus: #e7ba9f;
+    --text-selection: #6a485e;
+  }
+
+  /* Use native scrolling, including keyboard, touch and high-contrast modes. */
+  @supports selector(::-webkit-scrollbar) {
+    html:has(.night-workspace, .night-access)::-webkit-scrollbar,
+    :is(.night-workspace,.night-access) ::-webkit-scrollbar {width:10px;height:10px}
+    html:has(.night-workspace, .night-access)::-webkit-scrollbar-track,
+    :is(.night-workspace,.night-access) ::-webkit-scrollbar-track {background:var(--scroll-track)}
+    html:has(.night-workspace, .night-access)::-webkit-scrollbar-thumb,
+    :is(.night-workspace,.night-access) ::-webkit-scrollbar-thumb {
+      background:var(--scroll-thumb);border:2px solid var(--scroll-track);border-radius:10px;
+    }
+    html:has(.night-workspace, .night-access)::-webkit-scrollbar-thumb:hover,
+    :is(.night-workspace,.night-access) ::-webkit-scrollbar-thumb:hover {background:var(--scroll-hover)}
+    :is(.night-workspace,.night-access) ::-webkit-scrollbar-corner {background:var(--scroll-track)}
+    .night-workspace .chatlog {scrollbar-width:auto}
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    html:has(.night-workspace,.night-access) {scrollbar-color:var(--scroll-thumb) var(--scroll-track)}
+  }
+
+  :is(.night-workspace,.night-access) ::selection {color:#fff8f4;background:var(--text-selection)}
+  :is(.night-workspace,.night-access) :is(input,textarea,select,progress) {accent-color:#ffb296;caret-color:#ffc0a7}
+  :is(.night-workspace,.night-access) :is(input,textarea,select,button,summary,a,[tabindex]):focus-visible {
+    outline:2px solid var(--control-focus);outline-offset:3px;
+  }
+  :is(.night-workspace,.night-access) :is(input,textarea,select):focus {
+    border-color:#b993a8;box-shadow:0 0 0 3px #bc8aa31f;
+  }
+  .night-workspace :is(details,hr,.actionbar,.stat) {border-color:var(--line)}
+  .night-workspace .badge,.night-workspace .record em {
+    background:#352e3d;color:#e1d3ec;border:1px solid #54475e;border-radius:6px;
+  }
+  .night-workspace .badge:is(.confirmed,.reviewed,.approved,.resolved),
+  .night-workspace .record .confirmed {color:#b8e9d5;background:#233c35;border-color:#3c6054}
+  .night-workspace .badge:is(.open,.high,.critical,.blocked) {color:#ffcfaf;background:#433029;border-color:#705043}
+  .night-workspace .source-text mark {
+    background:#513a36;color:#ffe0ca;border-bottom:2px solid #dd9e7c;border-radius:3px;
+    box-decoration-break:clone;-webkit-box-decoration-break:clone;animation:none;
+  }
+  .night-workspace .source-text {border-left-color:#947ba4}
+  .night-workspace .recordlist {scrollbar-gutter:stable;padding:4px 10px 4px 4px}
+  .night-workspace .recordlist button {
+    border:1px solid transparent;border-radius:8px;background:transparent;color:var(--ink);
+    padding:10px 12px;margin-bottom:3px;
+  }
+  .night-workspace .recordlist button:hover:enabled {transform:none;background:#312a37;border-color:#4d4256}
+  .night-workspace .recordlist button[aria-current=true] {
+    background:#3a2e3b;border-color:#6f556c;box-shadow:inset 3px 0 #efb89d;
+  }
+  .night-workspace .recordlist small {color:#c8bacd;margin-top:3px}
+  .night-workspace .src :is(.src-link,.src-ghost) {background:transparent;color:#dfc0ee}
+  .night-workspace .src .src-danger {color:#ffbcc5;border-color:#805363;background:#39262d}
+  .night-workspace .src :is(th,.src-locator,.src-offsets,.src-hash,.src-columns h4,.src-extraction-history h4) {color:var(--muted)}
+  .night-workspace .src .src-quote {color:var(--ink)}
+  .night-workspace .src .src-ok {color:#a3ddc6}
+  .night-workspace .src :is(.src-failed h4,.src-failed p,.src-bad) {color:#ffc3cc}
+  .night-workspace .src :is(.src-warnings h4,.src-warnings ul,.src-historical-notice button) {color:#ffdbb7}
+}
+@media (forced-colors:active) {
+  .night-workspace .recordlist button[aria-current=true],.night-workspace .source-text mark {border:2px solid Highlight}
+}
