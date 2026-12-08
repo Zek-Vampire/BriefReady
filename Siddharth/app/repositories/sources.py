@@ -239,16 +239,36 @@ def get_extraction(conn: sqlite3.Connection, extraction_id: str) -> dict | None:
     return _decode_extraction(row)
 
 
+def get_extraction_in_project(
+    conn: sqlite3.Connection, project: str, source_id: str, version_id: str, extraction_id: str
+) -> dict | None:
+    """One exact attempt, validated through its version, source and project."""
+    row = _row(
+        conn.execute(
+            "SELECT x.* FROM source_extractions x"
+            " JOIN source_versions v ON v.id=x.version"
+            " JOIN sources s ON s.id=v.source"
+            " WHERE x.id=? AND v.id=? AND v.source=? AND v.project=? AND s.project=?",
+            (extraction_id, version_id, source_id, project, project),
+        ).fetchone()
+    )
+    return _decode_extraction(row)
+
+
+USABLE = ("ok", "warning")
+
+
 def current_extraction(conn: sqlite3.Connection, version_id: str) -> dict | None:
     """The preferred usable extraction for a version.
 
-    Retries append a new extraction instead of replacing history. A failed retry must not hide
-    the last usable text or invalidate citations, so a successful attempt is preferred; if no
-    attempt ever succeeded, the latest failure is returned so the error stays visible.
+    Retries append a new extraction instead of replacing history. Only ``ok`` and ``warning``
+    attempts are usable: an empty or failed retry must not hide the last usable text or make
+    citations unresolvable. If nothing usable exists, the latest attempt is returned so the
+    failure or empty result stays visible.
     """
     row = _row(
         conn.execute(
-            "SELECT * FROM source_extractions WHERE version=? AND status<>'failed'"
+            "SELECT * FROM source_extractions WHERE version=? AND status IN ('ok','warning')"
             " ORDER BY created DESC, rowid DESC LIMIT 1",
             (version_id,),
         ).fetchone()
@@ -262,6 +282,12 @@ def current_extraction(conn: sqlite3.Connection, version_id: str) -> dict | None
             ).fetchone()
         )
     return _decode_extraction(row)
+
+
+def usable_extraction(conn: sqlite3.Connection, version_id: str) -> dict | None:
+    """The preferred extraction only when it is genuinely usable."""
+    row = current_extraction(conn, version_id)
+    return row if row is not None and row["status"] in USABLE else None
 
 
 def latest_extraction(conn: sqlite3.Connection, version_id: str) -> dict | None:

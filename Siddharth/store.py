@@ -50,67 +50,84 @@ def load(token):
         return item
 
 
-def save(item, label, before="", after="", snapshot=None):
+def _save_on(c, item, label, before, after, snapshot, stamp):
+    """Write one project revision on an existing transaction.
+
+    Callers that also write a requirement revision use this so the project pointer, entity rows,
+    audit event and companion record commit or roll back together.
+    """
     validate(item)
     token = item["token"]
     rev = item["revision"]
-    stamp = now()
-    with db() as c:
-        c.execute("BEGIN IMMEDIATE")
-        if rev == 0:
-            c.execute(
-                "INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)",
-                (
-                    token,
-                    item["name"],
-                    item["project_type"],
-                    item["source"],
-                    item["use_groq"],
-                    item["draft"],
-                    1,
-                    stamp,
-                ),
-            )
-            if actor.get():
-                c.execute("INSERT INTO members VALUES(?,?,?)",(token,actor.get(),"Owner"))
-        elif not c.execute(
-            "UPDATE projects SET draft=?,revision=revision+1,updated=? WHERE token=? AND revision=?",
-            (item["draft"], stamp, token, rev),
-        ).rowcount:
-            raise HTTPException(
-                409, "This project changed. Reload it before saving your edits."
-            )
-        if snapshot:
-            c.execute(
-                "INSERT INTO snapshots(project,label,at,body) VALUES(?,?,?,?)",
-                (token, snapshot[0], stamp, snapshot[1]),
-            )
-        event(c,token,label)
-        for kind in ("rows", "records", "transcript"):
-            current = {
-                r["id"]: r["body"]
-                for r in c.execute(
-                    "SELECT id,body FROM entities WHERE project=? AND kind=?",
-                    (token, kind),
-                )
-            }
-            for index, entity in enumerate(item[kind]):
-                key = entity.get("id", str(index))
-                encoded = json.dumps(entity, ensure_ascii=False)
-                if current.pop(key, None) != encoded:
-                    c.execute(
-                        "INSERT INTO entities VALUES(?,?,?,?) ON CONFLICT(project,kind,id) DO UPDATE SET body=excluded.body",
-                        (token, kind, key, encoded),
-                    )
-            c.executemany(
-                "DELETE FROM entities WHERE project=? AND kind=? AND id=?",
-                [(token, kind, key) for key in current],
-            )
+    if rev == 0:
         c.execute(
-            "INSERT INTO events(project,label,at,before,after) VALUES(?,?,?,?,?)",
-            (token, label, stamp, before, after),
+            "INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)",
+            (
+                token,
+                item["name"],
+                item["project_type"],
+                item["source"],
+                item["use_groq"],
+                item["draft"],
+                1,
+                stamp,
+            ),
         )
-    item.update(revision=rev + 1, updated=stamp)
+        if actor.get():
+            c.execute("INSERT INTO members VALUES(?,?,?)", (token, actor.get(), "Owner"))
+    elif not c.execute(
+        "UPDATE projects SET draft=?,revision=revision+1,updated=? WHERE token=? AND revision=?",
+        (item["draft"], stamp, token, rev),
+    ).rowcount:
+        raise HTTPException(
+            409, "This project changed. Reload it before saving your edits."
+        )
+    if snapshot:
+        c.execute(
+            "INSERT INTO snapshots(project,label,at,body) VALUES(?,?,?,?)",
+            (token, snapshot[0], stamp, snapshot[1]),
+        )
+    event(c, token, label)
+    for kind in ("rows", "records", "transcript"):
+        current = {
+            r["id"]: r["body"]
+            for r in c.execute(
+                "SELECT id,body FROM entities WHERE project=? AND kind=?",
+                (token, kind),
+            )
+        }
+        for index, entity in enumerate(item[kind]):
+            key = entity.get("id", str(index))
+            encoded = json.dumps(entity, ensure_ascii=False)
+            if current.pop(key, None) != encoded:
+                c.execute(
+                    "INSERT INTO entities VALUES(?,?,?,?) ON CONFLICT(project,kind,id) DO UPDATE SET body=excluded.body",
+                    (token, kind, key, encoded),
+                )
+        c.executemany(
+            "DELETE FROM entities WHERE project=? AND kind=? AND id=?",
+            [(token, kind, key) for key in current],
+        )
+    c.execute(
+        "INSERT INTO events(project,label,at,before,after) VALUES(?,?,?,?,?)",
+        (token, label, stamp, before, after),
+    )
+
+
+def save(item, label, before="", after="", snapshot=None, conn=None):
+    """Save the project, optionally on a caller-owned transaction.
+
+    ``conn=None`` keeps the historical behaviour. Supplying a connection defers commit to the
+    caller, which is what makes requirement wording and its revision record atomic.
+    """
+    stamp = now()
+    if conn is not None:
+        _save_on(conn, item, label, before, after, snapshot, stamp)
+    else:
+        with db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            _save_on(c, item, label, before, after, snapshot, stamp)
+    item.update(revision=item["revision"] + 1, updated=stamp)
 
 
 def history(token):

@@ -175,7 +175,10 @@ async def authorize(request: Request):
                             "/change-requests",
                             "/evidence",
                         )
-                    ) or (route == "/api/projects/{token}/{key}" and method == "PUT")
+                    ) or (route == "/api/projects/{token}/{key}" and method == "PUT") or (
+                        route == "/api/projects/{token}/work/{action}"
+                        and method == "POST"
+                    )
                     if role == "Reviewer" and not reviewer_route:
                         raise HTTPException(403, "Editing requires an editor or owner.")
     reset = actor.set(uid)

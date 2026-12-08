@@ -44,7 +44,8 @@ def _version_view(version: dict, extraction: dict | None) -> dict:
     if version.get("error_code"):
         view["error"] = {"code": version["error_code"], "message": version["error_message"]}
     if extraction:
-        view["usable"] = True
+        # An empty or failed attempt is still visible, but it is not usable evidence.
+        view["usable"] = extraction["status"] in repo.USABLE
         view["extraction"] = {
             "id": extraction["id"],
             "status": extraction["status"],
@@ -220,7 +221,10 @@ def ingest(
 
     version = repo.get_version(conn, version_id)
     extraction = repo.current_extraction(conn, version_id)
-    repo.set_current_version(conn, source_id, version_id)
+    # Latest uploaded is not the same as latest usable. A failed or empty new version must not
+    # become the source head and hide older usable content from comparisons and citations.
+    if extraction is not None and extraction["status"] in repo.USABLE:
+        repo.set_current_version(conn, source_id, version_id)
     # A new revision can invalidate technical documents built on the previous one. Announce that
     # as a notice instead of silently regenerating approved content (Phase 5, 17.8).
     workspace.notify_stale(conn, project)
@@ -285,6 +289,7 @@ def _process(
             error_code=exc.code,
             error_message=exc.message,
         )
+        _record_failed_attempt(conn, version_id, "unavailable", "unknown", exc.code, exc.message)
         repo.add_event(
             conn,
             project=project,
@@ -301,6 +306,14 @@ def _process(
             "failed",
             error_code="extractor_crashed",
             error_message=f"The extractor failed unexpectedly: {type(exc).__name__}.",
+        )
+        _record_failed_attempt(
+            conn,
+            version_id,
+            "unavailable",
+            "unknown",
+            "extractor_crashed",
+            f"The extractor failed unexpectedly: {type(exc).__name__}.",
         )
         repo.add_event(
             conn,
@@ -326,6 +339,9 @@ def _process(
         text, segments = build_text(extraction)
     except ExtractionError as exc:
         repo.set_status(conn, version_id, "failed", error_code=exc.code, error_message=exc.message)
+        _record_failed_attempt(
+            conn, version_id, extractor.name, extractor.version, exc.code, exc.message
+        )
         repo.add_event(
             conn,
             project=project,
@@ -374,6 +390,22 @@ def _process(
             "warnings": len(warnings),
             "duration_ms": int(elapsed * 1000),
         },
+    )
+
+
+def _record_failed_attempt(
+    conn, version_id: str, extractor: str, extractor_version: str, code: str, message: str
+) -> None:
+    """Every attempt has a durable identity, including the ones that produced nothing."""
+    repo.create_extraction(
+        conn,
+        version_id=version_id,
+        extractor=extractor,
+        extractor_version=extractor_version,
+        status="failed",
+        text="",
+        meta={"error": code},
+        warnings=[message],
     )
 
 
@@ -437,9 +469,10 @@ def extraction_history(
     _require_source(conn, project, source_id)
     version = _require_version(conn, project, source_id, version_id)
     attempts = repo.extractions_for(conn, version_id)
+    preferred = repo.usable_extraction(conn, version_id)
     return {
         "version": version["id"],
-        "preferred": repo.current_extraction(conn, version_id)["id"] if attempts else None,
+        "preferred": preferred["id"] if preferred else None,
         "attempts": [
             {
                 "id": row["id"],
@@ -592,6 +625,23 @@ def remove(conn, item: dict, source_id: str, *, revision: int) -> dict:
     }
 
 
+def _exact_extraction(
+    conn, project: str, source_id: str, version_id: str, extraction_id: str
+) -> dict:
+    extraction = repo.get_extraction_in_project(
+        conn, project, source_id, version_id, extraction_id
+    )
+    if extraction is None:
+        raise errors.ApiError(
+            404, "extraction_not_found", "That extraction does not belong to this version."
+        )
+    if extraction["status"] not in repo.USABLE:
+        raise errors.ApiError(
+            409, "no_extraction", "That extraction attempt has no usable text or segments."
+        )
+    return extraction
+
+
 def evidence(
     conn,
     project: str,
@@ -602,12 +652,32 @@ def evidence(
     start: int | None = None,
     end: int | None = None,
     segment_id: str | None = None,
+    extraction_id: str | None = None,
 ) -> dict:
-    """Validate a quotation against one exact version. Never redirects to a newer one."""
+    """Validate a quotation against an exact extraction revision.
+
+    A segment id identifies its own extraction even after a retry. Explicitly naming an extraction
+    is also supported. A historical citation is never silently redirected to the preferred
+    extraction, whose text may differ.
+    """
     source_row = _require_source(conn, project, source_id)
     version = _require_version(conn, project, source_id, version_id)
-    extraction = repo.current_extraction(conn, version_id)
-    if extraction is None or extraction["status"] == "failed":
+    if segment_id:
+        segment_row = repo.get_segment(conn, segment_id)
+        if segment_row is None:
+            raise errors.ApiError(422, "segment_mismatch", "That segment does not exist.")
+        actual = segment_row["extraction"]
+        if extraction_id and extraction_id != actual:
+            raise errors.ApiError(
+                422, "segment_mismatch", "That segment belongs to a different extraction."
+            )
+        extraction_id = actual
+    extraction = (
+        _exact_extraction(conn, project, source_id, version_id, extraction_id)
+        if extraction_id
+        else repo.usable_extraction(conn, version_id)
+    )
+    if extraction is None:
         raise errors.ApiError(
             409, "no_extraction", "This version has no usable extraction to cite."
         )
@@ -628,9 +698,85 @@ def evidence(
     except EvidenceRejected as exc:
         raise errors.ApiError(422, exc.code, exc.message, "quote") from None
 
+    # The segment is part of the evidence identity too. If its stored text no longer agrees with
+    # the cited slice, the reference is broken even when the extraction text still matches.
+    segment_row = repo.get_segment(conn, found.segment) if found.segment else None
+    if segment_row is None or segment_row["text"] != extraction["text"][
+        segment_row["start"] : segment_row["end"]
+    ]:
+        raise errors.ApiError(
+            422,
+            "segment_mismatch",
+            "The cited segment no longer agrees with the extracted text.",
+            "segment",
+        )
     payload = found.model_dump()
     payload["label"] = source_row["label"]
     payload["filename"] = version["filename"]
     payload["version_number"] = version["version"]
     payload["excerpt"] = excerpt(extraction["text"], found.start, found.end)
     return {"evidence": payload}
+
+
+def extraction_detail(
+    conn, project: str, source_id: str, version_id: str, extraction_id: str
+) -> dict:
+    _require_source(conn, project, source_id)
+    _require_version(conn, project, source_id, version_id)
+    extraction = repo.get_extraction_in_project(
+        conn, project, source_id, version_id, extraction_id
+    )
+    if extraction is None:
+        raise errors.ApiError(404, "extraction_not_found", "That extraction is unavailable.")
+    return {
+        "id": extraction["id"],
+        "version": extraction["version"],
+        "status": extraction["status"],
+        "extractor": extraction["extractor"],
+        "extractor_version": extraction["extractor_version"],
+        "char_count": extraction["char_count"],
+        "warnings": extraction["warnings"],
+        "meta": extraction["meta"],
+        "created": extraction["created"],
+        "segments": repo.count_segments(conn, extraction["id"]),
+        "kinds": repo.kinds_present(conn, extraction["id"]),
+        "preferred": extraction["id"] == (repo.usable_extraction(conn, version_id) or {}).get("id"),
+    }
+
+
+def extraction_segments(
+    conn,
+    project: str,
+    source_id: str,
+    version_id: str,
+    extraction_id: str,
+    *,
+    kind: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    extraction = _exact_extraction(conn, project, source_id, version_id, extraction_id)
+    return {
+        "extraction": extraction["id"],
+        "segments": repo.segments_for(
+            conn, extraction["id"], kind=kind, limit=limit, offset=offset
+        ),
+        "total": repo.count_segments(conn, extraction["id"], kind=kind),
+        "all_total": repo.count_segments(conn, extraction["id"]),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+def extraction_text(
+    conn, project: str, source_id: str, version_id: str, extraction_id: str
+) -> dict:
+    extraction = _exact_extraction(conn, project, source_id, version_id, extraction_id)
+    return {
+        "extraction": extraction["id"],
+        "status": extraction["status"],
+        "text": extraction["text"],
+        "char_count": extraction["char_count"],
+        "warnings": extraction["warnings"],
+        "meta": extraction["meta"],
+    }

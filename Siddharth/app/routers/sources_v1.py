@@ -29,6 +29,7 @@ class EvidenceRequest(BaseModel):
     start: int | None = Field(default=None, ge=0)
     end: int | None = Field(default=None, ge=1)
     segment_id: str | None = Field(default=None, max_length=64)
+    extraction_id: str | None = Field(default=None, max_length=64)
 
 
 class RemoveRequest(BaseModel):
@@ -178,6 +179,61 @@ def extraction_history(token: str, source_id: str, version_id: str) -> dict:
         return service.extraction_history(conn, item["token"], source_id, version_id)
 
 
+@router.get(
+    "/projects/{token}/sources/{source_id}/versions/{version_id}/extractions/{extraction_id}"
+)
+def extraction_detail(token: str, source_id: str, version_id: str, extraction_id: str) -> dict:
+    item = load_project(token)
+    with store.db() as conn:
+        return service.extraction_detail(
+            conn, item["token"], source_id, version_id, extraction_id
+        )
+
+
+@router.get(
+    "/projects/{token}/sources/{source_id}/versions/{version_id}/extractions/{extraction_id}/segments"
+)
+def extraction_segments(
+    token: str,
+    source_id: str,
+    version_id: str,
+    extraction_id: str,
+    kind: str | None = Query(default=None),
+    limit: int = Query(default=100),
+    offset: int = Query(default=0),
+) -> dict:
+    item = load_project(token)
+    limit, offset = _page(limit, offset)
+    if kind is not None and kind not in KINDS:
+        raise errors.ApiError(
+            422, "invalid_kind", f"kind must be one of: {', '.join(SEGMENT_KINDS)}.", "kind"
+        )
+    with store.db() as conn:
+        return service.extraction_segments(
+            conn,
+            item["token"],
+            source_id,
+            version_id,
+            extraction_id,
+            kind=kind,
+            limit=limit,
+            offset=offset,
+        )
+
+
+@router.get(
+    "/projects/{token}/sources/{source_id}/versions/{version_id}/extractions/{extraction_id}/text"
+)
+def extraction_text(
+    token: str, source_id: str, version_id: str, extraction_id: str
+) -> dict:
+    item = load_project(token)
+    with store.db() as conn:
+        return service.extraction_text(
+            conn, item["token"], source_id, version_id, extraction_id
+        )
+
+
 @router.get("/projects/{token}/sources/{source_id}/versions/{version_id}/text")
 def version_text(token: str, source_id: str, version_id: str) -> dict:
     item = load_project(token)
@@ -212,6 +268,7 @@ def source_evidence(token: str, source_id: str, body: EvidenceRequest) -> dict:
             start=body.start,
             end=body.end,
             segment_id=body.segment_id,
+            extraction_id=body.extraction_id,
         )
 
 

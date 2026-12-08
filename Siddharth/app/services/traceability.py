@@ -47,23 +47,61 @@ def buckets(work: list[dict]) -> dict[str, dict[str, list[dict]]]:
 
 
 def _evidence_ok(conn, project: str, ref: dict) -> bool:
-    """A citation resolves only if its segment and version still exist and the quote matches."""
-    segment_id = ref.get("segment")
-    if not isinstance(segment_id, str) or not segment_id:
-        return False
-    row = conn.execute(
-        "SELECT s.text, e.version FROM source_segments s"
-        " JOIN source_extractions e ON e.id = s.extraction"
-        " JOIN source_versions v ON v.id = e.version"
-        " WHERE s.id=? AND v.project=?",
-        (segment_id, project),
-    ).fetchone()
-    if not row:
-        return False
-    if ref.get("version") and row["version"] != ref["version"]:
-        return False
+    """Resolve one reference through the canonical evidence validator.
+
+    The validator checks project/source/version/extraction/segment identity, span bounds and the
+    exact quotation at those offsets. Searching for a quote anywhere in the segment was too weak:
+    a quote from elsewhere could validate the wrong span.
+    """
+    from Siddharth.app import errors
+    from Siddharth.app.services import sources
+
+    source_id = ref.get("source")
+    version_id = ref.get("version")
     quote = ref.get("quote") or ""
-    return bool(quote) and quote in row["text"]
+    if not isinstance(source_id, str) or not source_id or not isinstance(version_id, str) or not version_id:
+        return False
+    try:
+        sources.evidence(
+            conn,
+            project,
+            source_id,
+            version_id=version_id,
+            quote=quote,
+            start=ref.get("start"),
+            end=ref.get("end"),
+            segment_id=ref.get("segment"),
+            extraction_id=ref.get("extraction"),
+        )
+        return True
+    except errors.ApiError:
+        return False
+
+
+def _reference_ok(conn, project: str, source_text: str, ref: dict) -> bool:
+    """Validate both document references and statements quoted from a client response.
+
+    Uses the canonical evidence validator for all non-original references.
+    For original-source references, requires explicit start/end offsets with exact match;
+    does not accept a quote appearing elsewhere in the text as validation.
+    """
+    quote = ref.get("quote") or ""
+    if not quote:
+        return False
+    if ref.get("source") == "original":
+        start, end = ref.get("start"), ref.get("end")
+        if (
+            isinstance(start, int)
+            and isinstance(end, int)
+            and isinstance(quote, str)
+            and 0 <= start < end <= len(source_text)
+            and source_text[start : end] == quote
+        ):
+            return True
+        return False
+    if _evidence_ok(conn, project, ref):
+        return True
+    return False
 
 
 def matrix(conn, item: dict) -> dict:
@@ -109,7 +147,13 @@ def matrix(conn, item: dict) -> dict:
         unresolved = [
             citation for citation in links["citations"] if citation not in valid_citations
         ]
-        evidence = bool(row.get("refs")) or bool(valid_citations)
+        refs = row.get("refs") or []
+        invalid_refs = [
+            ref
+            for ref in refs
+            if not _reference_ok(conn, token, item.get("source") or "", ref)
+        ]
+        evidence = (bool(refs) and not invalid_refs) or bool(valid_citations)
         traced = evidence and (row.get("lifecycle") != "Confirmed" or confirmed_criterion)
         requirements.append(
             {
@@ -118,6 +162,7 @@ def matrix(conn, item: dict) -> dict:
                 "lifecycle": row.get("lifecycle"),
                 "severity": row.get("severity"),
                 "evidence": evidence,
+                "invalid_references": len(invalid_refs),
                 "valid_citations": len(valid_citations),
                 "unresolved_citations": len(unresolved),
                 "traced": traced,
@@ -133,6 +178,18 @@ def matrix(conn, item: dict) -> dict:
                     "kind": "requirement_without_evidence",
                     "id": entry["id"],
                     "message": f"'{entry['title']}' has no source quotation and no validated citation.",
+                    "severity": "High",
+                }
+            )
+        if entry["invalid_references"]:
+            gaps.append(
+                {
+                    "kind": "reference_unresolvable",
+                    "id": entry["id"],
+                    "message": (
+                        f"'{entry['title']}' has {entry['invalid_references']} source reference(s) "
+                        "whose quotation, offsets or identity do not resolve."
+                    ),
                     "severity": "High",
                 }
             )
@@ -195,9 +252,36 @@ def matrix(conn, item: dict) -> dict:
 
     confirmed = [entry for entry in requirements if entry["lifecycle"] == "Confirmed"]
     traced_confirmed = [entry for entry in confirmed if entry["traced"]]
+    dimensions = {
+        "source": {
+            "total": len(requirements),
+            "linked": sum(1 for entry in requirements if entry["evidence"]),
+        },
+        "business_objective": {
+            "linked": sum(1 for row in work if row["kind"] == "Objective"),
+        },
+        "design": {
+            "linked": sum(
+                1 for entry in requirements if entry["artifacts"]
+            ),
+        },
+        "delivery": {
+            "linked": sum(1 for entry in requirements if entry["estimates"]),
+        },
+        "test": {
+            "linked": sum(
+                1 for entry in requirements if any(c.get("state") == "Confirmed" for c in entry["criteria"])
+            ),
+        },
+        "approval": {
+            "linked": sum(1 for entry in requirements if entry["lifecycle"] == "Confirmed"),
+            "total": len(requirements),
+        },
+    }
     return {
         "requirements": requirements,
         "gaps": gaps,
+        "dimensions": dimensions,
         "summary": {
             "requirements": len(requirements),
             "confirmed": len(confirmed),

@@ -369,7 +369,10 @@ def test_corrupt_document_is_recorded_as_failed_and_can_be_retried():
     version = body["version"]
     assert version["status"] == "failed"
     assert version["error"]["code"] in ("corrupt", "malformed")
-    assert version["extraction"] is None
+    # Revised invariant (Phase 5.6): a failed attempt has its own durable identity and remains
+    # inspectable. It is never *usable* evidence, but it is no longer invisible history.
+    assert version["extraction"]["status"] == "failed"
+    assert version["usable"] is False
 
     retry = client.post(
         f"/api/v1/projects/{token}/sources/{body['source']['id']}"
@@ -382,6 +385,13 @@ def test_corrupt_document_is_recorded_as_failed_and_can_be_retried():
     labels = [e["label"] for e in detail["events"]]
     assert labels.count("extraction_retried") == 1
     assert labels.count("extraction_failed") == 2
+    history = client.get(
+        f"/api/v1/projects/{token}/sources/{body['source']['id']}"
+        f"/versions/{version['id']}/extractions"
+    ).json()
+    assert len(history["attempts"]) == 2
+    assert all(attempt["status"] == "failed" for attempt in history["attempts"])
+    assert history["preferred"] is None
 
 
 def test_retry_reprocesses_a_recovered_version(monkeypatch):

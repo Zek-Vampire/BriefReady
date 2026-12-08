@@ -32,8 +32,30 @@ def _plural(word):
 
 def _resource(row):
     words = _words(row.get("title")) or ["resource"]
-    words[-1] = _plural(words[-1])
-    return "-".join(words[:3])
+    # The final word is not automatically a noun ("create an order" ends in a verb). Prefer the
+    # last word that is not an action verb, then pluralise only that word.
+    nouns = [word for word in words if word not in ACTION_METHODS] or words
+    noun = nouns[-1]
+    noun = _plural(noun)
+    prefix = [word for word in words[:-1] if word not in ACTION_METHODS][:2]
+    parts = prefix + [noun]
+    return "-".join(dict.fromkeys(parts))
+
+
+def _security(row):
+    text = ((row.get("answer") or "") + " " + (row.get("title") or "")).lower()
+    if re.search(r"\bpublic\b|without (login|authentication)|no authentication", text):
+        return [], None, "The requirement states a public endpoint."
+    if re.search(r"api key|api-key", text):
+        return [{"apiKeyAuth": []}], "apiKeyAuth", "A named API key is stated."
+    if re.search(r"\boauth\b|openid", text):
+        return [{"oauth": []}], "oauth", "OAuth is stated."
+    if re.search(r"token|bearer", text):
+        return [{"bearerAuth": []}], "bearerAuth", "Token authentication is stated."
+    if re.search(r"session|cookie|sign in|login", text):
+        return [{"sessionCookie": []}], "sessionCookie", "Cookie session authentication is stated."
+    # Silence is not evidence for BriefReady's own cookie. Leave the mechanism unresolved.
+    return None, None, "The requirement does not state an authentication mechanism."
 
 
 def _action(row):
@@ -96,27 +118,51 @@ def api_contract(title, rows):
         schemas.setdefault(schema_name, _schema(schema_name, proposed=True))
         reference = {"$ref": "#/components/schemas/" + schema_name}
 
+        security, scheme, security_note = _security(row)
         operation = {
             "operationId": method + schema_name + "From" + row["id"].replace("-", "").title(),
             "summary": (row.get("title") or resource)[:120],
             "description": (row.get("answer") or "")[:1000],
             "x-requirement-id": row["id"],
-            "security": [{"sessionCookie": []}],
+            "x-security-basis": security_note,
             "responses": {
                 "400": {"description": "Invalid input"},
                 "403": {"description": "Access denied"},
                 "422": {"description": "Domain rule rejected the request"},
             },
         }
+        if security is not None:
+            operation["security"] = security
+        if scheme:
+            USED_SCHEMES.add(scheme)
+        path_parameter = {
+            "name": "id",
+            "in": "path",
+            "required": True,
+            "schema": {"type": "string"},
+        }
         if method == "get":
             operation["responses"]["200"] = {
                 "description": "Current representation",
                 "content": {"application/json": {"schema": reference}},
             }
+            _place(paths, collection, method, operation, row)
         elif method == "delete":
+            operation["parameters"] = [path_parameter]
             operation["responses"]["204"] = {"description": "Removed or archived"}
-            paths.setdefault(item, {})[method] = operation
+            _place(paths, item, method, operation, row)
             continue
+        elif method == "patch":
+            operation["parameters"] = [path_parameter]
+            operation["requestBody"] = {
+                "required": True,
+                "content": {"application/json": {"schema": reference}},
+            }
+            operation["responses"]["200"] = {
+                "description": "Updated representation",
+                "content": {"application/json": {"schema": reference}},
+            }
+            _place(paths, item, method, operation, row)
         else:
             operation["requestBody"] = {
                 "required": True,
@@ -126,7 +172,7 @@ def api_contract(title, rows):
                 "description": "Created",
                 "content": {"application/json": {"schema": reference}},
             }
-        paths.setdefault(collection, {})[method] = operation
+            _place(paths, collection, method, operation, row)
 
         # Every mutable resource also exposes one read-by-id contract.
         read = {

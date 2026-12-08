@@ -34,9 +34,12 @@ def terms(text):
 
 
 def excerpts(c, project):
+    # One extraction-selection policy for the whole application: the newest genuinely usable
+    # attempt, never merely the newest row (which may be empty or failed).
     query = """SELECT s.id AS source,v.id AS version,g.id AS segment,g.text,g.start,g.locator
     FROM sources s JOIN source_versions v ON v.id=s.current_version_id
-    JOIN source_extractions x ON x.id=(SELECT id FROM source_extractions WHERE version=v.id ORDER BY rowid DESC LIMIT 1)
+    JOIN source_extractions x ON x.id=(SELECT id FROM source_extractions
+        WHERE version=v.id AND status IN ('ok','warning') ORDER BY created DESC,rowid DESC LIMIT 1)
     JOIN source_segments g ON g.extraction=x.id
     WHERE s.project=? AND s.removed=0 ORDER BY s.id,g.ordinal LIMIT 501"""
     refs = []
@@ -181,7 +184,8 @@ def compare(c, project):
 
 def drift(c, project, source):
     versions = c.execute(
-        """SELECT v.id,v.version,(SELECT text FROM source_extractions WHERE version=v.id ORDER BY rowid DESC LIMIT 1) AS text
+        """SELECT v.id,v.version,(SELECT text FROM source_extractions
+            WHERE version=v.id AND status IN ('ok','warning') ORDER BY created DESC,rowid DESC LIMIT 1) AS text
         FROM source_versions v WHERE v.project=? AND v.source=? ORDER BY v.version DESC LIMIT 2""",
         (project, source),
     ).fetchall()

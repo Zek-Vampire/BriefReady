@@ -3,11 +3,12 @@
 import json
 import re
 from datetime import date
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from Rojin import intelligence as intel
 from Rojin.model import TOPICS
 from Siddharth import store, groq
+from Siddharth.app.services import requirements
 from Rojin.groq_model import ProviderOutput, Short
 
 router = APIRouter(prefix="/api/projects/{token}/work")
@@ -97,65 +98,9 @@ def interpret(item, text):
             item["records"].append(conflict)
 
 
-def apply_response(item, r):
-    row = next((e for e in item["rows"] if e["id"] == r.get("related")), None)
-    if row and row["answer"] != r.get("previous", ""):
-        raise HTTPException(
-            409,
-            "The decision changed after interpretation. Review this response again.",
-        )
-    if not row:
-        row = dict(
-            id=intel.uid(),
-            title=r["title"][:70],
-            category="Functional",
-            parent="",
-            evidence="",
-            refs=[],
-            question="How should this requirement be verified?",
-            choices=[],
-            risk="",
-            severity="Medium",
-            priorityReason="Introduces new project scope.",
-            owner="",
-            phase="Unscheduled",
-        )
-        item["rows"].append(row)
-        r["related"] = row["id"]
-    if row.get("answer") and row["answer"] != r["title"]:
-        for entry in item["records"]:
-            if (
-                entry.get("related") == row["id"]
-                and entry["kind"] in ("Deliverable", "Criterion")
-                and entry["state"] == "Confirmed"
-            ):
-                entry.update(
-                    state="Proposed",
-                    notes="Recheck after a change to the approved requirement.",
-                    updated=store.now(),
-                )
-        item["records"].append(
-            intel.record(
-                "Scope change",
-                row["title"],
-                related=row["id"],
-                previous=row["answer"],
-                replacement=r["title"],
-                reference=r["reference"],
-            )
-        )
-    row["refs"].append(r["reference"])
-    row.update(
-        status="confirmed",
-        lifecycle="Confirmed",
-        origin="Confirmed by client",
-        intent=intel.intent(r["title"]),
-        answer=r["title"],
-    )
-    if row["intent"] == "Future":
-        row["phase"] = "Future phase"
-    elif row["phase"] == "Unscheduled":
-        row["phase"] = "Initial release"
+def apply_response(item, r, role):
+    require(role, "requirement.approve")
+    row = requirements.confirm_response(item, r, role=role)
     if re.search(r"quickly|modern|soon|\bfast\b|asap", r["title"], re.I):
         item["records"].append(
             intel.record(
@@ -163,7 +108,8 @@ def apply_response(item, r):
                 "What measurable target or example would verify “" + r["title"] + "”?",
                 related=row["id"],
             )
-        )
+    )
+    return row
 
 
 FIELD_NAMES = set(
@@ -176,9 +122,14 @@ class Breakdown(ProviderOutput):
 
 
 @router.post("/{action}")
-async def command(token: str, action: str, body: Command):
+async def command(token: str, action: str, body: Command, request: Request):
     from Siddharth.api import workspace
 
+    # The middleware lets a Reviewer reach this router because the route template hides the
+    # action. Review commands are the only action a Reviewer may use; approvals inside them are
+    # still validated by the canonical lifecycle service.
+    if request.state.role == "Reviewer" and action != "review":
+        raise HTTPException(403, "Reviewers may review submitted records, not edit them.")
     item = store.load(token)
     if item["revision"] != body.revision:
         raise HTTPException(
@@ -202,7 +153,11 @@ async def command(token: str, action: str, body: Command):
         snapshot = ("Before restore", json.dumps(item))
         for k in ("rows", "records", "draft", "transcript"):
             item[k] = saved[k]
-        label = "Restored snapshot " + key
+        # A snapshot is history, not an approval grant. Restore it as an unapproved working copy.
+        reset = requirements.restored_rows(item["rows"], item["records"])
+        label = "Restored snapshot " + key + (
+            f" ({reset} approval(s) require review)" if reset else ""
+        )
     elif action == "interpret":
         interpret(item, value)
     elif action == "split":
@@ -232,6 +187,10 @@ async def command(token: str, action: str, body: Command):
         label = "Separated evidence from " + row["title"]
     elif action == "requirement":
         row = lookup(item["rows"], key)
+        must(
+            can(request.state.role, "requirement.approve"),
+            "Only Owner or Reviewer may modify requirements.",
+        )
         must(
             set(f)
             <= set(
@@ -273,31 +232,7 @@ async def command(token: str, action: str, body: Command):
                 and not any(e.get("mergedInto") == key for e in item["rows"]),
                 "Select a separate group.",
             )
-        state = f.get("lifecycle", row["lifecycle"])
-        if state == "Confirmed":
-            answer = f.get("answer", row["answer"]).strip()
-            must(answer, "Supply agreed wording before confirming.")
-            if row["id"] == "accounts":
-                must(
-                    answer in row["choices"],
-                    "Use the account choices in Clarification.",
-                )
-            row["intent"] = intel.intent(answer)
-        before = str({k: row.get(k, "") for k in f})
-        row.update(f)
-        if "parent" in f:
-            for candidate in item["rows"]:
-                children = sum(e["parent"] == candidate["id"] for e in item["rows"])
-                candidate["severity"], candidate["priorityReason"] = intel.assess(
-                    candidate, children
-                )
-        row["status"] = (
-            "confirmed"
-            if state == "Confirmed"
-            else "unclear"
-            if row["refs"]
-            else "missing"
-        )
+        before = requirements.edit(item, row, f, role=request.state.role)
         label = "Updated " + row["title"]
     elif action in ("entry", "review"):
         if key:
@@ -363,7 +298,7 @@ async def command(token: str, action: str, body: Command):
             must(f["state"] in REVIEW, "Choose a review state.")
         if r["kind"] == "Response" and f.get("state") == "Confirmed":
             must(r["state"] == "Proposed", "Response already reviewed.")
-            apply_response(item, r)
+            apply_response(item, r, request.state.role)
         if r["kind"] == "Conflict" and f.get("state") == "Confirmed":
             must(
                 f.get("resolution", r.get("resolution", "")).strip(),

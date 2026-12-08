@@ -5,7 +5,7 @@ import os
 from Rojin import intelligence as intel
 from Siddharth import store
 from Siddharth.app.repositories import workspace as repo
-from Siddharth.app.services import refinement
+from Siddharth.app.services import refinement, requirements
 from collections import deque
 from pathlib import Path
 from secrets import token_urlsafe
@@ -60,6 +60,8 @@ class Decision(BaseModel):
     answer: str = Field(min_length=1, max_length=1000)
     owner: str = Field(default="", max_length=100)
     origin: str = "Confirmed by client"
+    # Exact submitted refinement being decided. Text equality is not an identity.
+    refinement: str | None = Field(default=None, max_length=128)
 
 
 class Message(BaseModel):
@@ -215,70 +217,27 @@ def topic(item, key):
     return row
 
 
-def settle_refinement(token, key, answer):
-    """Close the submitted revision whose wording was just approved, if one exists."""
-    with store.db() as c:
-        c.execute("BEGIN IMMEDIATE")
-        found = c.execute(
-            "SELECT * FROM work_items WHERE project=? AND kind='Requirement revision'"
-            " AND status='submitted' AND json_extract(body,'$.requirement')=?"
-            " AND json_extract(body,'$.proposed')=? ORDER BY at DESC LIMIT 1",
-            (token, key, answer),
-        ).fetchone()
-        if not found:
-            return
-        data = json.loads(found["body"])
-        data["review"] = {
-            "version": found["version"],
-            "rationale": "Requirement approved after refinement review.",
-            "actor": identity.actor.get(),
-        }
-        repo.write(
-            c,
-            token,
-            "Requirement revision",
-            data,
-            key=found["id"],
-            status="approved",
-            expected=found["version"],
-        )
-
-
 @app.put("/api/projects/{token}/{key}")
 async def approve(token: str, key: str, body: Decision, request: Request):
-    identity.require(request.state.role, "requirement.approve")
     item = session(token)
     row = topic(item, key)
     if body.revision is not None and body.revision != item["revision"]:
         raise HTTPException(409, "Project changed. Reload before approving.")
-    answer = body.answer.strip()
-    if not answer or (key == "accounts" and answer not in row["choices"]):
-        raise HTTPException(422, "Choose an applicable answer.")
-    markers = refinement.unresolved(answer)
-    if markers:
-        raise HTTPException(
-            422,
-            "Resolve the bracketed placeholders before approval: "
-            + ", ".join(markers)
-            + ".",
-        )
-    previous = row["answer"]
-    row["decisionOrigin"] = (
-        "Approved AI suggestion" if body.origin == "AI suggestion" else "Human approval"
+    revision_id = body.refinement or row.get("refinement_revision") or None
+    previous = requirements.approve(
+        item,
+        row,
+        role=request.state.role,
+        answer=body.answer,
+        owner=body.owner,
+        origin=body.origin,
+        revision_id=revision_id,
     )
-    row["intent"] = intel.intent(answer)
-    row.update(
-        status="confirmed",
-        lifecycle="Confirmed",
-        answer=answer,
-        owner=body.owner.strip(),
-    )
-    if row["phase"] == "Unscheduled":
-        row["phase"] = "Initial release"
-    store.save(item, "Approved " + row["title"], previous, answer)
-    settle_refinement(token, key, answer)
     with store.db() as c:
         c.execute("BEGIN IMMEDIATE")
+        # Wording, its revision, the project pointer and stale notices are one transaction.
+        store.save(item, "Approved " + row["title"], previous, row["answer"], conn=c)
+        requirements.settle_revision(c, token, key, revision_id)
         repo.notify_stale(c, token)
     return workspace(item)
 

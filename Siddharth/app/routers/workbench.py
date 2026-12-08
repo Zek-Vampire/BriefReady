@@ -18,6 +18,7 @@ from Siddharth.app.services import (
     delivery,
     readiness,
     refinement,
+    requirements,
     traceability,
 )
 
@@ -419,6 +420,53 @@ def review(token: str, key: str, body: Review, request: Request):
             "Reviewer",
         ):
             raise HTTPException(403, "Approval requires a reviewer or owner.")
+        if old["kind"] == "Requirement revision" and body.state in ("approved", "rejected"):
+            # A revision record is not a second source of truth. Approving it must approve the
+            # exact requirement wording through the canonical lifecycle service.
+            project = store.load(token)
+            key = old["body"].get("requirement")
+            row = next((r for r in project["rows"] if r["id"] == key), None)
+            if row is None:
+                raise HTTPException(409, "The requirement no longer exists.")
+            if body.state == "approved":
+                if old["body"].get("proposed", "").strip() != (row.get("answer") or "").strip():
+                    raise HTTPException(
+                        409,
+                        "The requirement changed after this revision was submitted. Submit new wording.",
+                    )
+                previous = requirements.approve(
+                    project,
+                    row,
+                    role=request.state.role,
+                    answer=row["answer"],
+                    owner=row.get("owner", ""),
+                    origin="Requirement revision",
+                    revision_id=old["id"],
+                )
+                store.save(
+                    project,
+                    "Approved " + row["title"],
+                    previous,
+                    row["answer"],
+                    conn=c,
+                )
+            data = {
+                **old["body"],
+                "review": {
+                    "version": body.version,
+                    "rationale": body.rationale,
+                    "actor": actor.get(),
+                },
+            }
+            return repo.write(
+                c,
+                token,
+                old["kind"],
+                data,
+                key=old["id"],
+                status=body.state,
+                expected=body.version,
+            )
         if body.state == "approved" and repo.stale(c, token, old):
             raise HTTPException(
                 409, "Inputs changed. Revise the record before approval."
@@ -628,6 +676,7 @@ class Citation(BaseModel):
     quote: str = Field(min_length=1, max_length=4000)
     start: int = Field(ge=0)
     end: int = Field(ge=1)
+    extraction: str | None = Field(default=None, max_length=64)
 
 
 @router.post("/citations")
@@ -646,8 +695,11 @@ def cite(token: str, body: Citation, request: Request):
             segment_id=body.segment,
             start=body.start,
             end=body.end,
+            extraction_id=body.extraction,
         )["evidence"]
-        fingerprint = json.dumps([body.requirement, body.version, body.start, body.end])
+        fingerprint = json.dumps(
+            [body.requirement, ref["version"], ref["extraction"], ref["start"], ref["end"]]
+        )
         old = c.execute(
             "SELECT * FROM work_items WHERE project=? AND kind='Citation' AND json_extract(body,'$.fingerprint')=?",
             (token, fingerprint),
@@ -818,6 +870,7 @@ def apply_refinement(
         lifecycle="Unreviewed",
         decisionOrigin="Refinement proposal",
     )
+    requirements.sync_status(row)
     row["refinement"] = {
         "proposed": text,
         "previous": previous["answer"],
@@ -825,7 +878,6 @@ def apply_refinement(
         "by": actor.get(),
         "unresolved": markers,
     }
-    store.save(project, "Refined " + row["title"], previous["answer"], text)
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         record = repo.write(
@@ -843,6 +895,9 @@ def apply_refinement(
             },
             status="submitted",
         )
+        row["refinement_revision"] = record["id"]
+        # Same transaction: wording without its revision record must never survive a failure.
+        store.save(project, "Refined " + row["title"], previous["answer"], text, conn=c)
     return {
         "revision": record["id"],
         "lifecycle": "Unreviewed",
