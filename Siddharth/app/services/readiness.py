@@ -7,8 +7,28 @@ It is not a model output, and it never hides a blocker behind an average: any fa
 
 from __future__ import annotations
 
-RISK_HIGH = 15  # likelihood x impact on a 1-5 scale
+RISK_HIGH = 12  # likelihood x impact on a 1-5 scale, shared with the risk register
 RISK_CLOSED = {"accepted", "mitigated", "closed", "resolved"}
+
+# Explicit readiness states.
+NOT_STARTED = "Not started"
+NOT_ASSESSED = "Not assessed"
+INCOMPLETE = "Incomplete"
+UNDER_REVIEW = "Under review"
+COMPLETE = "Complete"
+NOT_APPLICABLE = "Not applicable"
+
+
+def risk_band(score: float) -> str:
+    """Shared risk policy used by the risk register and the readiness engine."""
+    if score >= 20:
+        return "Critical"
+    if score >= 12:
+        return "High"
+    if score >= 5:
+        return "Medium"
+    return "Low"
+
 
 # (id, label, weight, blocking, action)
 FACTORS: tuple[tuple[str, str, int, bool, str], ...] = (
@@ -44,6 +64,12 @@ def _count_risks(items: list[dict]) -> tuple[int, list[str]]:
 def assess(item: dict, items: list[dict], coverage: dict) -> dict:
     """Build the factor table, the derived score, the band and the next actions."""
     rows = [row for row in item["rows"] if not row.get("mergedInto")]
+    applicable = [
+        r
+        for r in rows
+        if r["lifecycle"] not in ("Rejected", "Not applicable", "Deferred")
+        and r["phase"] not in ("Future phase", "Deferred")
+    ]
     critical = [
         row for row in rows if row.get("severity") == "Critical" and row.get("lifecycle") != "Confirmed"
     ]
@@ -67,13 +93,18 @@ def assess(item: dict, items: list[dict], coverage: dict) -> dict:
         if entry.get("kind") == "Assumption" and entry.get("state") == "Proposed"
     ]
     high_risks, risk_names = _count_risks(items)
-    contradictions = [
-        entry
-        for entry in items
-        if entry.get("kind") == "Comparison"
-        and (entry.get("body") or {}).get("relation") == "contradictory"
-        and entry.get("status") not in ("resolved", "dismissed")
-    ]
+
+    # Core contradictions from the intelligence findings system, not only Workbench Comparison records.
+    contradictions = []
+    for entry in items:
+        if entry.get("kind") == "Comparison":
+            body = entry.get("body") or {}
+            if body.get("relation") == "contradictory" and entry.get("status") not in ("resolved", "dismissed"):
+                contradictions.append(entry)
+        elif entry.get("kind") == "Conflict":
+            body = entry.get("body") or {}
+            if body.get("state") not in ("resolved", "dismissed"):
+                contradictions.append(entry)
 
     counts = {
         "critical_unresolved": len(critical),
@@ -121,8 +152,16 @@ def assess(item: dict, items: list[dict], coverage: dict) -> dict:
             }
         )
 
-    score = round(100 * passed_weight / total_weight) if total_weight else 100
-    band = "Not ready" if blockers else ("Ready" if score >= 90 else "Needs review")
+    # Empty project: no applicable requirements means "Not started" unless blockers exist.
+    if not applicable:
+        score = 0
+        band = "Not ready" if blockers else NOT_STARTED
+        if blockers:
+            blockers = ["No requirements assessed yet."] + blockers
+    else:
+        score = round(100 * passed_weight / total_weight) if total_weight else 100
+        band = "Not ready" if blockers else ("Ready" if score >= 90 else "Needs review")
+
     actions = [
         {"factor": row["label"], "action": row["action"], "weight": row["weight"]}
         for row in sorted(
@@ -136,8 +175,10 @@ def assess(item: dict, items: list[dict], coverage: dict) -> dict:
         "blockers": blockers,
         "factors": factors,
         "next_actions": actions,
+        "applicable_requirements": len(applicable),
+        "confirmed_requirements": sum(1 for r in applicable if r["lifecycle"] == "Confirmed"),
         "note": (
             "Score = passed factor weight / total weight. Blocking factors keep the band at "
-            "'Not ready' regardless of the arithmetic."
+            "'Not ready' regardless of the arithmetic. An empty project is 'Not started', not complete."
         ),
     }

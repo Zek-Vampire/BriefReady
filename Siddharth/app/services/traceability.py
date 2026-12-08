@@ -78,29 +78,54 @@ def _evidence_ok(conn, project: str, ref: dict) -> bool:
         return False
 
 
-def _reference_ok(conn, project: str, source_text: str, ref: dict) -> bool:
-    """Validate both document references and statements quoted from a client response.
+def exact_span(text, ref):
+    """Validate that a quotation exactly matches the slice at the given offsets."""
+    start = ref.get("start")
+    end = ref.get("end")
+    quote = ref.get("quote")
 
-    Uses the canonical evidence validator for all non-original references.
-    For original-source references, requires explicit start/end offsets with exact match;
-    does not accept a quote appearing elsewhere in the text as validation.
+    return (
+        isinstance(start, int)
+        and isinstance(end, int)
+        and isinstance(quote, str)
+        and 0 <= start < end <= len(text)
+        and text[start:end] == quote
+    )
+
+
+def _reference_ok(conn, project: str, source_text: str, ref: dict, records: list[dict] | None = None) -> bool:
+    """Validate references by provenance: original, legacy client response, or upload.
+
+    Original references use exact offsets against the project source text.
+    Upload references use the canonical evidence validator (they carry version ids).
+    Legacy client response references use exact offsets against the response text.
     """
     quote = ref.get("quote") or ""
     if not quote:
         return False
-    if ref.get("source") == "original":
-        start, end = ref.get("start"), ref.get("end")
-        if (
-            isinstance(start, int)
-            and isinstance(end, int)
-            and isinstance(quote, str)
-            and 0 <= start < end <= len(source_text)
-            and source_text[start : end] == quote
-        ):
-            return True
-        return False
-    if _evidence_ok(conn, project, ref):
-        return True
+
+    source_id = ref.get("source")
+    item_records = records or []
+
+    if source_id == "original":
+        return exact_span(source_text, ref)
+
+    if ref.get("version"):
+        return _evidence_ok(conn, project, ref)
+
+    response = next(
+        (
+            record
+            for record in item_records
+            if record.get("id") == source_id
+            and record.get("kind") == "Client response"
+        ),
+        None,
+    )
+
+    if response is not None:
+        return exact_span(response.get("title") or "", ref)
+
     return False
 
 
@@ -151,7 +176,7 @@ def matrix(conn, item: dict) -> dict:
         invalid_refs = [
             ref
             for ref in refs
-            if not _reference_ok(conn, token, item.get("source") or "", ref)
+            if not _reference_ok(conn, token, item.get("source") or "", ref, item.get("records"))
         ]
         evidence = (bool(refs) and not invalid_refs) or bool(valid_citations)
         traced = evidence and (row.get("lifecycle") != "Confirmed" or confirmed_criterion)

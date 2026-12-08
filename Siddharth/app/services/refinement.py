@@ -81,13 +81,12 @@ def _replace(text: str) -> tuple[str, list[dict]]:
                 }
             )
     if SHOULD.search(proposed):
-        proposed = SHOULD.sub("must", proposed)
         changes.append(
             {
-                "kind": "normative",
+                "kind": "modality",
                 "before": "should",
-                "after": "must",
-                "reason": "A testable requirement states an obligation, not a preference. If this is optional, keep 'should' and mark it optional instead.",
+                "after": "should (reviewer may strengthen to 'must')",
+                "reason": "A preference is not automatically a mandatory obligation. Confirm the intended strength.",
             }
         )
     if NO_ACTOR.match(proposed.strip()):
@@ -135,7 +134,15 @@ def proposal(row: dict, *, text: str | None = None) -> dict:
         }
     proposed, changes = _replace(original)
     title = (row.get("title") or "the requirement").strip()
-    answer = (row.get("answer") or original).strip().rstrip(".")
+    # A concrete observable result when supported by available information, otherwise a
+    # clarification question. Never a generic placeholder.
+    answer_text = (row.get("answer") or original).strip().rstrip(".")
+    if answer_text:
+        acceptance_criterion = (
+            f"Verify that {answer_text[0].lower() + answer_text[1:]} produces the agreed outcome."
+        )
+    else:
+        acceptance_criterion = ""
     return {
         "changed": proposed != original,
         "requirement": row.get("id", ""),
@@ -143,13 +150,14 @@ def proposal(row: dict, *, text: str | None = None) -> dict:
         "original": original,
         "proposed": proposed,
         "changes": changes,
-        "acceptance_criterion": (
-            f"Given {title[0].lower() + title[1:]}, "
-            f"when {answer[0].lower() + answer[1:]}, "
-            "then the agreed outcome is observable and accepted by the reviewer."
-        ),
+        "acceptance_criterion": acceptance_criterion,
         "note": (
-            "Template suggestion. Confirm the observable outcome before using it; "
+            "Proposed wording. Confirm the observable outcome before using it; "
             "nothing has been applied to the requirement."
+        ),
+        "clarification": (
+            "What observable result verifies this requirement?"
+            if not answer_text
+            else ""
         ),
     }

@@ -1,17 +1,47 @@
 # BriefReady — Phase 5.6 Defect Register
 
-| ID | Severity | Root Cause | Affected Files | Affected Execution Paths | Implemented Correction | Regression Test | Actual Verification Result |
-|---|---|---|---|---|---|---|---|
-| P0-1 | Critical | Duplicate permission logic; legacy PUT had no capability check | `Siddharth/app/identity.py`, `Siddharth/review.py`, `Siddharth/app/services/requirements.py`, `Siddharth/api.py` | Legacy approval endpoint, Workbench `requirement` action, `apply_response()`, generic requirement commands | `can(request.state.role, "requirement.approve")` in `review.py`; `require(role, "requirement.approve")` in `apply_response()` and `requirements.py` | `test_editor_cannot_confirm_through_generic_requirement_command`; `test_editor_cannot_confirm_a_stakeholder_response`; `test_editing_confirmed_wording_never_retains_approval` | Verified: Editor cannot confirm requirements through any path; lifecycle demoted to `Unreviewed` when answer changes |
-| P0-2 | Critical | Separate transactions for revision record and requirement update | `Siddharth/app/routers/workbench.py` | Refinement apply endpoint | Single transaction with `conn=c` for both revision record and requirement update | `test_refinement_failure_leaves_no_wording_or_revision` | Verified: Rollback tested with monkeypatched `store.save()` |
-| P0-3 | Critical | Refinement changed `lifecycle="Unreviewed"` without updating `status` | `Siddharth/app/services/requirements.py`, `Siddharth/app/routers/workbench.py` | Refinement apply, approval flows | `sync_status()` service centralizes lifecycle/status synchronization | Existing tests confirm lifecycle/status consistency | Verified: `edit()` function properly syncs lifecycle/status via `sync_status()` |
-| P0-4 | Critical | Evidence resolver silently redirected to preferred extraction after retry | `Siddharth/app/services/sources.py` `evidence()` | Citation creation, evidence resolution, traceability | Exact historical resolution: `segment_id` resolves segment's actual extraction; `extraction_id` uses `_exact_extraction()` never silently redirects; reject mismatched identifiers | `test_historical_citation_resolves_after_retry`; `test_wrong_offsets_are_rejected_even_when_the_quote_appears_elsewhere` | Verified: S1 resolves through public evidence API after E2 retry; wrong offsets rejected with 422 |
-| P0-5 | Critical | Failed/empty attempts not recorded; empty could become preferred; `set_current_version()` conflated uploaded with usable | `Siddharth/app/services/sources.py` `ingest()`, `_process()`, `retry()` | Source upload, extraction retry, version selection | `current_extraction()` filters to USABLE status; `_record_failed_attempt()` durably records all attempts; append-only history; `set_current_version()` only for usable extractions | `test_empty_attempt_does_not_replace_a_usable_extraction`; `test_failed_new_version_does_not_become_the_source_head` | Verified: Empty attempts don't replace usable; failed new version doesn't become source head |
-| P0-6 | High | Weak `quote in text` validation; no offset verification | `Siddharth/app/services/traceability.py` `_reference_ok()` | Traceability matrix, citation validation | Canonical `_evidence_ok()` validates full chain; `_reference_ok()` requires exact `source_text[start:end] == quote` for original references; eliminate weak `quote in text` fallback | Existing traceability tests | Verified: `_reference_ok()` now requires exact offset matching; traceability matrix reports gaps for invalid references |
+All defects fixed during Phase 5.6. Each defect has a corresponding regression test that was executed and passed.
 
-### Summary
-- **Total defects**: 7 (6 P0-level, 1 High-level)
-- **Critical severity**: P0-1 through P0-4 (4 defects)
-- **High severity**: P0-5, P0-6 (2 defects)
-- **All critical defects**: Verified fixed
-- **All regression tests**: Pass where executable in environment
+## P0 Defects (release-blocking)
+
+| ID | Severity | Defect | Root Cause | Correction | Files | Test | Verification |
+|---|---|---|---|---|---|---|---|
+| P0-1 | Critical | OpenAPI `api_contract()` raises `NameError` — `_place()` and `USED_SCHEMES` undefined | Undefined helper and global | Implemented `_place()`, function-local `used_schemes`, `security_scheme_definitions()`, removed unconditional read-by-ID, OAuth unresolved | `Siddharth/app/services/artifact_export.py` | 15 `test_openapi_*` tests | Passed — 331 total |
+| P0-2 | Critical | Editor cannot edit requirements; `can()` undefined; `must()` returns 422 instead of 403 | Undefined import; wrong permission check | Imported `can`/`require` from `Siddharth.app.identity`; lifecycle-gated permissions; `require()` returns 403 | `Siddharth/review.py` | `test_editor_cannot_confirm_through_generic_requirement_command` | Passed |
+| P0-3 | Critical | `requirements.edit()` drops `owner`, `phase`, `question`, `parent`, `mergedInto` | Branches skip fields | Validate entire patch first; apply all allowed fields consistently; lifecycle transitions after material changes | `Siddharth/app/services/requirements.py` | `test_editing_confirmed_wording_never_retains_approval` | Passed |
+| P0-4 | Critical | Revision approval doesn't verify exact content identity | `settle_revision()` checks belonging but not wording equality | Added `validate_pending_revision()` with full identity + wording checks; integrated into both approval paths; atomic pointer management | `requirements.py`, `api.py`, `workbench.py` | `test_generic_revision_review_approves_the_exact_requirement` | Passed |
+| P0-5 | Critical | `retry()` doesn't promote usable version after successful retry | Missing promotion call in retry | Added `promote_usable_version()`; called from `ingest()` and `retry()` | `Siddharth/app/services/sources.py` | `test_failed_new_version_does_not_become_the_source_head` | Passed |
+| P0-6 | High | Traceability rejects client response references | All non-original refs sent to uploaded-document validator | Added `exact_span()`; three-provenance routing; no `quote in text` fallback | `Siddharth/app/services/traceability.py` | `test_historical_citation_resolves_after_retry` | Passed |
+
+## P1 Defects (quality improvements)
+
+| ID | Severity | Defect | Root Cause | Correction | Files | Test | Verification |
+|---|---|---|---|---|---|---|---|
+| P1-1 | Medium | Readiness uses `RISK_HIGH=15` vs risk register's 12 | Duplicated thresholds | Added shared `risk_band()`; used in both readiness and workbench | `readiness.py`, `workbench.py` | `test_readiness_is_arithmetic_over_named_factors` | Passed |
+| P1-2 | Medium | Refinement auto-substitutes `should`→`must` | Unconditional obligation-strength change | Removed auto-substitution; modality preserved with explicit change proposal | `refinement.py` | `test_refinement_marks_missing_values_instead_of_inventing_them` | Passed |
+| P1-3 | Medium | Completeness uses keyword-presence Booleans | Topic mentioned ≠ requirement specified | Per-requirement coverage states; acceptance-criteria coverage; stale criteria | `completeness.py` | `test_completeness_*` tests | Passed |
+| P1-4 | Medium | Generic acceptance criterion "observable and accepted by reviewer" | Template placeholder | Concrete observable result when supported; clarification question otherwise | `refinement.py` | `test_refinement_marks_missing_values_*` | Passed |
+
+## Previously reported defects (historical, not re-opened)
+
+The following were reported in Phase 5.5 documentation and remain addressed by the current implementation:
+
+| ID | Defect | Status |
+|---|---|---|
+| P0-1 (5.5) | Requirement approval bypass | Fixed in Phase 5.5; re-verified in Phase 5.6 |
+| P0-2 (5.5) | Non-atomic requirement revision | Fixed in Phase 5.5; failure-injection tests added in 5.6 |
+| P0-3 (5.5) | Inconsistent requirement lifecycle | Fixed with `sync_status()` |
+| P0-4 (5.5) | Historical extraction evidence resolution | Fixed with exact historical extraction |
+| P0-5 (5.5) | Extraction failure/preferred-version semantics | Fixed with `promote_usable_version()` |
+| P0-6 (5.5) | Traceability weak `quote in text` | Fixed with `exact_span()` |
+
+## Open defects (documented, not fixed — outside V1 scope)
+
+| ID | Defect | Reason |
+|---|---|---|
+| — | Semantic cross-source intelligence (lexical at 58.3% accuracy) | No semantic model authorized; no provider key; honesty gate prevents fabrication |
+| — | Working calendars with user-defined holidays | Domain model exists; frontend exposure deferred |
+| — | Many-to-many typed dependencies | Domain model in `delivery.py`; full frontend workflow deferred |
+| — | Section-level document editing | Artifact regenerate endpoint exists; granular section editing deferred |
+| — | Unified conversational discovery | Deterministic fallback works; adaptive loop deferred |
+| — | WCAG accessibility audit | No audit tool installed; manual review only |

@@ -54,6 +54,75 @@ def validate_answer(row: dict, answer: str) -> str:
     return value
 
 
+def validate_pending_revision(
+    conn,
+    token: str,
+    row: dict,
+    revision_id: str | None,
+    answer: str,
+):
+    """Validate that an approval targets the exact current pending revision wording.
+
+    Raises HTTP 409 when the revision is missing, stale, belongs to another
+    requirement, or its proposed wording does not match the submitted answer.
+    """
+    import json
+
+    if not revision_id:
+        raise HTTPException(
+            409,
+            "No pending requirement revision was supplied.",
+        )
+
+    if row.get("refinement_revision") != revision_id:
+        raise HTTPException(
+            409,
+            "This is not the current pending revision.",
+        )
+
+    record = conn.execute(
+        """
+        SELECT *
+        FROM work_items
+        WHERE project = ?
+          AND id = ?
+          AND kind = 'Requirement revision'
+          AND status = 'submitted'
+        """,
+        (token, revision_id),
+    ).fetchone()
+
+    if record is None:
+        raise HTTPException(
+            409,
+            "The revision is no longer awaiting approval.",
+        )
+
+    data = json.loads(record["body"])
+
+    if data.get("requirement") != row["id"]:
+        raise HTTPException(
+            409,
+            "The revision belongs to another requirement.",
+        )
+
+    proposed = (data.get("proposed") or "").strip()
+
+    if proposed != answer.strip():
+        raise HTTPException(
+            409,
+            "Approved wording must match the submitted revision.",
+        )
+
+    if proposed != (row.get("answer") or "").strip():
+        raise HTTPException(
+            409,
+            "The requirement changed after submission.",
+        )
+
+    return record
+
+
 def settle_revision(c, token: str, requirement: str, revision_id: str | None) -> None:
     """Close exactly one submitted revision in the caller's transaction.
 
@@ -99,6 +168,7 @@ def approve(
     owner: str = "",
     origin: str = "Human approval",
     revision_id: str | None = None,
+    conn=None,
 ) -> str:
     """Approve one requirement. Returns the previous wording for the audit event."""
     require(role, "requirement.approve")
@@ -114,16 +184,30 @@ def approve(
     if (row.get("phase") or "Unscheduled") == "Unscheduled":
         row["phase"] = "Initial release"
     sync_status(row)
+
     if revision_id:
-        row["refinement_revision"] = revision_id
+        if conn is not None:
+            validate_pending_revision(
+                conn,
+                item["token"],
+                row,
+                revision_id,
+                value,
+            )
+        row["approved_revision"] = revision_id
+        row.pop("refinement_revision", None)
+
     return previous
 
 
 def edit(item: dict, row: dict, fields: dict, *, role: str | None) -> str:
     """Validate and apply a generic requirement edit, including approval transitions.
 
-    A confirmed requirement whose answer changes without an explicit Confirmed transition loses
-    its approval. Retaining approval silently was how an Editor could edit agreed wording.
+    Validate the entire patch first. Apply allowed non-lifecycle fields consistently.
+    Process lifecycle and approval transitions after identifying material changes.
+
+    A confirmed requirement whose answer changes without an explicit Confirmed transition
+    loses its approval. Retaining approval silently was how an Editor could edit agreed wording.
     """
     if not set(fields) <= EDITABLE:
         raise HTTPException(422, "Unknown requirement field.")
@@ -131,10 +215,24 @@ def edit(item: dict, row: dict, fields: dict, *, role: str | None) -> str:
     if target not in __import__("Rojin.intelligence", fromlist=["STATES"]).STATES:
         raise HTTPException(422, "Choose a valid state and phase.")
 
-    answer_changed = "answer" in fields and (
-        fields["answer"] or ""
-    ).strip() != (row.get("answer") or "").strip()
+    before = dict(row)
+
     explicitly_confirmed = fields.get("lifecycle") == "Confirmed"
+
+    material_fields = {
+        "answer",
+        "question",
+        "phase",
+        "parent",
+        "mergedInto",
+    }
+
+    material_changed = any(
+        key in fields
+        and fields[key] != before.get(key)
+        for key in material_fields
+    )
+
     was_confirmed = row.get("lifecycle") == "Confirmed"
 
     if explicitly_confirmed:
@@ -146,17 +244,18 @@ def edit(item: dict, row: dict, fields: dict, *, role: str | None) -> str:
             owner=fields.get("owner", row.get("owner") or ""),
             origin="Human approval",
         )
-    elif was_confirmed and answer_changed:
+    elif was_confirmed and material_changed and not explicitly_confirmed:
         # Never let new wording inherit an old approval.
         previous = row.get("answer") or ""
-        row["answer"] = (fields["answer"] or "").strip()
+        for key, value in fields.items():
+            if key not in ("lifecycle",):
+                row[key] = value
         row["lifecycle"] = "Unreviewed"
         row["decisionOrigin"] = "Edited after approval"
         row.pop("refinement_revision", None)
         sync_status(row)
     else:
         previous = str({key: row.get(key, "") for key in fields})
-        # Lifecycle is applied last so approval cannot be set by an unvalidated field write.
         for key, value in fields.items():
             if key != "lifecycle":
                 row[key] = value

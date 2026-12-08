@@ -32,8 +32,6 @@ def _plural(word):
 
 def _resource(row):
     words = _words(row.get("title")) or ["resource"]
-    # The final word is not automatically a noun ("create an order" ends in a verb). Prefer the
-    # last word that is not an action verb, then pluralise only that word.
     nouns = [word for word in words if word not in ACTION_METHODS] or words
     noun = nouns[-1]
     noun = _plural(noun)
@@ -49,12 +47,11 @@ def _security(row):
     if re.search(r"api key|api-key", text):
         return [{"apiKeyAuth": []}], "apiKeyAuth", "A named API key is stated."
     if re.search(r"\boauth\b|openid", text):
-        return [{"oauth": []}], "oauth", "OAuth is stated."
+        return None, "oauth", "OAuth is stated, but flow details are not configured."
     if re.search(r"token|bearer", text):
         return [{"bearerAuth": []}], "bearerAuth", "Token authentication is stated."
     if re.search(r"session|cookie|sign in|login", text):
         return [{"sessionCookie": []}], "sessionCookie", "Cookie session authentication is stated."
-    # Silence is not evidence for BriefReady's own cookie. Leave the mechanism unresolved.
     return None, None, "The requirement does not state an authentication mechanism."
 
 
@@ -72,6 +69,94 @@ def _schema(name, proposed=False):
         "properties": {},
         "additionalProperties": True,
         **({"x-proposed-fields": True} if proposed else {}),
+    }
+
+
+def _place(paths, path, method, operation, row):
+    """Place one operation without silently overwriting an existing one.
+
+    Requirements that map to the same HTTP method and path produce separate
+    proposal entries flagged for review instead of a silent collision.
+    """
+    operations = paths.setdefault(path, {})
+    requirement_id = row["id"]
+
+    operation["x-requirement-ids"] = [requirement_id]
+
+    if method not in operations:
+        operations[method] = operation
+        return
+
+    existing = operations[method]
+
+    requirement_ids = existing.setdefault(
+        "x-requirement-ids",
+        [existing["x-requirement-id"]]
+        if existing.get("x-requirement-id")
+        else [],
+    )
+
+    if requirement_id not in requirement_ids:
+        requirement_ids.append(requirement_id)
+
+    candidates = existing.setdefault(
+        "x-additional-requirement-proposals",
+        [],
+    )
+
+    if not any(
+        candidate.get("requirement_id") == requirement_id
+        for candidate in candidates
+    ):
+        candidates.append({
+            "requirement_id": requirement_id,
+            "summary": operation.get("summary", ""),
+            "description": operation.get("description", ""),
+            "security": operation.get("security"),
+            "requestBody": operation.get("requestBody"),
+            "responses": operation.get("responses"),
+        })
+
+    existing["x-review-required"] = True
+
+    if existing.get("security") != operation.get("security"):
+        existing["x-security-conflict"] = True
+
+
+def security_scheme_definitions(used_schemes):
+    """Build OpenAPI security schemes only for schemes that were actually used.
+
+    OAuth is intentionally absent: it cannot be constructed into a valid
+    OpenAPI security scheme without flow and endpoint configuration. An
+    operation that needs OAuth is marked unresolved instead.
+    """
+    available = {
+        "apiKeyAuth": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-API-Key",
+            "description": (
+                "Proposed header name; confirm during API design."
+            ),
+        },
+        "bearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+        },
+        "sessionCookie": {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": "session",
+            "description": (
+                "Proposed cookie name; confirm during API design."
+            ),
+        },
+    }
+
+    return {
+        name: available[name]
+        for name in sorted(used_schemes)
+        if name in available
     }
 
 
@@ -105,8 +190,9 @@ def pdf(text):
 def api_contract(title, rows):
     from openapi_spec_validator import validate
 
-    paths: dict = {}
-    schemas: dict = {}
+    paths = {}
+    schemas = {}
+    used_schemes = set()
     for row in rows:
         if row["lifecycle"] != "Confirmed":
             continue
@@ -119,22 +205,37 @@ def api_contract(title, rows):
         reference = {"$ref": "#/components/schemas/" + schema_name}
 
         security, scheme, security_note = _security(row)
-        operation = {
-            "operationId": method + schema_name + "From" + row["id"].replace("-", "").title(),
-            "summary": (row.get("title") or resource)[:120],
-            "description": (row.get("answer") or "")[:1000],
-            "x-requirement-id": row["id"],
-            "x-security-basis": security_note,
-            "responses": {
-                "400": {"description": "Invalid input"},
-                "403": {"description": "Access denied"},
-                "422": {"description": "Domain rule rejected the request"},
-            },
-        }
+        if scheme == "oauth":
+            operation = {
+                "operationId": method + schema_name + "From" + row["id"].replace("-", "").title(),
+                "summary": (row.get("title") or resource)[:120],
+                "description": (row.get("answer") or "")[:1000],
+                "x-requirement-id": row["id"],
+                "x-security-basis": security_note,
+                "x-security-unresolved": True,
+                "responses": {
+                    "400": {"description": "Invalid input"},
+                    "403": {"description": "Access denied"},
+                    "422": {"description": "Domain rule rejected the request"},
+                },
+            }
+        else:
+            operation = {
+                "operationId": method + schema_name + "From" + row["id"].replace("-", "").title(),
+                "summary": (row.get("title") or resource)[:120],
+                "description": (row.get("answer") or "")[:1000],
+                "x-requirement-id": row["id"],
+                "x-security-basis": security_note,
+                "responses": {
+                    "400": {"description": "Invalid input"},
+                    "403": {"description": "Access denied"},
+                    "422": {"description": "Domain rule rejected the request"},
+                },
+            }
         if security is not None:
             operation["security"] = security
         if scheme:
-            USED_SCHEMES.add(scheme)
+            used_schemes.add(scheme)
         path_parameter = {
             "name": "id",
             "in": "path",
@@ -174,30 +275,6 @@ def api_contract(title, rows):
             }
             _place(paths, collection, method, operation, row)
 
-        # Every mutable resource also exposes one read-by-id contract.
-        read = {
-            "operationId": "read" + schema_name + "ById",
-            "summary": "Read one " + resource,
-            "x-requirement-id": row["id"],
-            "security": [{"sessionCookie": []}],
-            "parameters": [
-                {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}
-            ],
-            "responses": {
-                "200": {
-                    "description": "Current representation",
-                    "content": {"application/json": {"schema": reference}},
-                },
-                "403": {"description": "Access denied"},
-                "404": {"description": "Not found or not visible to this member"},
-            },
-        }
-        existing = paths.setdefault(item, {})
-        if "get" not in existing:
-            existing["get"] = read
-        elif existing["get"].get("x-requirement-id") != row["id"]:
-            existing["get"].setdefault("x-requirement-ids", []).append(row["id"])
-
     contract = {
         "openapi": "3.1.0",
         "info": {
@@ -212,13 +289,7 @@ def api_contract(title, rows):
         "paths": paths,
         "components": {
             "schemas": schemas,
-            "securitySchemes": {
-                "sessionCookie": {
-                    "type": "apiKey",
-                    "in": "cookie",
-                    "name": "br_session",
-                }
-            },
+            "securitySchemes": security_scheme_definitions(used_schemes),
         },
     }
     validate(contract)

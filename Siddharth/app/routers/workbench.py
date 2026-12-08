@@ -264,9 +264,7 @@ def note(token: str, body: Note, request: Request):
                 raise HTTPException(422, "Record both likelihood and impact on the 1-5 scale.")
             score = body.likelihood * body.impact_level
             data["score"] = score
-            data["band"] = (
-                "Critical" if score >= 20 else "High" if score >= 12 else "Medium" if score >= 5 else "Low"
-            )
+            data["band"] = readiness.risk_band(score)
             data["scale"] = "Ordinal likelihood x impact (1-5 each); not a calibrated probability."
         if body.kind == "Actual outcome":
             if body.actual_hours is None or not body.estimate:
@@ -429,27 +427,35 @@ def review(token: str, key: str, body: Review, request: Request):
             if row is None:
                 raise HTTPException(409, "The requirement no longer exists.")
             if body.state == "approved":
-                if old["body"].get("proposed", "").strip() != (row.get("answer") or "").strip():
-                    raise HTTPException(
-                        409,
-                        "The requirement changed after this revision was submitted. Submit new wording.",
-                    )
+                # Re-fetch the requirement inside the transaction so the row state is current.
+                refreshed = next(r for r in project["rows"] if r["id"] == key)
+                requirements.validate_pending_revision(
+                    c,
+                    token,
+                    refreshed,
+                    old["id"],
+                    old["body"].get("proposed", ""),
+                )
                 previous = requirements.approve(
                     project,
-                    row,
+                    refreshed,
                     role=request.state.role,
-                    answer=row["answer"],
-                    owner=row.get("owner", ""),
+                    answer=refreshed["answer"],
+                    owner=refreshed.get("owner", ""),
                     origin="Requirement revision",
                     revision_id=old["id"],
+                    conn=c,
                 )
                 store.save(
                     project,
-                    "Approved " + row["title"],
+                    "Approved " + refreshed["title"],
                     previous,
-                    row["answer"],
+                    refreshed["answer"],
                     conn=c,
                 )
+                row["lifecycle"] = "Confirmed"
+                row["approved_revision"] = old["id"]
+                row.pop("refinement_revision", None)
             data = {
                 **old["body"],
                 "review": {

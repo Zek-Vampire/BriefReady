@@ -221,10 +221,7 @@ def ingest(
 
     version = repo.get_version(conn, version_id)
     extraction = repo.current_extraction(conn, version_id)
-    # Latest uploaded is not the same as latest usable. A failed or empty new version must not
-    # become the source head and hide older usable content from comparisons and citations.
-    if extraction is not None and extraction["status"] in repo.USABLE:
-        repo.set_current_version(conn, source_id, version_id)
+    promote_usable_version(conn, source_id, version_id)
     # A new revision can invalidate technical documents built on the previous one. Announce that
     # as a notice instead of silently regenerating approved content (Phase 5, 17.8).
     workspace.notify_stale(conn, project)
@@ -409,6 +406,37 @@ def _record_failed_attempt(
     )
 
 
+def promote_usable_version(conn, source_id: str, version_id: str) -> bool:
+    """Promote a version to source head when it has a usable extraction.
+
+    Never promotes an older historical version over a newer usable one merely
+    because it was retried more recently.
+    """
+    from Siddharth.app.repositories import sources as source_repo
+
+    extraction = source_repo.usable_extraction(conn, version_id)
+    if extraction is None:
+        return False
+
+    candidate = source_repo.get_version(conn, version_id)
+    if candidate is None:
+        return False
+
+    source = source_repo.get_source(conn, candidate["project"], source_id)
+    if source is None:
+        return False
+
+    current_id = source.get("current_version_id")
+    current = (
+        source_repo.get_version(conn, current_id) if current_id else None
+    )
+
+    if current is None or candidate["version"] > current["version"]:
+        source_repo.set_current_version(conn, source_id, version_id)
+        return True
+    return False
+
+
 def retry(
     conn, project: str, source_id: str, version_id: str, *, store: LocalStorage | None = None
 ) -> dict:
@@ -453,6 +481,10 @@ def retry(
     )
     refreshed = repo.get_version(conn, version_id)
     extraction = repo.current_extraction(conn, version_id)
+    promote_usable_version(conn, source_id, version_id)
+    # Reload the source so the projection reflects the actual current version, not the
+    # attempted one unless it was promoted.
+    source_row = repo.get_source(conn, project, source_id)
     return {
         "source": _source_view(source_row, repo.versions_for(conn, source_id),
                                _version_view(refreshed, extraction)),

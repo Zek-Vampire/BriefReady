@@ -18,6 +18,7 @@ import {
   SegmentPage,
   SourceDetail,
   SourceEvidence,
+  SourceExtraction,
   SourceListing,
   SourceSegment,
   SourceText,
@@ -79,6 +80,10 @@ export function Sources({ token, project }: { token: string; project: Project })
   const [distinct,setDistinct]=useState(false);
   const [verified, setVerified] = useState<SourceEvidence | null>(null);
   const [checking, setChecking] = useState("");
+  const [extractions, setExtractions] = useState<SourceExtraction[]>([]);
+  const [preferredExtractionId, setPreferredExtractionId] = useState<string | null>(null);
+  const [selectedExtraction, setSelectedExtraction] = useState<string | null>(null);
+  const [extractionLoading, setExtractionLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const root = `/projects/${encodeURIComponent(token)}/sources`;
@@ -133,12 +138,34 @@ export function Sources({ token, project }: { token: string; project: Project })
     setSegments(null);
     setVerified(null);
     setError("");
-  }, [versionId]);
+  }, [versionId, selectedExtraction]);
+
+  useEffect(() => {
+    if (!selected || !versionId) return;
+    let live = true;
+    setExtractionLoading(true);
+    apiV1(
+      `${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(versionId)}/extractions`,
+    )
+      .then((value: { attempts: SourceExtraction[]; preferred: string | null }) => {
+        if (!live) return;
+        setExtractions(value.attempts);
+        setPreferredExtractionId(value.preferred || null);
+        setSelectedExtraction(value.preferred || null);
+      })
+      .catch((e) => {
+        if (live) setError(e instanceof Error ? e.message : "Could not load extraction history.");
+      })
+      .finally(() => {
+        if (live) setExtractionLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [root, selected, versionId]);
 
   useEffect(() => {
     if (!selected || !versionId || pane !== "segments") return;
-    // A version that did not extract has no segments. Asking for them would surface a 409 as a
-    // page error instead of the failure state the reviewer needs to see.
     const active = detail?.versions.find((item) => item.id === versionId);
     if (!active || active.status !== "extracted") {
       setSegments(null);
@@ -149,8 +176,11 @@ export function Sources({ token, project }: { token: string; project: Project })
     if (kind) query.set("kind", kind);
     if (pageNo !== null) query.set("page", String(pageNo));
     if (sheet) query.set("sheet", sheet);
+    const path = selectedExtraction
+      ? `extractions/${encodeURIComponent(selectedExtraction)}/segments`
+      : `segments`;
     apiV1(
-      `${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(versionId)}/segments?${query}`,
+      `${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(versionId)}/${path}?${query}`,
     )
       .then((value: SegmentPage) => {
         if (live) setSegments(value);
@@ -161,7 +191,7 @@ export function Sources({ token, project }: { token: string; project: Project })
     return () => {
       live = false;
     };
-  }, [root, selected, versionId, pane, kind, pageNo, sheet, offset, detail]);
+  }, [root, selected, versionId, pane, kind, pageNo, sheet, offset, detail, selectedExtraction]);
 
   useEffect(() => {
     if (!selected || !versionId || pane !== "text" || text) return;
@@ -169,7 +199,10 @@ export function Sources({ token, project }: { token: string; project: Project })
     if (!active || active.status !== "extracted") return;
     let live = true;
     setLoading(true);
-    apiV1(`${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(versionId)}/text`)
+    const path = selectedExtraction
+      ? `extractions/${encodeURIComponent(selectedExtraction)}/text`
+      : `text`;
+    apiV1(`${root}/${encodeURIComponent(selected)}/versions/${encodeURIComponent(versionId)}/${path}`)
       .then((value: SourceText) => {
         if (live) setText(value);
       })
@@ -182,7 +215,7 @@ export function Sources({ token, project }: { token: string; project: Project })
     return () => {
       live = false;
     };
-  }, [root, selected, versionId, pane, text]);
+  }, [root, selected, versionId, pane, text, selectedExtraction]);
 
   const version: SourceVersionView | null =
     detail?.versions.find((v) => v.id === versionId) ||
@@ -562,6 +595,81 @@ export function Sources({ token, project }: { token: string; project: Project })
               </ul>
             </div>
           </div>
+
+          {extractions.length > 0 && (
+            <div className="src-extraction-history">
+              <h4>
+                <FileText size={15} /> Extraction history ({extractions.length} attempt{extractions.length === 1 ? "" : "s"})
+              </h4>
+              <p className="sub">
+                Each attempt is immutable. Citations reference a specific extraction; retrying
+                creates a new attempt without replacing the old one.
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Attempt</th>
+                    <th scope="col">Parser</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Chars</th>
+                    <th scope="col">Preferred</th>
+                    <th scope="col">Created</th>
+                    <th scope="col">View</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {extractions.map((item) => {
+                    const isPreferred = item.id === preferredExtractionId;
+                    const isViewing = item.id === selectedExtraction;
+                    const usable = item.status === "ok" || item.status === "warning";
+                    return (
+                      <tr
+                        key={item.id}
+                        className={isViewing ? "selected" : ""}
+                        onClick={() => setSelectedExtraction(isViewing ? null : item.id)}
+                      >
+                        <td>
+                          {item.id.slice(0, 8)}…
+                        </td>
+                        <td>
+                          {item.extractor} v{item.extractor_version}
+                        </td>
+                        <td>
+                          <Badge>{item.status}</Badge>
+                        </td>
+                        <td>{item.char_count.toLocaleString()}</td>
+                        <td>
+                          {usable ? (
+                            <span>
+                              {isPreferred && <CheckCircle2 size={13} />}{" "}
+                              {isPreferred ? "Preferred usable" : usable ? "Usable" : ""}
+                            </span>
+                          ) : (
+                            <span className="src-bad">Not usable</span>
+                          )}
+                        </td>
+                        <td>{when(item.created)}</td>
+                        <td>
+                          <button className="src-ghost" onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedExtraction(isViewing ? null : item.id);
+                          }}>
+                            {isViewing ? "Hide" : "View historical"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {selectedExtraction && (
+                <div className="src-historical-notice" role="status">
+                  <AlertTriangle size={13} /> Viewing historical extraction {selectedExtraction.slice(0, 8)}…
+                  <button onClick={() => setSelectedExtraction(null)}>Return to current</button>
+                </div>
+              )}
+            </div>
+          )}
 
           {version.status !== "extracted" ? (
             <div className="src-failed">

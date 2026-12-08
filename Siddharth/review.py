@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from Rojin import intelligence as intel
 from Rojin.model import TOPICS
 from Siddharth import store, groq
+from Siddharth.app.identity import can, require
 from Siddharth.app.services import requirements
 from Rojin.groq_model import ProviderOutput, Short
 
@@ -187,10 +188,10 @@ async def command(token: str, action: str, body: Command, request: Request):
         label = "Separated evidence from " + row["title"]
     elif action == "requirement":
         row = lookup(item["rows"], key)
-        must(
-            can(request.state.role, "requirement.approve"),
-            "Only Owner or Reviewer may modify requirements.",
-        )
+        if f.get("lifecycle") == "Confirmed":
+            require(request.state.role, "requirement.approve")
+        else:
+            require(request.state.role, "requirement.edit")
         must(
             set(f)
             <= set(

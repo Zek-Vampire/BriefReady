@@ -1,13 +1,11 @@
-"""Explainable requirement coverage: which categories the project never discussed.
+"""Explainable requirement coverage: meaningful coverage states per requirement.
 
-Coverage is a checklist, not a model score. Every category names the observable signal that
-satisfies it and the requirements that matched, so a reviewer can disagree with the checklist
-instead of arguing with a percentage. A category is *discussed* when the project text or a
-requirement mentions its signal; it is not a claim that the requirement is good.
+Coverage is not a keyword checklist. A topic being mentioned is not evidence that its
+requirements are specified. Each requirement is assessed for the observable elements that
+make it verifiable: actor, action, expected result, conditions, exceptions, numeric
+constraints, failure behavior, evidence, acceptance criteria and review state.
 
-Gaps are potential omissions, never mandatory features. "Returns and refunds" is a reasonable
-question for a shop and a nonsensical one for an internal reporting tool, which is why the domain
-comes from the project type and the reviewer decides.
+Coverage states: Not started, Not assessed, Incomplete, Under review, Complete, Not applicable.
 """
 
 from __future__ import annotations
@@ -15,6 +13,18 @@ from __future__ import annotations
 import re
 
 MAX_CATEGORIES = 40
+
+# Elements that make a requirement verifiable.
+ELEMENTS = (
+    ("actor", r"\b(the\s+)?(admin|administrator|manager|staff|editor|reviewer|guest|customer|owner|user|users|system|it|we|client|clients)\b"),
+    ("action", r"\b(can|may|must|should|will|shall|is able to|is required to)\b"),
+    ("expected_result", r"\b(then|should|must|will|shall|ensure|display|show|return|send|create|update|delete)\b"),
+    ("conditions", r"\b(when|if|given|whenever|once|after|before|until|unless)\b"),
+    ("exceptions", r"\b(except|unless|otherwise|if not|otherwise|unless)\b"),
+    ("numeric_constraints", r"\b\d+(?:\.\d+)?\s*(ms|s|sec|seconds?|minutes?|hours?|days?|%|users?|items?|rows?|mb|gb|kb|px)?\b"),
+    ("failure_behavior", r"\b(fail|error|invalid|exception|fallback|retry|timeout|recover)\b"),
+    ("evidence", r"\b(evidence|quote|source|according to|as stated)\b"),
+)
 
 COMMON: tuple[tuple[str, str, str], ...] = (
     ("Error handling", "What should happen when an operation fails?", r"\b(error|errors|fail|fails|failure|retry|timeout|invalid|exception|fallback)\b"),
@@ -84,6 +94,14 @@ ALIASES = {
     "client portal": "Client portal",
 }
 
+COVERAGE_STATES = ("Not started", "Not assessed", "Incomplete", "Under review", "Complete", "Not applicable")
+NOT_STARTED = "Not started"
+NOT_ASSESSED = "Not assessed"
+INCOMPLETE = "Incomplete"
+UNDER_REVIEW = "Under review"
+COMPLETE = "Complete"
+NOT_APPLICABLE = "Not applicable"
+
 
 def domain_of(item: dict) -> str:
     declared = (item.get("project_type") or "").strip()
@@ -96,16 +114,62 @@ def domain_of(item: dict) -> str:
     return ""
 
 
-def _texts(item: dict) -> list[tuple[str, str]]:
-    """(id, text) for the project source and every live requirement."""
-    found: list[tuple[str, str]] = [("source", item.get("source") or "")]
-    for row in item.get("rows") or []:
-        if row.get("mergedInto"):
-            continue
-        for value in (row.get("answer"), row.get("evidence"), row.get("title")):
-            if value:
-                found.append((row["id"], str(value)))
-    return found
+def _element_coverage(answer: str) -> dict[str, bool]:
+    """Check which verifiable elements are present in a requirement's wording."""
+    text = (answer or "").lower()
+    return {name: bool(re.search(pattern, text, re.I)) for name, pattern in ELEMENTS}
+
+
+def _requirement_coverage(row: dict) -> dict:
+    """Assess one requirement's coverage state.
+
+    A requirement is complete only when it has wording, an actor, an action, an expected
+    result, and (when applicable) conditions and numeric constraints.
+    """
+    answer = (row.get("answer") or "").strip()
+    lifecycle = row.get("lifecycle", "Unreviewed")
+    elements = _element_coverage(answer)
+
+    has_wording = bool(answer)
+    has_actor = elements.get("actor", False)
+    has_action = elements.get("action", False)
+    has_expected = elements.get("expected_result", False)
+    has_condition = elements.get("conditions", False)
+    has_numeric = elements.get("numeric_constraints", False)
+
+    if not has_wording:
+        state = NOT_STARTED
+    elif lifecycle in ("Rejected", "Not applicable", "Deferred"):
+        state = NOT_APPLICABLE
+    elif lifecycle == "Confirmed":
+        if has_actor and has_action and has_expected:
+            state = COMPLETE
+        else:
+            state = UNDER_REVIEW
+    else:
+        missing = []
+        if not has_actor:
+            missing.append("actor")
+        if not has_action:
+            missing.append("action")
+        if not has_expected:
+            missing.append("expected result")
+        if not missing:
+            state = INCOMPLETE
+        else:
+            state = INCOMPLETE
+
+    return {
+        "id": row.get("id", ""),
+        "title": row.get("title", ""),
+        "lifecycle": lifecycle,
+        "state": state,
+        "elements": elements,
+        "missing_elements": [
+            name for name, present in elements.items() if not present
+        ],
+        "has_criteria": bool(row.get("answer")),
+    }
 
 
 def _record_text(item: dict) -> list[tuple[str, str]]:
@@ -116,12 +180,19 @@ def _record_text(item: dict) -> list[tuple[str, str]]:
 
 
 def assess(item: dict) -> dict:
-    """Return the checklist, coverage ratio and the gaps that need review."""
+    """Return per-requirement coverage states, domain category coverage and gaps."""
     domain = domain_of(item)
     templates = list(COMMON) + list(DOMAIN.get(domain, ()))
-    texts = _texts(item)
+    texts = [("source", item.get("source") or "")]
+    for row in item.get("rows") or []:
+        if row.get("mergedInto"):
+            continue
+        for value in (row.get("answer"), row.get("evidence"), row.get("title")):
+            if value:
+                texts.append((row["id"], str(value)))
     records = _record_text(item)
 
+    # Category coverage: a category is discussed when the source or a requirement mentions it.
     categories = []
     for name, question, pattern in templates[:MAX_CATEGORIES]:
         matcher = re.compile(pattern, re.I)
@@ -148,26 +219,58 @@ def assess(item: dict) -> dict:
             }
         )
 
+    # Per-requirement coverage states.
+    requirement_states = []
+    for row in item.get("rows") or []:
+        if row.get("mergedInto"):
+            continue
+        requirement_states.append(_requirement_coverage(row))
+
+    # Acceptance criteria coverage per confirmed requirement.
     criteria = [
         entry
         for entry in item.get("records") or []
         if entry.get("kind") == "Criterion" and entry.get("state") == "Confirmed"
     ]
-    categories.append(
-        {
-            "name": "Acceptance criteria",
-            "question": "How will each confirmed requirement be demonstrated?",
-            "covered": bool(criteria),
-            "requirements": sorted(
-                {entry.get("related") for entry in criteria if entry.get("related")}
-            ),
-            "basis": (
-                f"{len(criteria)} confirmed acceptance criterion(s)"
-                if criteria
-                else "No confirmed acceptance criterion exists"
-            ),
-        }
-    )
+    criteria_by_requirement: dict[str, list[dict]] = {}
+    for entry in criteria:
+        related = entry.get("related")
+        if related:
+            criteria_by_requirement.setdefault(related, []).append(
+                {"id": entry["id"], "title": entry.get("title", ""), "state": entry.get("state")}
+            )
+
+    confirmed_rows = [
+        r for r in item.get("rows") or []
+        if not r.get("mergedInto") and r.get("lifecycle") == "Confirmed"
+    ]
+    criteria_coverage = []
+    for row in confirmed_rows:
+        related = row["id"]
+        crits = criteria_by_requirement.get(related, [])
+        criteria_coverage.append(
+            {
+                "requirement_id": related,
+                "requirement_title": row.get("title", ""),
+                "confirmed_criteria": len(crits),
+                "has_confirmed_criterion": len(crits) > 0,
+            }
+        )
+
+    # Stale acceptance criteria: confirmed criteria whose related requirement changed.
+    stale_criteria = []
+    for entry in item.get("records") or []:
+        if entry.get("kind") == "Criterion" and entry.get("state") == "Confirmed":
+            related = entry.get("related")
+            row = next((r for r in item.get("rows") or [] if r.get("id") == related), None)
+            if row and row.get("decisionOrigin") in ("Edited after approval", "Restored snapshot; re-approval required"):
+                stale_criteria.append(
+                    {
+                        "criterion_id": entry["id"],
+                        "requirement_id": related,
+                        "reason": "Related requirement was edited after approval; criterion needs re-review.",
+                    }
+                )
 
     gaps = [
         {"category": row["name"], "question": row["question"], "why": row["basis"]}
@@ -175,15 +278,27 @@ def assess(item: dict) -> dict:
         if not row["covered"]
     ]
     covered = sum(1 for row in categories if row["covered"])
+    total = len(categories)
+
+    complete_count = sum(1 for r in requirement_states if r["state"] == COMPLETE)
+    incomplete_count = sum(1 for r in requirement_states if r["state"] == INCOMPLETE)
+
     return {
         "domain": domain or "General",
         "categories": categories,
         "covered": covered,
-        "total": len(categories),
-        "coverage": round(covered / len(categories), 3) if categories else 0.0,
+        "total": total,
+        "coverage": round(covered / total, 3) if total else 0.0,
         "gaps": gaps,
+        "requirement_states": requirement_states,
+        "requirements_complete": complete_count,
+        "requirements_incomplete": incomplete_count,
+        "criteria_coverage": criteria_coverage,
+        "stale_criteria": stale_criteria,
         "note": (
-            "Coverage is a checklist of discussed categories, not a quality score. "
-            "A gap is a question to consider, not a required feature."
+            "Coverage is per-requirement: actor, action, expected result, conditions, "
+            "exceptions, numeric constraints, failure behavior, evidence and review state. "
+            "A topic being mentioned is not evidence that a requirement is specified. "
+            "This is not a quality score; gaps are questions to consider, not required features."
         ),
     }

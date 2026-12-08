@@ -224,19 +224,22 @@ async def approve(token: str, key: str, body: Decision, request: Request):
     if body.revision is not None and body.revision != item["revision"]:
         raise HTTPException(409, "Project changed. Reload before approving.")
     revision_id = body.refinement or row.get("refinement_revision") or None
-    previous = requirements.approve(
-        item,
-        row,
-        role=request.state.role,
-        answer=body.answer,
-        owner=body.owner,
-        origin=body.origin,
-        revision_id=revision_id,
-    )
     with store.db() as c:
         c.execute("BEGIN IMMEDIATE")
+        # Revalidate current row state inside the transaction.
+        current = next(r for r in item["rows"] if r["id"] == key)
+        previous = requirements.approve(
+            item,
+            current,
+            role=request.state.role,
+            answer=body.answer,
+            owner=body.owner,
+            origin=body.origin,
+            revision_id=revision_id,
+            conn=c,
+        )
         # Wording, its revision, the project pointer and stale notices are one transaction.
-        store.save(item, "Approved " + row["title"], previous, row["answer"], conn=c)
+        store.save(item, "Approved " + row["title"], previous, current["answer"], conn=c)
         requirements.settle_revision(c, token, key, revision_id)
         repo.notify_stale(c, token)
     return workspace(item)

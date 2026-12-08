@@ -169,10 +169,11 @@ def test_api_contract_uses_resources_and_methods_not_numbered_reads():
     )
     assert "/orders" in contract["paths"]
     assert "post" in contract["paths"]["/orders"]
-    assert "/orders/{id}" in contract["paths"]
-    assert "get" in contract["paths"]["/orders/{id}"]
+    # Create-only resources do not get an automatic read-by-id endpoint.
+    assert "/orders/{id}" not in contract["paths"]
     assert not any(path.startswith("/capabilities/") for path in contract["paths"])
-    assert contract["components"]["securitySchemes"]["sessionCookie"]["name"] == "br_session"
+    # Never impose BriefReady's br_session cookie on another project's API design.
+    assert "sessionCookie" not in contract["components"]["securitySchemes"]
 
 
 def test_test_scenarios_include_permission_failure_cases():
@@ -259,3 +260,151 @@ def test_interpretations_change_with_the_project_domain():
     assert {option["domain"] for option in commerce} == {"ecommerce"}
     assert all(option["features"] and option["scope_boundaries"] for option in security)
     assert all("approved" not in option["method"].lower() for option in security)
+
+
+# ---------------------------------------------------------------- OpenAPI contract tests
+
+
+def _contract(rows):
+    return artifact_export.api_contract("Test", rows)
+
+
+def test_openapi_create_only_resource():
+    contract = _contract([
+        {"id": "r1", "title": "Order", "answer": "Customers can place orders.", "lifecycle": "Confirmed"}
+    ])
+    assert "/orders" in contract["paths"]
+    assert "post" in contract["paths"]["/orders"]
+    assert contract["paths"]["/orders"]["post"]["responses"]["201"]["description"] == "Created"
+    assert "/orders/{id}" not in contract["paths"]
+
+
+def test_openapi_read_only_resource():
+    contract = _contract([
+        {"id": "r1", "title": "Product", "answer": "View product details.", "lifecycle": "Confirmed"}
+    ])
+    assert "/products" in contract["paths"]
+    assert "get" in contract["paths"]["/products"]
+    assert contract["paths"]["/products"]["get"]["responses"]["200"]["description"] == "Current representation"
+
+
+def test_openapi_update_only_resource():
+    contract = _contract([
+        {"id": "r1", "title": "Profile", "answer": "Update profile information.", "lifecycle": "Confirmed"}
+    ])
+    assert "/profiles/{id}" in contract["paths"]
+    assert "patch" in contract["paths"]["/profiles/{id}"]
+    assert contract["paths"]["/profiles/{id}"]["patch"]["responses"]["200"]["description"] == "Updated representation"
+
+
+def test_openapi_delete_only_resource():
+    contract = _contract([
+        {"id": "r1", "title": "Account", "answer": "Delete an account.", "lifecycle": "Confirmed"}
+    ])
+    assert "/accounts/{id}" in contract["paths"]
+    assert "delete" in contract["paths"]["/accounts/{id}"]
+    assert contract["paths"]["/accounts/{id}"]["delete"]["responses"]["204"]["description"] == "Removed or archived"
+
+
+def test_openapi_public_endpoint():
+    contract = _contract([
+        {"id": "r1", "title": "Status", "answer": "This endpoint is public, without authentication.", "lifecycle": "Confirmed"}
+    ])
+    op = contract["paths"]["/statuses"]["get"]
+    assert op.get("security") == []
+
+
+def test_openapi_api_key_endpoint():
+    contract = _contract([
+        {"id": "r1", "title": "Key", "answer": "Use an API key to access this endpoint.", "lifecycle": "Confirmed"}
+    ])
+    op = contract["paths"]["/keys"]["get"]
+    assert op["security"] == [{"apiKeyAuth": []}]
+    assert "apiKeyAuth" in contract["components"]["securitySchemes"]
+
+
+def test_openapi_bearer_auth():
+    contract = _contract([
+        {"id": "r1", "title": "Token", "answer": "Present a bearer token to authenticate.", "lifecycle": "Confirmed"}
+    ])
+    op = contract["paths"]["/tokens"]["get"]
+    assert op["security"] == [{"bearerAuth": []}]
+    assert "bearerAuth" in contract["components"]["securitySchemes"]
+
+
+def test_openapi_session_auth():
+    contract = _contract([
+        {"id": "r1", "title": "Login", "answer": "Sign in with a session cookie.", "lifecycle": "Confirmed"}
+    ])
+    op = contract["paths"]["/logins"]["get"]
+    assert op["security"] == [{"sessionCookie": []}]
+    assert contract["components"]["securitySchemes"]["sessionCookie"]["name"] == "session"
+
+
+def test_openapi_oauth_missing_configuration():
+    contract = _contract([
+        {"id": "r1", "title": "Social", "answer": "Log in with OAuth.", "lifecycle": "Confirmed"}
+    ])
+    op = contract["paths"]["/socials"]["get"]
+    assert op.get("x-security-unresolved") is True
+    assert "oauth" not in contract["components"]["securitySchemes"]
+
+
+def test_openapi_two_requirements_one_operation():
+    contract = _contract([
+        {"id": "r1", "title": "Order", "answer": "Create an order.", "lifecycle": "Confirmed"},
+        {"id": "r2", "title": "Place Order", "answer": "Place an order for a customer.", "lifecycle": "Confirmed"},
+    ])
+    op = contract["paths"]["/orders"]["post"]
+    ids = op["x-requirement-ids"]
+    assert "r1" in ids and "r2" in ids
+    assert op.get("x-review-required") is True
+
+
+def test_openapi_conflicting_security_requirements():
+    contract = _contract([
+        {"id": "r1", "title": "Key", "answer": "Use an API key to access this endpoint.", "lifecycle": "Confirmed"},
+        {"id": "r2", "title": "Key", "answer": "Present a bearer token to authenticate.", "lifecycle": "Confirmed"},
+    ])
+    op = contract["paths"]["/keys"]["get"]
+    assert op.get("x-security-conflict") is True
+
+
+def test_openapi_empty_project():
+    contract = _contract([])
+    assert contract["paths"] == {}
+    assert contract["components"]["securitySchemes"] == {}
+
+
+def test_openapi_unconfirmed_requirements_skipped():
+    contract = _contract([
+        {"id": "r1", "title": "Draft", "answer": "Not yet confirmed.", "lifecycle": "Unreviewed"},
+        {"id": "r2", "title": "Real", "answer": "A confirmed requirement.", "lifecycle": "Confirmed"},
+    ])
+    assert "/reals" in contract["paths"]
+    assert not any("draft" in path.lower() for path in contract["paths"])
+
+
+def test_openapi_repeated_generation_no_leaked_state():
+    first = _contract([
+        {"id": "r1", "title": "Key", "answer": "Use an API key.", "lifecycle": "Confirmed"}
+    ])
+    assert "apiKeyAuth" in first["components"]["securitySchemes"]
+    second = _contract([
+        {"id": "r2", "title": "Session", "answer": "Use a session cookie.", "lifecycle": "Confirmed"}
+    ])
+    assert "apiKeyAuth" not in second["components"]["securitySchemes"]
+    assert "sessionCookie" in second["components"]["securitySchemes"]
+
+
+def test_openapi_valid_schema_references():
+    contract = _contract([
+        {"id": "r1", "title": "Order", "answer": "Create an order.", "lifecycle": "Confirmed"}
+    ])
+    from openapi_spec_validator import validate
+    validate(contract)
+    for path_ops in contract["paths"].values():
+        for op in path_ops.values():
+            ref = op.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {}).get("schema")
+            if ref and "$ref" in ref:
+                assert ref["$ref"] in contract["components"]["schemas"]

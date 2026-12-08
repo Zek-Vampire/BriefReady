@@ -83,11 +83,13 @@ def test_refinement_marks_missing_values_instead_of_inventing_them():
     row = {"id": "r1", "title": "Page speed", "answer": "The site should load fast."}
     result = refinement.proposal(row)
     assert result["changed"] is True
-    assert "must" in result["proposed"] and "should" not in result["proposed"]
+    # Modality is preserved, not auto-substituted: 'should' remains, a change is proposed.
+    assert "should" in result["proposed"]
+    assert "must" not in result["proposed"]
     assert "[X ms]" in result["proposed"]
     kinds = {change["kind"] for change in result["changes"]}
-    assert {"measurable", "normative"} <= kinds
-    assert result["acceptance_criterion"].startswith("Given ")
+    assert {"measurable", "modality"} <= kinds
+    assert result["acceptance_criterion"].startswith("Verify that")
     assert "nothing has been applied" in result["note"].lower()
 
 
