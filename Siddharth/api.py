@@ -13,7 +13,11 @@ from Rojin import groq_model
 from Siddharth import groq
 from pydantic import ValidationError
 
-app = FastAPI(title="BriefReady")
+from fastapi import Depends
+from Siddharth.app import identity
+
+app = FastAPI(title="BriefReady", dependencies=[Depends(identity.authorize)])
+app.include_router(identity.router)
 
 hits = {}
 
@@ -301,6 +305,9 @@ mount_v1(app)
 from Siddharth.app.routers.sources_v1 import mount as mount_sources
 
 mount_sources(app)
+
+from Siddharth.app.routers.workbench import router as workbench
+app.include_router(workbench)
 
 dist = Path(__file__).resolve().parents[1] / "Godson" / "dist"
 if dist.exists():

@@ -13,7 +13,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from Siddharth.app import migrations
+from Siddharth.app import errors, migrations
 
 # The pre-runner schema, kept byte-for-byte equivalent to the bootstrap that shipped in
 # store.db(). Only used when the file has never been initialised.
@@ -54,13 +54,28 @@ def prepare(conn: sqlite3.Connection) -> int:
 def db(path: Path | str | None = None):
     """Yield a migrated connection; commit on clean exit, always close."""
     target = Path(path) if path else database_path()
+    live = Path(__file__).resolve().parents[1] / "briefready.sqlite3"
+    if target.resolve() == live.resolve() or (target.exists() and live.exists() and target.samefile(live)):
+        # The checked-in file holds real project data and must never be migrated by accident.
+        # Answer with an actionable envelope instead of an opaque 500 from a RuntimeError.
+        raise errors.ApiError(
+            503,
+            "database_not_configured",
+            "Set BRIEFREADY_DB to a working copy (or a new file). The checked-in "
+            "database is protected from automatic migration.",
+            "BRIEFREADY_DB",
+        )
     conn = sqlite3.connect(target, timeout=8)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=5000")
         prepare(conn)
+        previous_changes = conn.total_changes
         yield conn
+        if conn.total_changes != previous_changes:
+            from Siddharth.app.identity import validate_writer
+            validate_writer(conn)
         conn.commit()
     finally:
         conn.close()

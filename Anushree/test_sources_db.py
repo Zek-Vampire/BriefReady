@@ -107,7 +107,7 @@ def test_fresh_database_reaches_version_3():
     with TemporaryDirectory() as folder:
         path = Path(folder) / "fresh.sqlite3"
         with appdb.db(path) as conn:
-            assert migrations.version(conn) == migrations.LATEST == 3
+            assert migrations.version(conn) == migrations.LATEST
         assert SOURCE_TABLES <= tables(path)
 
 
@@ -116,10 +116,10 @@ def test_version_1_database_migrates_to_3_and_keeps_data(tmp_path):
     make_v1(path)
     assert user_version(path) == 1
     with appdb.db(path) as conn:
-        assert migrations.version(conn) == 3
+        assert migrations.version(conn) == migrations.LATEST
         name = conn.execute("SELECT name FROM projects WHERE token='tok'").fetchone()[0]
     assert name == "Legacy"
-    assert user_version(path) == 3
+    assert user_version(path) == migrations.LATEST
     assert SOURCE_TABLES <= tables(path)
 
 
@@ -128,7 +128,7 @@ def test_version_2_database_migrates_to_3(tmp_path):
     make_v2(path)
     assert user_version(path) == 2
     with appdb.db(path) as conn:
-        assert migrations.version(conn) == 3
+        assert migrations.version(conn) == migrations.LATEST
         assert conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
 
 
@@ -141,7 +141,7 @@ def test_migration_is_idempotent(tmp_path):
         second = migrations.version(conn)
     with appdb.db(path) as conn:
         third = migrations.version(conn)
-    assert first == second == third == 3
+    assert first == second == third == migrations.LATEST
     # Re-running never duplicates a table definition.
     conn = sqlite3.connect(path)
     try:
@@ -161,7 +161,7 @@ def test_live_copy_is_migrated_without_moving_entity_data(tmp_path):
     before = fingerprint(copy)
     before_projects = sqlite3.connect(copy).execute("SELECT COUNT(*) FROM projects").fetchone()[0]
     with appdb.db(copy) as conn:
-        assert migrations.version(conn) == 3
+        assert migrations.version(conn) == migrations.LATEST
     assert fingerprint(copy) == before
     conn = sqlite3.connect(copy)
     try:

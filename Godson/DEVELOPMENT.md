@@ -6,12 +6,18 @@ BriefReady turns a client's words into a reviewable agreement. The original requ
 
 From the BriefReady directory, build the frontend and start the API. The existing checkout has its dependencies installed.
 
+The checked-in `Siddharth/briefready.sqlite3` is protected: the connection factory refuses to open it, so nothing can migrate it by accident. Point `BRIEFREADY_DB` at a working copy, or at a new file (created and migrated automatically).
+
 ```bash
 npm --prefix Godson run build
-Siddharth/.venv/bin/python -m uvicorn Siddharth.api:app --host 127.0.0.1 --port 8000 --no-access-log
+cp Siddharth/briefready.sqlite3 ../BriefReady-work.sqlite3   # only to keep existing projects
+BRIEFREADY_MODE=personal BRIEFREADY_DB=../BriefReady-work.sqlite3 \
+  Siddharth/.venv/bin/python -m uvicorn Siddharth.api:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-Open [BriefReady](http://127.0.0.1:8000). FastAPI serves both the compiled UI and its API from this address. Bookmark a project URL to reopen that project directly.
+`BRIEFREADY_MODE=personal` keeps the original single-user flow. `BRIEFREADY_MODE=team` (the default) requires an account and a project role, which is what invitations and two-browser approvals need.
+
+Open [BriefReady](http://127.0.0.1:8000). FastAPI serves both the compiled UI and its API from this address. Bookmark a project URL to reopen that project directly. If every request answers `503 database_not_configured`, `BRIEFREADY_DB` was not set.
 
 For a fresh checkout, install Python 3.12 or later, Node.js LTS and the dependencies first.
 
@@ -44,9 +50,9 @@ The intake explains when Groq receives project text. Clear **Use Groq for this p
 | Siddharth | FastAPI, provider transport, SQLite, review commands, record validation, optimistic concurrency, timestamps, audit events and snapshots. |
 | Anushree | Brief compilation, completion checks, editable handoff, autosave, text export, clipboard integration and regression suites. |
 
-The original application kept the project and brief in memory. The expanded app stores project metadata, individually keyed requirements and register entries, conversation turns, audit events and full named snapshots in SQLite. The default file is `Siddharth/briefready.sqlite3`. Set `BRIEFREADY_DB` to use a different file. Schema version 1 is recorded in SQLite. Each write validates requirement evidence and commits the revision and audit event together. A stale editor receives HTTP 409. Snapshot creation and restoration use the same revision check.
+The original application kept the project and brief in memory. The expanded app stores project metadata, individually keyed requirements and register entries, conversation turns, audit events, accounts, memberships and full named snapshots in SQLite. Set `BRIEFREADY_DB` to a working copy or a new file; the checked-in one is protected from automatic migration. The schema migrates additively to version 4 on first connection (intelligence, sources, workspace). Each write validates requirement evidence and commits the revision and audit event together. A stale editor receives HTTP 409. Snapshot creation and restoration use the same revision check.
 
-A project token identifies a workspace. The browser library remembers project links on the current origin. A bookmarked link can reopen a project from another browser with access to the same server. This deployment assumes a trusted local user. Public hosting would require access controls, operational backups and a deployment review. Changing ports creates a different browser library even when the server uses the same database.
+A project token identifies a workspace. In team mode every request needs a signed-in account and a project role: a non-member receives 404, a Viewer cannot write, and a Reviewer can only comment, review or raise a change request. In personal mode a single trusted user works without signing in, but any project that has members stays protected. The browser library remembers project links for the current origin. Public hosting would still require the items listed in `docs/BRIEFREADY_SECURITY_READINESS.md` §7.
 
 The four original workflow stages are now supported by ten navigable views. Hash routes work on direct reload. Planning, history and the brief editor load on demand. Approval and dependency logic stays on the server. The compiler and definition-of-done checks consume the current project projection. A hand-edited draft can be regenerated deliberately. Unsaved text is also retained in the browser during the autosave window.
 
@@ -94,7 +100,13 @@ The UI adapts the supplied React Motion Sourcebook Edition 02 guidance on signal
 ```bash
 Siddharth/.venv/bin/python -m pytest -q -p no:cacheprovider Anushree
 npm --prefix Godson run build
-npm --prefix Anushree test
+```
+
+Browser journeys need a running server and installed Chrome. Point them at an isolated database:
+
+```bash
+BRIEFREADY_URL=http://127.0.0.1:8000 node Anushree/team-browser.mjs
+BRIEFREADY_URL=http://127.0.0.1:8000 node Anushree/collaboration-browser.mjs
 node Anushree/expanded-browser.mjs
 ```
 

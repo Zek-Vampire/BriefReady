@@ -46,7 +46,9 @@ PAIR_RULES: tuple[PairRule, ...] = (
         "access_rule",
         "High",
         r"guest checkout|check out as guests|without (?:registration|an account|registering)",
-        r"must (?:register|sign in)|registration (?:is )?required|mandatory registration",
+        r"must (?:register|sign in)|registration (?:is )?required|mandatory registration"
+        r"|(?:an? )?(?:customer |user )?account (?:is )?(?:required|mandatory)"
+        r"|accounts (?:are )?(?:required|mandatory)",
         "One statement allows access without an account while the other makes registration "
         "mandatory, so the same visitor is both allowed and blocked.",
         "Should accounts be optional alongside guest checkout, or required for every flow?",
@@ -58,9 +60,11 @@ PAIR_RULES: tuple[PairRule, ...] = (
         "High",
         # The lookbehind stops a negated form ("do not need accounts") from counting as the
         # positive side, which would otherwise make the rule suppress itself.
-        r"(?<!not )(?<!n't )(?:need|require|include|with) (?:customer |user )?accounts",
+        r"(?<!not )(?<!n't )(?:(?:need|require|include|with) (?:customer |user )?accounts"
+        r"|(?:customer |user )?accounts? (?:are|is) (?:required|mandatory|needed))",
         r"no (?:customer |user )?accounts|do not need (?:customer |user )?accounts"
-        r"|exclude (?:customer |user )?accounts|without accounts",
+        r"|exclude (?:customer |user )?accounts|without accounts"
+        r"|(?:customer |user )?accounts? (?:are|is) (?:not (?:required|needed)|optional)",
         "One statement asks for customer accounts and the other removes them from scope.",
         "Does the first release include customer accounts?",
     ),
@@ -177,10 +181,12 @@ def _stack_rule(statements: list[Statement]) -> list[dict]:
     forbidden: dict[str, Statement] = {}
     for statement in statements:
         for match in _TECH_MUST.finditer(statement.quote):
-            required.setdefault(match.group(1).lower(), statement)
+            # ``[\w.+-]`` keeps names such as Node.js intact, but it also swallowed the
+            # sentence period, so "PostgreSQL." never matched "PostgreSQL".
+            required.setdefault(match.group(1).lower().rstrip(".,;:"), statement)
         for match in _TECH_MUST_NOT.finditer(statement.quote):
             name = next(group for group in match.groups() if group)
-            forbidden.setdefault(name.lower(), statement)
+            forbidden.setdefault(name.lower().rstrip(".,;:"), statement)
     found: list[dict] = []
     for name, left in required.items():
         right = forbidden.get(name)
@@ -342,9 +348,25 @@ def _intent_opposition(statements: list[Statement], taken: set[frozenset]) -> li
     return found
 
 
+def _modal_oppositions(statements):
+    """Match the same subject and predicate with opposing explicit modalities."""
+    clauses = {}
+    pattern = re.compile(r"^(.{1,120}?)\s+(must not|shall not|cannot|may not|must|shall|may|can)\s+(.+?)[.!?]?$",re.I)
+    for statement in statements:
+        match = pattern.fullmatch(" ".join(statement.quote.lower().split()))
+        if not match:continue
+        subject,modal,predicate = match.groups()
+        pair = clauses.setdefault((subject,predicate),{})
+        pair[modal in ("must not","shall not","cannot","may not")] = statement
+    return [_emit("permission.explicit_opposition","permission","High",pair[True],pair[False],
+                  "The same actor and action are both permitted or required and explicitly prohibited.",
+                  "Which permission applies to this action?")
+            for pair in clauses.values() if len(pair)==2][:MAX_PER_RULE]
+
+
 def detect(statements: list[Statement]) -> list[dict]:
     """Run every deterministic contradiction rule and return unique findings."""
-    found = _pair_rules(statements)
+    found = _pair_rules(statements) + _modal_oppositions(statements)
     found += _stack_rule(statements)
     found += _deadline_dates(statements)
     found += _deadline_relative(statements)

@@ -1,0 +1,149 @@
+{
+  "note": "Labelled cross-document pairs for the relation classifier. 'equivalent' means the two statements impose the same obligation on the same actor; wording differences are cosmetic. 'overlapping' means they share subject matter but impose different obligations. 'related_distinct' means they concern the same area but are clearly separate requirements. 'contradictory' means both cannot hold. The corpus is deliberately hard: many paraphrases are expected to fail, and the report records the real numbers rather than tuning to this file.",
+  "pairs": [
+    {
+      "id": "eq-reset-1",
+      "expect": "equivalent",
+      "left": "Users must be able to reset forgotten passwords.",
+      "right": "Customers should have a password recovery mechanism."
+    },
+    {
+      "id": "eq-reset-2",
+      "expect": "equivalent",
+      "left": "The system must send a password reset email.",
+      "right": "A reset email must be sent by the system."
+    },
+    {
+      "id": "eq-invoice-1",
+      "expect": "equivalent",
+      "left": "Customers can download their invoices as PDF files.",
+      "right": "Invoices must be downloadable in PDF format by customers."
+    },
+    {
+      "id": "eq-cancel-1",
+      "expect": "equivalent",
+      "left": "An administrator must approve refund requests.",
+      "right": "Refund requests require administrator approval."
+    },
+    {
+      "id": "eq-session-1",
+      "expect": "equivalent",
+      "left": "Sessions expire after fifteen minutes of inactivity.",
+      "right": "Inactive sessions end after 15 minutes."
+    },
+    {
+      "id": "ov-latency-1",
+      "expect": "overlapping",
+      "left": "The catalogue page must load within two seconds.",
+      "right": "The catalogue must remain available during peak traffic."
+    },
+    {
+      "id": "ov-search-1",
+      "expect": "overlapping",
+      "left": "Customers can search products by name.",
+      "right": "Customers can filter products by category."
+    },
+    {
+      "id": "ov-reports-1",
+      "expect": "overlapping",
+      "left": "Managers can export the monthly sales report.",
+      "right": "Managers can schedule the monthly sales report by email."
+    },
+    {
+      "id": "ov-auth-1",
+      "expect": "overlapping",
+      "left": "Accounts must support two-factor authentication.",
+      "right": "Accounts must lock after five failed sign-in attempts."
+    },
+    {
+      "id": "rd-reset-link-1",
+      "expect": "related_distinct",
+      "left": "Users must receive a password reset email.",
+      "right": "Password reset links must expire after 15 minutes."
+    },
+    {
+      "id": "rd-cart-1",
+      "expect": "related_distinct",
+      "left": "Customers can add products to a cart.",
+      "right": "Carts are cleared after seven days."
+    },
+    {
+      "id": "rd-invoice-1",
+      "expect": "related_distinct",
+      "left": "Invoices must include the tax identifier.",
+      "right": "Invoices must be archived for seven years."
+    },
+    {
+      "id": "rd-role-1",
+      "expect": "related_distinct",
+      "left": "Editors can publish articles.",
+      "right": "Publishers can retract published articles."
+    },
+    {
+      "id": "rd-backup-1",
+      "expect": "related_distinct",
+      "left": "The database must be backed up nightly.",
+      "right": "Backups must be stored in a second region."
+    },
+    {
+      "id": "ct-accounts-1",
+      "expect": "contradictory",
+      "left": "Guests can check out without an account.",
+      "right": "An account is required to place an order."
+    },
+    {
+      "id": "ct-permission-1",
+      "expect": "contradictory",
+      "left": "Support staff have read-only access to orders.",
+      "right": "Support staff can edit any order."
+    },
+    {
+      "id": "ct-stack-1",
+      "expect": "contradictory",
+      "left": "The service must use PostgreSQL for storage.",
+      "right": "The service must not use PostgreSQL."
+    },
+    {
+      "id": "ct-date-1",
+      "expect": "contradictory",
+      "left": "The first release is due on 2027-03-01.",
+      "right": "The first release is due on 2027-06-01."
+    },
+    {
+      "id": "ct-latency-1",
+      "expect": "contradictory",
+      "left": "Search results must load within 200 ms.",
+      "right": "Search results must load within 2 seconds."
+    },
+    {
+      "id": "ct-intent-1",
+      "expect": "contradictory",
+      "left": "Customer accounts are required.",
+      "right": "Customer accounts are not required."
+    },
+    {
+      "id": "none-1",
+      "expect": null,
+      "left": "The logo must use the brand palette.",
+      "right": "Orders over 500 rupees ship free."
+    },
+    {
+      "id": "none-2",
+      "expect": null,
+      "left": "Reports are generated nightly.",
+      "right": "Customers can change their delivery address."
+    },
+    {
+      "id": "none-3",
+      "expect": null,
+      "left": "The mobile app works offline.",
+      "right": "Suppliers upload price lists as CSV."
+    },
+    {
+      "id": "none-4",
+      "expect": null,
+      "left": "Administrators can impersonate a user for support.",
+      "right": "Invoices are emailed to the billing contact."
+    }
+  ]
+}

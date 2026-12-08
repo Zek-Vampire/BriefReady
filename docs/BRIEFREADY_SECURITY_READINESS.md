@@ -7,6 +7,10 @@ Scope: the running application as it exists after Phase 1.5, reviewed by reading
 exercising the local server. No penetration test, no dependency audit tool and no threat model
 workshop was performed.
 
+> **Read §7 first.** Sections 1–6 describe the Phase 1.5 application, before authentication
+existed. They are kept as history. §7 records what Phases 2.5 and 5 actually implemented and what
+is still open.
+
 ---
 
 ## 1. Verdict
@@ -22,7 +26,7 @@ workshop was performed.
 
 ## 2. Blocking issues
 
-### S1 — The token is the only credential (critical)
+### S1 — The token is the only credential (critical) — *partly closed in §7*
 `Siddharth/api.py` issues a 43-character `token_urlsafe` at intake. Every route is
 `/api/projects/{token}` with no identity check, no expiry, no revocation and no scope. There is no
 login, no session, no role.
@@ -34,7 +38,7 @@ login, no session, no role.
 **Required before external use:** authentication, workspace membership, per-project
 authorisation, actor on every event, revocation, and a decision about link sharing.
 
-### S2 — No tenant boundary (critical)
+### S2 — No tenant boundary (critical) — *partly closed in §7*
 All projects live in one SQLite file with no workspace column. Isolation is by knowing a token,
 not by permission. Two clients on one instance cannot be separated, and no query is scoped to an
 owner.
@@ -174,5 +178,35 @@ intelligence fixes have no security effect. No endpoint, permission or header wa
 7. Encrypted, off-machine, verified backups (C2 in the debt register).
 8. A rate limit keyed to identity, not IP (R6).
 
-Until all eight are done, the correct statement is: **BriefReady is a local, single-trusted-user
-tool.**
+Until all eight are done, the correct statement is: **BriefReady is a locally hosted tool with
+real accounts and project permissions, but not a hardened multi-tenant service.**
+
+---
+
+## 7. Phase 2.5 / 5 update — authentication now exists
+
+| Item | Now |
+|---|---|
+| S1 (token is the only credential) | Partly closed. `Siddharth/app/identity.py` resolves a signed-in account from an HttpOnly, `SameSite=strict` session cookie. In team mode (the default) every non-public route requires it, so a project token alone no longer grants access. |
+| S2 (no tenant boundary) | Partly closed. `members(project,user,role)` enforces Owner/Editor/Reviewer/Viewer; non-members receive 404 so an identifier does not confirm that a project exists. There is still no organisation-level tenant. |
+| R4 (no actor on audit records) | Closed for new work. `work_items`, `work_versions` and `activity` carry the actor; legacy `events` rows are untouched and remain actorless by design. |
+| Password storage | scrypt with a per-user 16-byte salt (`n=2**15, r=8, p=1`), compared with `hmac.compare_digest`. |
+| Sessions | 12 hours, deleted on sign-out, expired rows swept on sign-in. `validate_writer` re-checks the session and membership inside the connection before a write commits, so a revocation mid-request cannot complete a mutation. |
+| Invitations | SHA-256 hashed, single-use, 24-hour expiry, registered accounts only, deleted on acceptance or re-invite. |
+| CSRF | No token. Mutating requests with an `Origin` header must be same-origin, cookies are `SameSite=strict`, and no CORS middleware exists. Layered, but incidental — add an explicit token before public exposure (P5-8). |
+| Request scope | Every protected handler resolves the caller and the project role before it runs; role rules are applied in one dependency rather than per route. Frontend visibility is never the boundary. |
+| Protected database | The connection factory refuses the checked-in `briefready.sqlite3` and answers `503 database_not_configured` with the `BRIEFREADY_DB` instruction. The live file cannot be migrated by starting the app. |
+
+### Still open before external exposure
+
+1. Password reset, email verification and login throttling/lockout — there is no recovery path at all today.
+2. Security headers including CSP and `X-Frame-Options` (TD-04 / R5).
+3. An explicit CSRF token rather than `SameSite` plus `Origin`.
+4. Security-event logging — failed sign-ins are not recorded.
+5. Encrypted, off-machine, verified backups (debt C2).
+6. Dependency pinning and audit (TD-06 / R9).
+7. A rate limit keyed to identity rather than IP (R6).
+8. A penetration test. No security testing beyond unit and integration assertions has been performed.
+
+`BRIEFREADY_MODE=personal` removes the sign-in requirement for one trusted user, but any project
+with at least one member stays protected. Neither mode is a substitute for the eight items above.

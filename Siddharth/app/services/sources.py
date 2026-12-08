@@ -12,7 +12,9 @@ import time
 from Siddharth.app import errors
 from Siddharth.app.domain import source as domain
 from Siddharth.app.domain.source_evidence import EvidenceRejected, SourceEvidence, resolve
+from Siddharth.app.identity import event as record_activity
 from Siddharth.app.repositories import sources as repo
+from Siddharth.app.repositories import workspace
 from Siddharth.app.sources import ExtractionError
 from Siddharth.app.sources import build as build_text
 from Siddharth.app.sources import describe as describe_formats
@@ -93,6 +95,7 @@ def ingest(
     filename: str,
     label: str | None = None,
     version_of: str | None = None,
+    distinct: bool = False,
     store: LocalStorage | None = None,
 ) -> dict:
     """Store and extract one upload. Synchronous; the whole lifecycle happens before returning."""
@@ -136,7 +139,7 @@ def ingest(
     # ---- identity
     # A plain upload of bytes that are already in this project is not a new document. Identity is
     # the file's checksum, never its text similarity (Phase 1.5 measured similarity as unreliable).
-    if not version_of:
+    if not version_of and not distinct:
         hit = repo.find_digest_in_project(conn, project, sha)
         if hit is not None:
             existing_source = _require_source(conn, project, hit["source"])
@@ -206,12 +209,19 @@ def ingest(
         label="source_uploaded",
         detail={"filename": display, "size": len(data), "version": number},
     )
+    # The project timeline (workbench Activity) must show document changes, not only records.
+    record_activity(
+        conn, project, "Source uploaded" if number == 1 else f"Source revised to v{number}", display
+    )
 
     _process(conn, project, source_id, version_id, data=data, filename=display, ext=ext, store=store)
 
     version = repo.get_version(conn, version_id)
     extraction = repo.current_extraction(conn, version_id)
     repo.set_current_version(conn, source_id, version_id)
+    # A new revision can invalidate technical documents built on the previous one. Announce that
+    # as a notice instead of silently regenerating approved content (Phase 5, 17.8).
+    workspace.notify_stale(conn, project)
     return {
         "source": _source_view(
             _require_source(conn, project, source_id),
@@ -547,6 +557,8 @@ def remove(conn, item: dict, source_id: str, *, revision: int) -> dict:
         label="source_removed",
         detail={"label": row["label"], "versions": len(versions)},
     )
+    workspace.notify_stale(conn, project)
+    record_activity(conn, project, "Source removed", row["label"])
     return {
         "removed": source_id,
         "label": row["label"],

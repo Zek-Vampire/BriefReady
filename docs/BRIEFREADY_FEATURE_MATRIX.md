@@ -8,6 +8,15 @@
 > capability does not work, the mark moves **down**. Every other row is the Phase 0 assessment,
 > unchanged.
 
+> **Phase 1.6/2B/2C/3/4 re-assessment (2026-12-08).** The tables in §2–§9 are the Phase 0/1
+> assessment preserved as history. §14 records what now exists; where they conflict, §14 is
+> authoritative. In particular, the "Absent" rows for uploads, specification documents,
+> traceability and estimation describe the baseline, not the current build.
+
+> **Phase 5 re-assessment.** Module H and the permission rows in §12 were re-read against the
+> delivered collaboration code and its passing tests. Only those rows changed; the rest of this
+> document is the Phase 1.5 assessment and its history is preserved.
+
 Every proposed BriefReady 2.0 capability, mapped to what exists today, with the file that
 implements it and the concrete gap. Status vocabulary:
 
@@ -211,15 +220,27 @@ table, a storage location, and a parser pipeline.
 
 ## 9. Module H — Client Collaboration
 
-Everything in this module is **Absent**: authenticated client access, project-level permissions,
-client questionnaire portal, requirement review UI for clients, comments, document sharing,
-approval/rejection by clients, activity history for clients, notifications.
+Re-assessed at the end of Phase 5. The capability-token trust model is gone in team mode: every
+request resolves an account and a project role before a handler runs.
 
-Partial building blocks that exist: capability tokens (not authentication), per-action audit
-events (no actor), approval states (server-side only, no client identity).
+| # | Capability | Status | Evidence |
+|---|---|---|---|
+| H-1 | Authenticated access | **Implemented** | `app/identity.py` — scrypt password hashing, HttpOnly `SameSite=strict` 12-hour sessions, revocation on sign-out |
+| H-2 | Project-level permissions | **Implemented** | `members(project,user,role)` with Owner/Editor/Reviewer/Viewer enforced in the `authorize` dependency, not the UI |
+| H-3 | Invitations | **Implemented** | Hashed single-use code, 24-hour expiry, registered accounts only, revocable |
+| H-4 | Client questionnaire portal | **Partial** | Copyable/printable questionnaire; no separate client-facing portal |
+| H-5 | Review UI for clients | **Implemented** | Members open the Workbench; Viewer is read-only, Reviewer may comment/review |
+| H-6 | Comments | **Implemented (P5)** | Threaded via `parent`, author shown, `posted → resolved`, replies blocked on a resolved thread |
+| H-7 | Document sharing | **Partial** | Export (MD/JSON/CSV/PDF/DOCX/OpenAPI); no share links |
+| H-8 | Approval / rejection | **Implemented** | Rationale, exact version, actor, `superseded`; editing a record resets it to draft |
+| H-9 | Activity history | **Implemented** | `activity` timeline with actor handle or an explicit local/system label |
+| H-10 | Notifications | **Implemented (in-app)** | Read/unread notices with targets; no email channel |
+| H-11 | Change requests | **Implemented (P5)** | Requirements, delivery/cost impact, risks, approvals, computed impact; baseline unchanged |
+| H-12 | Meetings | **Partial** | Structured records (agenda, decisions, open questions, actions, participants); notes are ingested as a source; no transcription |
 
-**Blocker:** Module H must not be exposed before A1 is resolved. The current trust model is
-"whoever holds the URL is the owner".
+Migration to multi-user is blocked only on the items in
+`docs/BRIEFREADY_PHASE_5_COMPLETION_REPORT.md` §6 (reset flows, headers, benchmarks), not on
+authentication or authorization.
 
 ---
 
@@ -249,10 +270,10 @@ covers the "reviewable proposed changes" half for text.
 
 | Requirement | Status | Note |
 |---|---|---|
-| Workspace/tenant boundaries | **Absent** | Must precede any external access |
-| Backend-enforced permissions | **Absent** | No roles exist |
+| Workspace/tenant boundaries | **Partial (P5)** | Membership is per project; there is no tenant/organisation column |
+| Backend-enforced permissions | **Implemented (P5)** | Owner/Editor/Reviewer/Viewer resolved server-side on every request; membership is re-validated again before a write commits |
 | Immutable original evidence | **Implemented** | Source string is never rewritten; originals retained in `Client response` records |
-| Immutable approval history | **Partial** | `events` append-only with before/after, but event rows are writable by any DB client and carry no actor |
+| Immutable approval history | **Partial (P5)** | `work_versions` keeps every revision with actor and status, and approval names the exact version; legacy `events` rows are unchanged and still carry no actor |
 | Input validation | **Implemented** | Pydantic bounds on every command (source 8,000; message 1,000/500; value 64,000; 24 fields; enum vocabularies) |
 | Audit logging | **Partial** | Domain events yes; security/actor events no |
 | Secure secrets management | **Implemented** | `GROQ_API_KEY` from environment only; nothing in source |
@@ -265,27 +286,89 @@ covers the "reviewable proposed changes" half for text.
 
 ---
 
-## 13. Summary
+## 13. Summary (2026-12-08)
 
-| Module | Implemented | Partial | Absent |
-|---|---|---|---|
-| Foundation | 25 | — | — |
-| A — Source Intelligence | 1 | 3 | 10 |
-| B — Advanced AI Intelligence | 18 | 3 | 1 |
-| C — Intelligent Clarification | 4 | 4 | 1 |
-| D — Traceability | 6 | 4 | 5 |
-| E — Planning | 1 | 4 | 5 |
-| F — Technical Specs | 0 | 4 | 11 |
-| G — Documentation Studio | 2 | 7 | 9 |
-| H — Client Collaboration | 0 | 0 | 8 |
-| I — Meeting Intelligence | 0 | 0 | 7 |
-| J — Integrations | 0 | 1 | 2 |
+The Phase 0 counts in the earlier tables are retained as history but no longer describe the
+product. Current status by module:
 
-Reading of the numbers: the product's **spine is real** (intake, evidence, decisions, approval,
-registers, snapshots, concurrency, compiler). Phase 1 closed the **intelligence depth** gap in
-Module B and the ranking gap in Module C; everything measured in Modules A, E, F, G, H, I and J
-is untouched and remains the Phase 2–4 backlog. The Foundation row counts Phase 0 items only.
+| Module | Status |
+|---|---|
+| Foundation | Implemented |
+| A — Source Intelligence | Implemented with limitations (six formats; extraction synchronous) |
+| B — Advanced AI Intelligence | Implemented with limitations (lexical semantic recall) |
+| C — Intelligent Clarification | Implemented with limitations (one decision at a time) |
+| D — Traceability | Implemented with limitations (no task entity) |
+| E — Planning | Implemented with limitations (no calendars or calibration) |
+| F — Technical Specifications | Implemented with limitations (no section-level editing) |
+| G — Documentation Studio | Implemented with limitations (no share links) |
+| H — Client Collaboration | Implemented with limitations (in-app notifications only) |
+| I — Meeting Intelligence | Absent (no transcription or audio pipeline) |
+| J — Integrations | Absent (the register captures requirements only) |
 
-`DEVELOPMENT.md`'s own 30-item checklist is broadly honest about its limits (items 02, 04, 12, 13,
-22, 25, 29 are self-marked "Partial"); this matrix agrees with those marks and adds the missing
-dimensions (quality score, risk register, estimation, spec generation, portals, ingestion).
+## 14. Phase 1.6, 2B, 2C, 3 and 4 — current implementation
+
+### 1.6 — Stabilisation
+
+`README.md` (setup, modes, verification), `.env.example`, `.gitignore`,
+`.github/workflows/ci.yml` and `Siddharth/requirements.lock` (45 exact versions) exist. The CI YAML
+parses and mirrors the locally passing commands, but it has never run on GitHub because the
+repository still has no Git baseline.
+
+### 2B — Cross-source relations
+
+`services/cross_source.py` exposes `relationship()` (contradictory / equivalent / overlapping /
+related_distinct / None), `precedence()`, and an advisory `precedence_hint()` attached to findings.
+Authoritative source order is explicit configuration stored as a `Source precedence` work item; the
+hint never resolves a finding. Drift diff and upload-time comparison use the same classifier.
+
+Measured on `fixtures/cross_source/relations.json` (24 pairs): contradictory precision and recall
+**1.00**, overall accuracy 0.583, paraphrase recall 0.20, and **zero** contradictions reported as
+agreement. Full method and limits: `BRIEFREADY_CROSS_SOURCE_EVALUATION.md`.
+
+Tests: `test_discovery_planning.py`, `test_specification.py::test_cross_source_classifier_never_calls_a_contradiction_a_duplicate`.
+
+### 2C — Discovery
+
+- Completeness: domain-aware coverage, per-category basis, gaps with a question and a reason
+  (`services/completeness.py`, `GET /studio/completeness`).
+- Readiness: weighted factors, blockers, band and ordered next actions
+  (`services/readiness.py`, `GET /studio/readiness`).
+- Refinement: original vs proposed wording, per-change reasons, suggested acceptance criterion
+  (`services/refinement.py`, `POST /studio/refinements`). Applying is a separate explicit action in
+  the UI that re-opens the requirement for review; nothing is rewritten by the proposal itself.
+- Source precedence is configurable (`GET/POST /studio/precedence`).
+
+Tests: `test_discovery_planning.py`; browser: `studio-browser.mjs`.
+
+### 3 — Delivery intelligence
+
+- PERT effort with confidence range, RICE and MoSCoW.
+- Dependency- and capacity-aware schedule with `critical_path`, per-item `slack_days`, `critical`
+  and `driver`, plus a `method` note stating that this is a dependency/capacity critical chain, not
+  Goldratt's buffered method.
+- Cost lines: labour plus infrastructure, licences and other (`CostLine`), all included in
+  `Scenario.total` and `other_costs`.
+- `POST /studio/scenarios/compare` returns duration/effort/cost deltas, added/removed items and
+  warnings.
+- Risks carry likelihood, impact, status and mitigation with a computed score and band; actual
+  outcomes link an estimate and record actual hours with variance.
+
+Tests: `test_discovery_planning.py`; browser: `studio-browser.mjs` (critical chain rendered).
+
+### 4 — Technical specification
+
+- `services/traceability.py` builds requirement → evidence → decisions → estimates → artefacts →
+  criteria, and reports gaps: confirmed without criterion, decision without requirement, stale
+  artefact (`GET /studio/traceability`).
+- `GET /studio/items/{key}/diff/{before}/{after}` compares any two stored item versions.
+- Test specifications now contain Given/When/Then scenarios per confirmed requirement, plus a short
+  "how to use these scenarios" note.
+- Exports remain MD/JSON/CSV/PDF/DOCX and validated OpenAPI.
+
+Tests: `test_specification.py`; UI: traceability matrix and per-version diff in the Workbench.
+
+### Verification
+
+286 backend tests pass; the production build passes; three Playwright journeys pass in installed
+Chrome against an isolated team-mode server. The live database was not modified (same SHA-256,
+`user_version` 1, `RESULT OK`).

@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (2, "0002_intelligence.sql"),
     (3, "0003_sources.sql"),
+    (4, "0004_workspace.sql"),
 )
 
 LATEST = MIGRATIONS[-1][0] if MIGRATIONS else 0

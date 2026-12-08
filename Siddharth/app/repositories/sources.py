@@ -380,6 +380,8 @@ def add_event(
     version_id: str | None = None,
     detail: dict | None = None,
 ) -> None:
+    from Siddharth.app.identity import event
+    event(conn,project,label,source_id)
     conn.execute(
         "INSERT INTO source_events(project,source,version,label,detail,at)"
         " VALUES(?,?,?,?,?,?)",

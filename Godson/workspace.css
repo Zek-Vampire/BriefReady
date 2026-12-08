@@ -598,3 +598,4 @@ details[open] > ul,
 .tablewrap td {
   font-weight: 400;
 }
+.signin{max-width:480px;margin:10vh auto}.signin form,.bench form{display:grid;gap:.7rem}.accountbar{position:fixed;right:12px;bottom:10px;display:flex;align-items:center;gap:.6rem;background:white;padding:5px 8px;border:1px solid var(--line);border-radius:9px;z-index:3}.bench{border:none;padding:0;min-width:0}.bench .ledger small{display:block;overflow-wrap:anywhere}.bench pre{max-height:28rem;overflow:auto}.bench .choices a{padding:7px}.rail nav{overflow-y:auto;min-height:0}.bench select[multiple]{min-height:85px}

@@ -53,6 +53,8 @@ const Planning = lazy(() =>
 const Draft = lazy(() =>
   import("../Anushree/Draft").then((m) => ({ default: m.Draft })),
 );
+import {Account,Invitation,User,request} from "./Account";
+const Workbench=lazy(()=>import("./Workbench").then(m=>({default:m.Workbench})));
 const destinations = [
   ["library", "Project library", FolderOpen],
   ["new", "New project", NotebookPen],
@@ -66,6 +68,7 @@ const destinations = [
   ["acceptance", "Acceptance", CheckCheck],
   ["brief", "Compiled brief", FileText],
   ["history", "Project history", HistoryIcon],
+  ["workbench","Project workbench",Layers3],
 ] as const;
 const types = [
   "Detect automatically",
@@ -114,10 +117,11 @@ function route() {
 function go(page: string, token = "") {
   location.hash = token + "/" + page;
 }
-function App() {
+function App({user}:{user:User|null}) {
   const [path, setPath] = useState(route),
     [p, setProject] = useState<Project | null>(null),
-    [projects, setProjects] = useState(recent);
+    [projects, setProjects] = useState<Summary[]>(()=>user?[]:recent());
+  useEffect(()=>{if(user)request("/api/v1/account/projects").then(setProjects).catch(e=>fail(e.message))},[user,path.page]);
   const [showMenu, menu] = useState(false);
   const [source, setSource] = useState(""),
     [name, rename] = useState(""),
@@ -141,6 +145,7 @@ function App() {
       readiness: project.readiness,
       open: project.queue.length,
     };
+    if(user){setProjects(old=>[info,...old.filter(x=>x.token!==project.token)]);return}
     const next = [info, ...recent().filter((x) => x.token !== project.token)];
     localStorage.setItem("br-library", JSON.stringify(next));
     setProjects(next);
@@ -204,7 +209,7 @@ function App() {
         { revision: project.revision, key, value, fields },
       );
       if (action === "restore")
-        localStorage.removeItem("br-draft-" + project.token);
+        localStorage.removeItem("br-draft-" + (user ? user.id+"-" : "") + project.token);
       accept(result);
       if (action !== "draft") notify("Project saved.");
     });
@@ -381,6 +386,7 @@ function App() {
                       New project
                     </button>
                   </div>
+                  {user&&<Invitation open={t=>go("workbench",t)}/>}
                   {projects.length ? (
                     projects.map((s) => (
                       <button
@@ -396,7 +402,7 @@ function App() {
                           </small>
                         </div>
                         <span>
-                          {s.open} open · {s.readiness}% approved
+                          {s.open===undefined?"Open project":s.open+" open · "+s.readiness+"% approved"}
                         </span>
                         <ArrowRight size={16} />
                       </button>
@@ -543,6 +549,14 @@ function App() {
                       </button>
                     </>
                   )}
+                  {page==="workbench"&&(
+                    <Workbench
+                      p={p}
+                      onChanged={() => {
+                        void api("/" + token).then(accept);
+                      }}
+                    />
+                  )}
                   {page === "sources" && <Sources token={token} project={p} />}
                   {page === "intelligence" && (
                     <Intelligence
@@ -624,7 +638,7 @@ function App() {
                   {page === "acceptance" && (
                     <Planning p={p} act={act} acceptance />
                   )}
-                  {page === "brief" && <Draft p={p} act={act} />}
+                  {page === "brief" && <Draft p={p} act={act} userId={user?.id} />}
                   {page === "history" && <History p={p} act={act} />}
                 </Suspense>
               </fieldset>
@@ -643,4 +657,4 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<Account>{user=><App user={user} key={user?.id||"personal"}/>}</Account>);

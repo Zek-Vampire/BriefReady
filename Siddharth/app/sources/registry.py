@@ -69,7 +69,10 @@ def check(ext: str, data: bytes) -> None:
             )
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as package:
-                names = set(package.namelist())
+                entries = package.infolist()
+                if len(entries) > 2500 or sum(e.file_size for e in entries) > 64 * 1024 * 1024 or any(e.file_size > 24 * 1024 * 1024 for e in entries):
+                    raise ExtractionError("too_large", "Office document exceeds the supported unpacked size.")
+                names = {entry.filename for entry in entries}
         except zipfile.BadZipFile:
             raise ExtractionError("malformed", "This Office file is a corrupt archive.") from None
         if OOXML_MARKER[family] not in names:

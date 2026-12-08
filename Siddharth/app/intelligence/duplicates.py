@@ -9,6 +9,7 @@ vocabulary are *not* proposed for merging.
 from __future__ import annotations
 
 from itertools import combinations
+from collections import Counter, defaultdict
 
 from Siddharth.app.domain.finding import build
 from Siddharth.app.intelligence.text import normalise, similarity, words
@@ -29,8 +30,8 @@ SEVERITY = {
     "related_distinct": "Low",
 }
 ACTION = {
-    "exact": "merge",
-    "paraphrase": "merge",
+    "exact": "inspect",
+    "paraphrase": "inspect",
     "overlap": "separate",
     "related_distinct": "retain",
 }
@@ -138,6 +139,20 @@ def _spans(row: dict) -> set[tuple]:
     }
 
 
+def candidate_pairs(rows):
+    if len(rows) <= 32:
+        yield from combinations(rows, 2)
+        return
+    index = defaultdict(list)
+    for i, row in enumerate(rows):
+        tokens = sorted(set(words(text_of(row))))
+        scores = Counter(j for word in tokens for j in index[word][-32:])
+        for j, _ in scores.most_common(12):
+            yield rows[j], row
+        for word in tokens:
+            index[word].append(i)
+
+
 def detect(rows: list[dict]) -> list[dict]:
     """Compare every pair of live requirements and report the ones that look alike."""
     candidates = [
@@ -146,7 +161,7 @@ def detect(rows: list[dict]) -> list[dict]:
         if not row.get("mergedInto") and len(text_of(row)) >= MIN_TEXT
     ]
     found: list[dict] = []
-    for left, right in combinations(candidates, 2):
+    for left, right in candidate_pairs(candidates):
         # Two requirements drawn from the same sentence are facets of one statement, not
         # duplicates. Grouping and splitting those is the existing evidence workflow's job.
         if _spans(left) & _spans(right):
@@ -184,7 +199,7 @@ def detect(rows: list[dict]) -> list[dict]:
                         )
                     ),
                 },
-                evidence=list(primary.get("refs") or [])[:1],
+                evidence=list(primary.get("refs") or [])[:1] + list(duplicate.get("refs") or [])[:1],
             )
         )
         if len(found) >= MAX_FINDINGS:

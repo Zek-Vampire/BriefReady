@@ -242,6 +242,8 @@ def update_status(
     if row is None:
         return None
     data = json.loads(row["data"])
+    from Siddharth.app.identity import event
+    event(conn,project,"Finding "+status,finding_id)
     if note:
         data["review_note"] = note
     if status == "resolved" and note:

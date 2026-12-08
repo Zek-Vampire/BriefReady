@@ -6,6 +6,7 @@ the exact contract every caller relies on (row factory, timeout, commit on exit)
 """
 
 import json
+from Siddharth.app.identity import actor,event
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from fastapi import HTTPException
@@ -70,6 +71,8 @@ def save(item, label, before="", after="", snapshot=None):
                     stamp,
                 ),
             )
+            if actor.get():
+                c.execute("INSERT INTO members VALUES(?,?,?)",(token,actor.get(),"Owner"))
         elif not c.execute(
             "UPDATE projects SET draft=?,revision=revision+1,updated=? WHERE token=? AND revision=?",
             (item["draft"], stamp, token, rev),
@@ -82,6 +85,7 @@ def save(item, label, before="", after="", snapshot=None):
                 "INSERT INTO snapshots(project,label,at,body) VALUES(?,?,?,?)",
                 (token, snapshot[0], stamp, snapshot[1]),
             )
+        event(c,token,label)
         for kind in ("rows", "records", "transcript"):
             current = {
                 r["id"]: r["body"]

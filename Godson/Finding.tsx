@@ -65,7 +65,7 @@ function Details({ finding }: { finding: Finding }) {
         <p>{finding.data.explanation}</p>
         <p className="sub">
           Similarity {Math.round(finding.data.similarity * 100)}% ·
-          recommended action: {finding.data.recommended_action}
+          experimental similarity signal. Compare the evidence.
         </p>
       </>
     );

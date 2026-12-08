@@ -4,9 +4,9 @@ import { BriefEditor } from "./BriefEditor";
 import { download } from "../Godson/Controls";
 import { useFindingSummary } from "../Godson/useProject";
 
-export function Draft({ p, act }: { p: Project; act: Mutate }) {
+export function Draft({ p, act, userId }: { p: Project; act: Mutate; userId?:string }) {
   const findings = useFindingSummary(p.token, p.revision);
-  const key = "br-draft-" + p.token,
+  const key = "br-draft-" + (userId ? userId+"-" : "") + p.token,
     base = p.draft ?? compile(p);
   const [text, set] = useState(() => localStorage.getItem(key) ?? base),
     [copied, copy] = useState(false),

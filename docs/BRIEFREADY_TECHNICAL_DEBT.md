@@ -1,5 +1,11 @@
 # BriefReady — Technical Debt Report (Phase 0)
 
+**Status update 2026-12-08.** TD-01 is resolved: accounts, scrypt hashing, HttpOnly sessions,
+project membership and server-enforced Owner/Editor/Reviewer/Viewer roles are implemented and
+tested. TD-02 is partly resolved: collaboration events and version history carry an actor, but
+legacy `events` rows still do not. TD-03, TD-04 and TD-05 remain open. Items added by the
+Phase 1.6/2B/2C/3/4 work are recorded at the end of this document.
+
 Each item is actionable, with evidence and a remediation phase. Severity:
 
 - **Critical** — blocks a 2.0 requirement or is a live data/security exposure.
@@ -393,3 +399,55 @@ of this document stands as written in Phase 0.
 
 Full register with evidence and recommended phases:
 `docs/BRIEFREADY_PHASE_1_5_TECHNICAL_DEBT.md`.
+
+---
+
+## Phase 2.5 / 5 status update
+
+Appended after the collaboration audit. Only items re-read in the source are listed; the rest of
+this document stands as written.
+
+### Closed or superseded
+
+| ID | Was | Now |
+|---|---|---|
+| TD-01 | No authentication or authorization (Critical) | Local accounts and per-project membership exist (`app/identity.py`, migration `0004`). scrypt password hashing with a per-user salt, HttpOnly `SameSite=strict` 12-hour sessions, revocation on sign-out, membership re-checked before a write commits. Remaining: no reset, no email verification, no lockout. |
+| TD-02 | Audit trail has no actor | `work_items`, `work_versions` and `activity` record the authenticated actor for new work. Legacy `events` rows are untouched and still actorless; historical rows are not rewritten. |
+| TD-31 | `localStorage` is the project index | Signed-in users read `GET /api/v1/account/projects`; `localStorage` remains only for personal mode and unsaved draft recovery. |
+| TD-34 | No version-control baseline | **Still open.** `.git` contains 0 entries; no repository was created, by instruction. |
+
+### Raised by Phase 5
+
+| ID | Item | Class |
+|---|---|---|
+| P5-1 | Notifications are in-app only; no delivery channel or digest | Medium (later phase) |
+| P5-2 | The supersede picker lists approved records on the current dashboard page only | Low |
+| P5-3 | No password reset, email verification or sign-in throttling | High before external use |
+| P5-4 | Security headers and CSP are still absent (TD-04) | Medium |
+| P5-5 | Extraction and cross-source comparison are bounded but unbenchmarked | Medium |
+| P5-6 | Live provider verification remains blocked: `GROQ_API_KEY` is not set | Blocker for AI evaluation |
+| P5-7 | Two of the twenty-two Phase 4.5 journey steps have real browser coverage | Medium |
+| P5-8 | No CSRF token; `SameSite=strict` plus an `Origin` check are the defence | Medium before public exposure |
+
+### Unchanged by this phase
+
+TD-03, TD-04, TD-06, TD-10/C2, TD-19 and the duplicate/contradiction recall debt (H1/H2) are
+unchanged: no threshold was tuned, no model was added, no benchmark was run.
+
+---
+
+## Phase 1.6–4 update (2026-12-08)
+
+| ID | Item | Severity | Evidence | Remediation |
+|---|---|---|---|---|
+| TD-21 | Cross-source paraphrase recall is 0.20 and overlap precision 0.25 | High | `BRIEFREADY_CROSS_SOURCE_EVALUATION.md`: 24 labelled pairs, accuracy 0.583, equivalent recall 0.20. The method is lexical token comparison, not embeddings | Add an embedding or model pair classifier with verbatim-quote verification; evaluate on ≥200 independently labelled pairs; keep the contradiction safety gate |
+| TD-22 | The 24-pair relation corpus is not independent | High | `Anushree/fixtures/cross_source/relations.json` was written alongside the classifier | Independent annotators, agreement figure, larger corpus before quoting precision |
+| TD-23 | CI exists but has never run; there is no Git baseline | High | `.github/workflows/ci.yml` is YAML-valid and mirrors passing local commands; `.git` is empty | Owner authorises `git init` + first commit, then push and confirm both jobs |
+| TD-24 | No section-level editing of generated documents | Medium | Regeneration writes a new item version; an approved document cannot be edited section by section | Section model with per-section provenance and review |
+| TD-25 | "Critical chain" is dependency/capacity-based, not Goldratt's method | Medium | `delivery.scenario()` computes the longest path with assignee capacity; no resource buffers or calendars | Add calendars, leveling buffers, and either implement the full method or rename the label |
+| TD-26 | Traceability matrix is a panel, not an exportable document | Medium | `GET /studio/traceability` returns JSON; no MD/PDF rendering of the matrix | Add a traceability artefact to the export set |
+| TD-27 | Source precedence is advisory and page-scoped | Low | `precedence_hint()` comments on findings; `GET /studio/precedence` ranks sources, but upload-time findings are already stored | Apply the hint when a precedence order is set, or state clearly that it is review guidance |
+| TD-28 | Refinement apply bypasses the review check | Low | The UI calls the legacy approve endpoint with the proposed text; the requirement becomes `Confirmed` with human origin and is labelled for review, not independently re-checked | Route apply through a dedicated endpoint that records the proposal version and forces re-review |
+
+None of these is a regression of a previously working capability; TD-21 and TD-22 are the measured
+limits of the lexical approach, and TD-23 is a process gap rather than a code defect.

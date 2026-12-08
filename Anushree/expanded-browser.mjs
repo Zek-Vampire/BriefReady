@@ -22,6 +22,7 @@ try {
         .waitFor();
     };
     await page.goto(process.env.BRIEFREADY_URL || "http://127.0.0.1:8000");
+    await page.getByText("Skip to content", {exact:true}).first().waitFor({state:"attached"});
     await page.keyboard.press("Tab");
     assert.equal(
       await page.evaluate(() => document.activeElement?.textContent),

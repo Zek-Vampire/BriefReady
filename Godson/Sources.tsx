@@ -57,6 +57,8 @@ function quoteOf(segment: SourceSegment) {
 }
 
 export function Sources({ token, project }: { token: string; project: Project }) {
+  const [linkedRequirement,linkRequirement]=useState("");
+  const [drift,setDrift]=useState<{source:string;changes:string[]}|null>(null);
   const [listing, setListing] = useState<SourceListing | null>(null);
   const [detail, setDetail] = useState<SourceDetail | null>(null);
   const [selected, setSelected] = useState("");
@@ -74,6 +76,7 @@ export function Sources({ token, project }: { token: string; project: Project })
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [distinct,setDistinct]=useState(false);
   const [verified, setVerified] = useState<SourceEvidence | null>(null);
   const [checking, setChecking] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -209,7 +212,7 @@ export function Sources({ token, project }: { token: string; project: Project })
       const body = await apiUpload(
         root,
         file,
-        versionOf ? { version_of: versionOf } : {},
+        versionOf ? { version_of: versionOf } : distinct ? {distinct:"true"} : {},
         setProgress,
       );
       setNotice(body.reused ? body.message : `${file.name} uploaded and extracted.`);
@@ -343,6 +346,7 @@ export function Sources({ token, project }: { token: string; project: Project })
             immediately; there is no queue.
           </p>
         </div>
+        <label className="toggle"><input type="checkbox" checked={distinct} onChange={e=>setDistinct(e.target.checked)}/> Create a separate source for identical content</label>
         <input
           ref={fileInput}
           type="file"
@@ -513,6 +517,7 @@ export function Sources({ token, project }: { token: string; project: Project })
           <div className="src-columns">
             <div>
               <h4>Versions</h4>
+              {detail.versions.length>1&&<details><summary>Changes between latest versions</summary><button onClick={async()=>{try{const data=await apiV1(root.replace(/\/sources$/,'')+'/studio/drift/'+selected);setDrift({source:selected,changes:data.changes||[]})}catch(e){setDrift({source:selected,changes:[String(e)]})}}}>Compare latest versions</button>{drift?.source===selected&&<pre>{drift.changes.join('\n')||'No extracted text changes'}</pre>}</details>}
               <table>
                 <thead>
                   <tr>
@@ -700,14 +705,16 @@ export function Sources({ token, project }: { token: string; project: Project })
                         </div>
                         <p className="src-quote">{segment.text}</p>
                         {verified && verified.segment === segment.id && (
-                          <p className="src-ok" role="status">
+                          <div className="src-ok" role="status">
                             <CheckCircle2 size={14} /> Verified against{" "}
                             {detail.source.label} v{version.version} · {locatorLabel(segment)} ·
                             offsets {verified.start}–{verified.end}
                             {verified.occurrences > 1
                               ? ` · appears ${verified.occurrences}× (first used)`
                               : ""}
-                          </p>
+                            <label>Link verified citation to requirement<select value={linkedRequirement} onChange={e=>linkRequirement(e.target.value)}><option value="">Choose a requirement</option>{project.allRows.map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select></label>
+                            <button disabled={!linkedRequirement} onClick={async()=>{try{await apiV1(root.replace(/\/sources$/,'')+'/studio/citations','POST',{...verified,requirement:linkedRequirement});setNotice('Citation linked to requirement.');linkRequirement('')}catch(e){setError(String(e))}}}>Save citation link</button>
+                          </div>
                         )}
                       </li>
                     ))}

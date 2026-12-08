@@ -85,6 +85,7 @@ async def upload(
     request: Request,
     filename: str | None = Query(default=None, max_length=400),
     label: str | None = Query(default=None, max_length=200),
+    distinct: bool = False,
     version_of: str | None = Query(default=None, max_length=64),
     revision: int | None = Query(default=None, ge=1),
 ) -> dict:
@@ -101,7 +102,7 @@ async def upload(
     data = await _read_upload(request)
     with store.db() as conn:
         return service.ingest(
-            item, conn, data=data, filename=filename, label=label, version_of=version_of
+            item, conn, data=data, filename=filename, label=label, version_of=version_of, distinct=distinct
         )
 
 
