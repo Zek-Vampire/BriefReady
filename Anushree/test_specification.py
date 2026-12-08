@@ -119,6 +119,7 @@ def test_test_specification_generates_given_when_then(workspace):
     )
     text = doc["body"]["text"]
     assert "Given " in text and "When " in text
-    assert "Then the agreed outcome is observable" in text
+    assert "Scenario: " in text
+    assert answer.rstrip(".").casefold() in text.casefold(), "the scenario uses the approved wording"
     assert "How to use these scenarios" in text
     assert doc["body"]["type"] == "Test specification"

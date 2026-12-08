@@ -39,10 +39,12 @@ def _version_view(version: dict, extraction: dict | None) -> dict:
         "uploaded": version["uploaded"],
         "error": None,
         "extraction": None,
+        "usable": False,
     }
     if version.get("error_code"):
         view["error"] = {"code": version["error_code"], "message": version["error_message"]}
     if extraction:
+        view["usable"] = True
         view["extraction"] = {
             "id": extraction["id"],
             "status": extraction["status"],
@@ -398,7 +400,7 @@ def retry(
             "The stored file no longer matches its recorded checksum, so it was not reprocessed.",
         )
 
-    repo.delete_extractions(conn, version_id)
+    # Deliberately do not delete earlier extractions: citations reference immutable segments.
     repo.set_status(conn, version_id, "extracting")
     repo.add_event(
         conn,
@@ -427,6 +429,30 @@ def retry(
 
 
 # ------------------------------------------------------------------ reads
+
+
+def extraction_history(
+    conn, project: str, source_id: str, version_id: str
+) -> dict:
+    _require_source(conn, project, source_id)
+    version = _require_version(conn, project, source_id, version_id)
+    attempts = repo.extractions_for(conn, version_id)
+    return {
+        "version": version["id"],
+        "preferred": repo.current_extraction(conn, version_id)["id"] if attempts else None,
+        "attempts": [
+            {
+                "id": row["id"],
+                "status": row["status"],
+                "extractor": row["extractor"],
+                "extractor_version": row["extractor_version"],
+                "char_count": row["char_count"],
+                "warnings": row["warnings"],
+                "created": row["created"],
+            }
+            for row in attempts
+        ],
+    }
 
 
 def listing(conn, project: str, *, limit: int, offset: int) -> dict:

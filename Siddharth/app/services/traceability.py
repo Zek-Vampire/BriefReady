@@ -32,9 +32,38 @@ def buckets(work: list[dict]) -> dict[str, dict[str, list[dict]]]:
             keys.update(key for key in body["requirements"] if isinstance(key, str))
         for key in keys:
             found.setdefault(key, {}).setdefault(row["kind"], []).append(
-                {"id": row["id"], "status": row["status"], "title": body.get("title", "")}
+                {
+                    "id": row["id"],
+                    "status": row["status"],
+                    "title": body.get("title", ""),
+                    **(
+                        {"evidence": body.get("evidence") or []}
+                        if row["kind"] == "Citation"
+                        else {}
+                    ),
+                }
             )
     return found
+
+
+def _evidence_ok(conn, project: str, ref: dict) -> bool:
+    """A citation resolves only if its segment and version still exist and the quote matches."""
+    segment_id = ref.get("segment")
+    if not isinstance(segment_id, str) or not segment_id:
+        return False
+    row = conn.execute(
+        "SELECT s.text, e.version FROM source_segments s"
+        " JOIN source_extractions e ON e.id = s.extraction"
+        " JOIN source_versions v ON v.id = e.version"
+        " WHERE s.id=? AND v.project=?",
+        (segment_id, project),
+    ).fetchone()
+    if not row:
+        return False
+    if ref.get("version") and row["version"] != ref["version"]:
+        return False
+    quote = ref.get("quote") or ""
+    return bool(quote) and quote in row["text"]
 
 
 def matrix(conn, item: dict) -> dict:
@@ -71,7 +100,16 @@ def matrix(conn, item: dict) -> dict:
             "criteria": criteria.get(row["id"], []),
         }
         confirmed_criterion = any(c.get("state") == "Confirmed" for c in links["criteria"])
-        evidence = bool(row.get("refs")) or bool(links["citations"])
+        valid_citations = [
+            citation
+            for citation in links["citations"]
+            if citation.get("evidence")
+            and all(_evidence_ok(conn, token, ref) for ref in citation["evidence"])
+        ]
+        unresolved = [
+            citation for citation in links["citations"] if citation not in valid_citations
+        ]
+        evidence = bool(row.get("refs")) or bool(valid_citations)
         traced = evidence and (row.get("lifecycle") != "Confirmed" or confirmed_criterion)
         requirements.append(
             {
@@ -80,6 +118,8 @@ def matrix(conn, item: dict) -> dict:
                 "lifecycle": row.get("lifecycle"),
                 "severity": row.get("severity"),
                 "evidence": evidence,
+                "valid_citations": len(valid_citations),
+                "unresolved_citations": len(unresolved),
                 "traced": traced,
                 **links,
             }
@@ -93,6 +133,18 @@ def matrix(conn, item: dict) -> dict:
                     "kind": "requirement_without_evidence",
                     "id": entry["id"],
                     "message": f"'{entry['title']}' has no source quotation and no validated citation.",
+                    "severity": "High",
+                }
+            )
+        if entry["unresolved_citations"]:
+            gaps.append(
+                {
+                    "kind": "evidence_unresolvable",
+                    "id": entry["id"],
+                    "message": (
+                        f"'{entry['title']}' has {entry['unresolved_citations']} citation(s) "
+                        "whose segment, version or quotation no longer resolves."
+                    ),
                     "severity": "High",
                 }
             )

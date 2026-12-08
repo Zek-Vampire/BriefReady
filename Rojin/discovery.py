@@ -1,76 +1,620 @@
-"""Offline interpretation suggestions. Only a human can turn these into project decisions."""
+"""Offline interpretation suggestions, scored against the project's own wording.
+
+This is the deterministic fallback used when no provider is configured. It is a domain guide,
+not an unrestricted model: each direction is a materially different product scope, and the
+matched terms are reported so a reviewer can see why it was proposed. Only a human can turn a
+direction into a project decision.
+"""
 
 import re
 
-EDUCATION = [
-    (
-        "Student records",
-        "Registrar and students",
-        "Maintain enrolments and student profiles",
-        "Which identifiers and records must move from existing systems?",
+# (title, intended users, scope, differentiating question, features, boundaries, technical
+# implications, uncertainty)
+Direction = tuple[str, str, str, str, tuple[str, str, str], str, str, str]
+
+PROFILES: dict[str, tuple[tuple[str, ...], tuple[Direction, ...]]] = {
+    "education": (
+        ("college", "school", "university", "campus", "student", "course", "lecturer", "exam"),
+        (
+            (
+                "Student records",
+                "Registrar and students",
+                "Maintain enrolments and student profiles",
+                "Which identifiers and records must move from existing systems?",
+                ("Enrolment history", "Profile corrections with approval", "Export for reporting"),
+                "Does not include teaching material or assessment delivery.",
+                "Identity matching and record retention dominate the design.",
+                "The existing register may not have stable student identifiers.",
+            ),
+            (
+                "Attendance tracking",
+                "Lecturers and class coordinators",
+                "Capture attendance per class and review exceptions",
+                "Who may correct an attendance entry?",
+                ("Class roster", "Exception queue", "Correction audit"),
+                "Does not include biometric capture or room hardware.",
+                "Offline capture and later reconciliation change the data model.",
+                "Correction policy is usually contested between staff and administration.",
+            ),
+            (
+                "Learning management",
+                "Teachers and learners",
+                "Publish course material and track submissions",
+                "What types of assignments must the first release support?",
+                ("Material publishing", "Submission states", "Feedback return"),
+                "Does not include live video teaching or proctoring.",
+                "File handling, deadlines and per-course permissions are the main risks.",
+                "Assessment formats may be broader than the first release can cover.",
+            ),
+            (
+                "Examination management",
+                "Examination office",
+                "Schedule assessments and release results",
+                "Who must approve results before publication?",
+                ("Exam scheduling", "Marks approval", "Result release"),
+                "Does not include question authoring or invigilation.",
+                "Result visibility and approval history are security-sensitive.",
+                "Publication rules may depend on external examination boards.",
+            ),
+            (
+                "College ERP",
+                "Administrative departments",
+                "Coordinate enrolment, fees and departmental workflows",
+                "Which department owns the shared student record?",
+                ("Shared student record", "Fee status", "Departmental hand-offs"),
+                "Does not replace payroll or statutory finance systems.",
+                "Integration and ownership boundaries dominate scope.",
+                "Departmental processes may conflict before software is chosen.",
+            ),
+        ),
     ),
-    (
-        "Attendance tracking",
-        "Lecturers and class coordinators",
-        "Capture attendance per class and review exceptions",
-        "Who may correct an attendance entry?",
+    "ecommerce": (
+        ("shop", "store", "ecommerce", "e-commerce", "checkout", "cart", "order", "product", "retail"),
+        (
+            (
+                "Storefront and catalogue",
+                "Shoppers",
+                "Browse products, search the catalogue and compare variants",
+                "Which catalogue attributes must shoppers filter on?",
+                ("Product detail", "Search and filters", "Variant selection"),
+                "Does not include checkout or payment.",
+                "Catalogue shape drives search, media and caching decisions.",
+                "Merchandising rules may not be documented anywhere yet.",
+            ),
+            (
+                "Checkout and payments",
+                "Shoppers and finance staff",
+                "Take an order through payment and confirmation",
+                "Which payment methods and failure paths must the first release support?",
+                ("Cart validation", "Payment attempt", "Failure recovery"),
+                "Does not include subscription billing unless stated.",
+                "Payment provider contracts, idempotency and reconciliation matter more than UI.",
+                "Tax and refund rules are often decided after launch.",
+            ),
+            (
+                "Order management and fulfilment",
+                "Operations team",
+                "Track orders through packing, dispatch and delivery",
+                "Who may cancel or amend an order after payment?",
+                ("Order states", "Exception handling", "Dispatch records"),
+                "Does not include warehouse robotics or carrier integration by default.",
+                "State transitions and audit history are the core model.",
+                "Carrier processes may impose statuses the product cannot change.",
+            ),
+            (
+                "Customer accounts and loyalty",
+                "Returning customers",
+                "Manage addresses, order history and loyalty benefits",
+                "Should guest checkout coexist with accounts?",
+                ("Profile and addresses", "Order history", "Loyalty balance"),
+                "Does not include a general-purpose CRM.",
+                "Identity, consent and data retention are the sensitive parts.",
+                "Loyalty economics may not be agreed before build.",
+            ),
+            (
+                "Marketplace and multi-vendor",
+                "Sellers and platform operators",
+                "Let independent sellers list and fulfil their own stock",
+                "Who settles disputes and pays sellers?",
+                ("Seller onboarding", "Split orders", "Payout records"),
+                "Does not include a full accounting suite.",
+                "Ownership, commission and payout timing dominate the architecture.",
+                "Commercial terms may be unresolved; this direction is usually premature.",
+            ),
+        ),
     ),
-    (
-        "Learning management",
-        "Teachers and learners",
-        "Publish course material and track submissions",
-        "What types of assignments must the first release support?",
+    "healthcare": (
+        ("health", "clinic", "patient", "medical", "doctor", "hospital", "appointment", "prescription"),
+        (
+            (
+                "Appointment scheduling",
+                "Patients and clinic staff",
+                "Book, reschedule and cancel appointments",
+                "Who may override a clinician's availability?",
+                ("Availability rules", "Reminders", "Cancellation policy"),
+                "Does not include clinical record keeping.",
+                "Time zones, no-show policy and reminder delivery are the difficult edges.",
+                "Clinical scheduling rules may differ per practitioner.",
+            ),
+            (
+                "Patient records",
+                "Clinicians and records staff",
+                "Maintain a reviewable patient history",
+                "Which record events require an approval trail?",
+                ("Visit notes", "Correction history", "Access audit"),
+                "Does not include diagnostic decision support.",
+                "Consent, access logging and retention are non-negotiable.",
+                "Regulatory obligations depend on jurisdiction and are not assumed.",
+            ),
+            (
+                "Billing and insurance",
+                "Finance and front-desk staff",
+                "Prepare claims and record settlement",
+                "Which payer rules must be validated before submission?",
+                ("Charge capture", "Claim status", "Settlement record"),
+                "Does not include payroll or general ledger.",
+                "External payer formats and rejection handling dominate.",
+                "Payer contracts are external constraints, not product choices.",
+            ),
+            (
+                "Telehealth",
+                "Patients and remote clinicians",
+                "Conduct a remote consultation with a recorded outcome",
+                "What must happen when the connection fails mid-consultation?",
+                ("Session join", "Consent capture", "Consultation summary"),
+                "Does not include asynchronous diagnosis or prescribing automation.",
+                "Media handling, consent and failure recovery are the core risks.",
+                "Device and bandwidth assumptions need evidence.",
+            ),
+            (
+                "Pharmacy and prescriptions",
+                "Pharmacists and prescribers",
+                "Track prescriptions from issue to dispensing",
+                "Who may substitute or cancel a prescribed item?",
+                ("Prescription queue", "Dispense record", "Substitution approval"),
+                "Does not include inventory purchasing by default.",
+                "Drug identity, authority and audit are the safety-critical parts.",
+                "Local dispensing rules may prohibit otherwise reasonable features.",
+            ),
+        ),
     ),
-    (
-        "Examination management",
-        "Examination office",
-        "Schedule assessments and release results",
-        "Who must approve results before publication?",
+    "security": (
+        (
+            "security",
+            "cybersecurity",
+            "cyber",
+            "threat",
+            "vulnerability",
+            "incident",
+            "malware",
+            "monitoring",
+            "soc",
+        ),
+        (
+            (
+                "Monitoring and anomaly detection",
+                "Security analysts and small-business operators",
+                "Collect signals, surface suspicious activity and route alerts",
+                "Which data sources and alert recipients exist on day one?",
+                ("Event intake", "Alert triage", "Recipient routing"),
+                "Does not include automated containment or offensive tooling.",
+                "Signal volume, false positives and retention shape the design.",
+                "Available log sources may be narrower than assumed.",
+            ),
+            (
+                "Vulnerability management",
+                "IT and security teams",
+                "Track findings from discovery through remediation",
+                "Who owns remediation and what counts as accepted risk?",
+                ("Asset inventory", "Finding lifecycle", "Remediation evidence"),
+                "Does not include exploit development or penetration testing.",
+                "Asset identity and scanner import formats are the hard parts.",
+                "Ownership data often does not exist yet.",
+            ),
+            (
+                "Automated security assessment",
+                "Security engineers",
+                "Run approved checks and produce reviewable results",
+                "Which targets may be assessed automatically, and with whose consent?",
+                ("Check catalogue", "Consent record", "Result review"),
+                "Does not include unattended scanning of third-party systems.",
+                "Authorization and rate limits are safety requirements, not features.",
+                "Legal authorization must precede any active check.",
+            ),
+            (
+                "Security awareness and training",
+                "All staff and compliance owners",
+                "Deliver short training and track completion",
+                "Which behaviours must be demonstrated, not just acknowledged?",
+                ("Training modules", "Phishing simulation results", "Completion record"),
+                "Does not include employee surveillance.",
+                "Content freshness and privacy of results are the main concerns.",
+                "Completion is not evidence of behaviour change.",
+            ),
+            (
+                "Incident response assistance",
+                "On-call responders",
+                "Guide an incident from detection through review",
+                "Which decisions require a named incident commander?",
+                ("Incident timeline", "Decision log", "Post-incident review"),
+                "Does not include forensic acquisition tooling.",
+                "Time-stamped evidence and role authority dominate the model.",
+                "Response playbooks may not exist or may be outdated.",
+            ),
+        ),
     ),
-    (
-        "College ERP",
-        "Administrative departments",
-        "Coordinate enrolment, fees and departmental workflows",
-        "Which department owns the shared student record?",
+    "analytics": (
+        ("analytics", "dashboard", "report", "data", "metric", "insight", "bi", "warehouse"),
+        (
+            (
+                "Dashboards and reporting",
+                "Managers and analysts",
+                "Answer recurring questions from governed data",
+                "Which decision must each dashboard change?",
+                ("Metric definitions", "Filters and drill-down", "Scheduled export"),
+                "Does not include a general-purpose visualisation builder.",
+                "Metric definitions and freshness are the real design work.",
+                "The organisation may not agree on definitions yet.",
+            ),
+            (
+                "Data pipelines",
+                "Data engineers",
+                "Move and transform data on a reliable schedule",
+                "Which source is authoritative when systems disagree?",
+                ("Source contracts", "Run history", "Failure replay"),
+                "Does not include real-time streaming unless stated.",
+                "Idempotency, schema drift and backfills dominate.",
+                "Source ownership may be unclear.",
+            ),
+            (
+                "Data quality",
+                "Data owners and analysts",
+                "Detect, explain and track data defects",
+                "Who is accountable for each quality rule?",
+                ("Rule catalogue", "Defect queue", "Quality trend"),
+                "Does not include automatic correction of business data.",
+                "Rule ownership and false-positive handling are the hard parts.",
+                "Quality thresholds need evidence, not guesses.",
+            ),
+            (
+                "Embedded analytics",
+                "Customers of another product",
+                "Expose permitted metrics inside a host application",
+                "How is one customer prevented from seeing another's data?",
+                ("Tenant scoping", "Embedded views", "Usage limits"),
+                "Does not include a public data marketplace.",
+                "Row-level isolation and caching are security-critical.",
+                "Host application constraints may limit embedding.",
+            ),
+            (
+                "Experimentation",
+                "Product teams",
+                "Compare variants against a stated outcome",
+                "What is the smallest effect the team must be able to detect?",
+                ("Assignment", "Exposure log", "Result review"),
+                "Does not include automated decision-making from results.",
+                "Randomisation, sample size and stopping rules are the core.",
+                "Traffic volume may make the desired result unmeasurable.",
+            ),
+        ),
     ),
-]
-GENERAL = [
-    (
-        "Self-service portal",
-        "End users",
-        "Submit requests and see their status",
-        "Which task should users complete without staff assistance?",
+    "ai": (
+        ("ai", "artificial intelligence", "llm", "model", "assistant", "chatbot", "agent", "prompt"),
+        (
+            (
+                "Grounded assistant",
+                "End users",
+                "Answer questions from approved project knowledge with citations",
+                "Which questions must never be answered without a source?",
+                ("Retrieval", "Citations", "Abstention"),
+                "Does not include autonomous actions on external systems.",
+                "Evaluation and abstention matter more than prompt wording.",
+                "The available corpus may not support the intended questions.",
+            ),
+            (
+                "Retrieval and search",
+                "Knowledge workers",
+                "Find relevant passages across ingested documents",
+                "Which languages and document types must the first release cover?",
+                ("Indexing", "Ranked results", "Passage preview"),
+                "Does not include generative summarisation by default.",
+                "Chunking, permissions and ranking quality dominate.",
+                "Document quality and duplication are unknown.",
+            ),
+            (
+                "Workflow automation",
+                "Operations staff",
+                "Route work through a bounded, auditable sequence",
+                "Which step must always require a human decision?",
+                ("Trigger rules", "Human approval", "Failure queue"),
+                "Does not include unbounded agents choosing their own goals.",
+                "Idempotency, retries and audit are the core.",
+                "Exception volume may exceed the team's capacity.",
+            ),
+            (
+                "Evaluation and quality",
+                "ML engineers and product owners",
+                "Measure whether a model meets stated product criteria",
+                "What is the cost of a false positive versus a false negative?",
+                ("Test sets", "Scored runs", "Regression report"),
+                "Does not include model training infrastructure.",
+                "Dataset provenance and leakage are the main risks.",
+                "Independent labelled data may not exist.",
+            ),
+            (
+                "Model operations",
+                "Platform engineers",
+                "Track model versions, deployments and rollback",
+                "Which metric forces an automatic rollback?",
+                ("Version registry", "Deployment record", "Rollback"),
+                "Does not include GPU provisioning.",
+                "Reproducibility and change control dominate.",
+                "Provider limits may constrain rollback speed.",
+            ),
+        ),
     ),
-    (
-        "Operations workspace",
-        "Staff and supervisors",
-        "Assign work, handle exceptions and track completion",
-        "Who owns a request at each stage?",
+    "games": (
+        ("game", "multiplayer", "player", "match", "level", "arcade", "esports", "quest"),
+        (
+            (
+                "Real-time multiplayer",
+                "Players",
+                "Synchronise a shared match with fair outcomes",
+                "What happens when a player disconnects mid-match?",
+                ("Match state", "Reconnect", "Anti-cheat signals"),
+                "Does not include tournament operations.",
+                "Latency, authority and reconciliation dominate the design.",
+                "Target network conditions need measurement.",
+            ),
+            (
+                "Progression and achievements",
+                "Players",
+                "Track advancement and reward milestones",
+                "Which progress must survive a balance change?",
+                ("Progress ledger", "Reward rules", "Historical record"),
+                "Does not include a real-money economy.",
+                "Idempotent reward granting and migration are the hard parts.",
+                "Designers may change rules after players have progress.",
+            ),
+            (
+                "Matchmaking",
+                "Players",
+                "Group players into acceptable matches quickly",
+                "Which trade-off is worse: a slow match or an unfair one?",
+                ("Queue rules", "Skill estimate", "Group handling"),
+                "Does not include tournament seeding.",
+                "Population size determines whether the goal is achievable.",
+                "Concurrent population is unknown before launch.",
+            ),
+            (
+                "Content tools",
+                "Designers and moderators",
+                "Author and publish game content safely",
+                "Who may publish content without a second review?",
+                ("Content drafts", "Review gate", "Rollback"),
+                "Does not include a public mod marketplace.",
+                "Validation and rollback matter more than authoring speed.",
+                "Content formats may be tightly coupled to the client.",
+            ),
+            (
+                "Player economy",
+                "Players and economy designers",
+                "Track currencies, trades and sinks",
+                "Which transactions must be reversible, and by whom?",
+                ("Wallet", "Trade record", "Sink reporting"),
+                "Does not include regulated financial services.",
+                "Double-spend prevention and audit dominate.",
+                "Economic balance is an ongoing design problem, not a launch task.",
+            ),
+        ),
     ),
-    (
-        "Reporting workspace",
-        "Decision makers",
-        "Compare outcomes and investigate exceptions",
-        "Which decision should the first report support?",
+    "finance": (
+        ("finance", "expense", "invoice", "accounting", "budget", "payment", "tax", "reconcil"),
+        (
+            (
+                "Expense tracking",
+                "Employees and finance staff",
+                "Capture expenses and route them for approval",
+                "Which expenses may be claimed without a receipt?",
+                ("Capture", "Approval policy", "Reimbursement status"),
+                "Does not include payroll.",
+                "Policy variation and attachment handling are the hard parts.",
+                "Reimbursement rules may differ by country.",
+            ),
+            (
+                "Invoicing",
+                "Small-business owners",
+                "Issue invoices and track payment status",
+                "Which tax rules must the first release calculate?",
+                ("Invoice draft", "Send record", "Payment status"),
+                "Does not include full statutory accounting.",
+                "Numbering, tax and correction rules dominate.",
+                "Tax obligations need local confirmation.",
+            ),
+            (
+                "Reconciliation",
+                "Finance staff",
+                "Match bank movements to expected records",
+                "What tolerance counts as a match?",
+                ("Import", "Suggested match", "Exception queue"),
+                "Does not include automatic payment initiation.",
+                "Matching heuristics and auditability are the core.",
+                "Statement formats vary by bank.",
+            ),
+            (
+                "Budgeting",
+                "Department owners",
+                "Plan and compare spend against an approved budget",
+                "Who may move budget between categories?",
+                ("Budget versions", "Commitment tracking", "Variance view"),
+                "Does not include forecasting guarantees.",
+                "Versioning and approval authority dominate.",
+                "Historical data may be incomplete.",
+            ),
+            (
+                "Reporting and compliance",
+                "Finance and audit",
+                "Produce reviewable statements and evidence",
+                "Which report must reconcile to an external system?",
+                ("Statement view", "Evidence pack", "Audit trail"),
+                "Does not certify regulatory compliance.",
+                "Traceability from figure to transaction is the core.",
+                "Reporting obligations need professional review.",
+            ),
+        ),
     ),
-]
+    "logistics": (
+        ("logistics", "inventory", "warehouse", "shipment", "supplier", "stock", "delivery", "fleet"),
+        (
+            (
+                "Inventory control",
+                "Warehouse staff",
+                "Track stock on hand and explain adjustments",
+                "Which movements require a second approval?",
+                ("Stock ledger", "Adjustment reason", "Reorder point"),
+                "Does not include automated purchasing.",
+                "Ledger integrity and unit conversions dominate.",
+                "Existing counts may be unreliable.",
+            ),
+            (
+                "Shipment tracking",
+                "Operations and customers",
+                "Follow a shipment through hand-offs",
+                "Which carrier events are authoritative?",
+                ("Shipment state", "Carrier events", "Exception alerts"),
+                "Does not include route optimisation.",
+                "External event formats and reconciliation are the hard parts.",
+                "Carrier APIs may be unreliable or unavailable.",
+            ),
+            (
+                "Warehouse operations",
+                "Pick and pack teams",
+                "Guide receiving, picking and dispatch",
+                "Which step blocks dispatch when evidence is missing?",
+                ("Receiving", "Pick list", "Dispatch check"),
+                "Does not include robotics control.",
+                "Barcode identity and offline operation matter.",
+                "Physical layout constraints may dominate the design.",
+            ),
+            (
+                "Route planning",
+                "Dispatchers",
+                "Sequence deliveries under stated constraints",
+                "Which constraint is allowed to break first?",
+                ("Stops", "Capacity limits", "Plan comparison"),
+                "Does not guarantee optimal routes.",
+                "Travel-time evidence and constraint priority dominate.",
+                "Traffic and access data may not be available.",
+            ),
+            (
+                "Supplier management",
+                "Procurement",
+                "Track supplier commitments and performance",
+                "Which performance measure changes a supplier decision?",
+                ("Supplier record", "Commitment history", "Review scorecard"),
+                "Does not include contract authoring.",
+                "Identity and evidence of delivery are the hard parts.",
+                "Supplier data may live in email only.",
+            ),
+        ),
+    ),
+    "general": (
+        (),
+        (
+            (
+                "Self-service portal",
+                "End users",
+                "Submit requests and see their status",
+                "Which task should users complete without staff assistance?",
+                ("Request form", "Status view", "Notification"),
+                "Does not include staff back-office processing.",
+                "Identity and status transitions are the core model.",
+                "The highest-volume request type is unknown.",
+            ),
+            (
+                "Operations workspace",
+                "Staff and supervisors",
+                "Assign work, handle exceptions and track completion",
+                "Who owns a request at each stage?",
+                ("Work queue", "Assignment", "Exception log"),
+                "Does not include customer-facing self-service.",
+                "Ownership and escalation rules dominate.",
+                "Current hand-offs may be informal.",
+            ),
+            (
+                "Reporting workspace",
+                "Decision makers",
+                "Compare outcomes and investigate exceptions",
+                "Which decision should the first report support?",
+                ("Metric view", "Filters", "Export"),
+                "Does not include predictive forecasting.",
+                "Definitions and data freshness are the hard parts.",
+                "Source data may not support the intended comparison.",
+            ),
+            (
+                "Integration hub",
+                "Technical staff",
+                "Exchange data with named external systems",
+                "Which system is authoritative for each field?",
+                ("Connection registry", "Sync log", "Failure replay"),
+                "Does not include open-ended third-party connectors.",
+                "Ownership, retries and schema drift dominate.",
+                "External API limits may not be documented.",
+            ),
+            (
+                "Automation platform",
+                "Operations and technical staff",
+                "Replace a repeated manual step with a reviewable rule",
+                "Which exceptions must still reach a person?",
+                ("Trigger", "Rule", "Exception queue"),
+                "Does not include unbounded autonomous decisions.",
+                "Idempotency and audit are the core.",
+                "The manual process may vary between teams.",
+            ),
+        ),
+    ),
+}
+
+DOMAIN_TERMS = {name: terms for name, (terms, _directions) in PROFILES.items() if terms}
+
+
+def _score(text: str) -> tuple[str, list[str]]:
+    lowered = text.lower()
+    scored = []
+    for name, terms in DOMAIN_TERMS.items():
+        hits = [term for term in terms if re.search(rf"\b{re.escape(term)}\b", lowered)]
+        if hits:
+            scored.append((len(hits), name, hits))
+    if not scored:
+        return "general", []
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return scored[0][1], scored[0][2]
 
 
 def interpretations(project):
-    text = project["source"]
-    educational = re.search(
-        r"\b(college|school|university|campus|student)\b", text, re.I
+    text = (project.get("source") or "").strip()
+    domain, signals = _score(text)
+    directions = PROFILES[domain][1]
+    matched = (
+        "Matched terms: " + ", ".join(signals[:4]) + "."
+        if signals
+        else "No domain terms matched; showing neutral directions."
     )
-    candidates = EDUCATION if educational else GENERAL
     return [
-        dict(
-            title=title,
-            audience=users,
-            description=scope,
-            question=q,
-            assumption=f"The first release primarily serves {users.lower()}.",
-            evidence=text[:360],
-            method="Offline discovery guide",
-        )
-        for title, users, scope, q in candidates
+        {
+            "title": title,
+            "audience": users,
+            "description": scope,
+            "question": question,
+            "features": list(features),
+            "scope_boundaries": boundaries,
+            "technical_implications": technical,
+            "uncertainty": uncertainty,
+            "assumption": f"The first release primarily serves {users.lower()}.",
+            "basis": matched,
+            "domain": domain,
+            "evidence": text[:360],
+            "method": "Deterministic domain guide; provider-assisted discovery is separate.",
+        }
+        for title, users, scope, question, features, boundaries, technical, uncertainty in directions
     ]

@@ -214,7 +214,9 @@ def test_critical_chain_follows_the_binding_constraint():
     result = delivery.scenario(model, estimates, rows)
     assert result["critical_path"] == ["a", "b"]
     assert result["duration_days"] == 3
-    assert result["schedule"]["a"]["slack_days"] == 1
+    # Total float, not project finish minus task finish: A ends on day 2 but blocks B,
+    # so it has none.
+    assert result["schedule"]["a"]["slack_days"] == 0
     assert result["schedule"]["b"]["slack_days"] == 0
     assert result["schedule"]["a"]["critical"] is True
     assert "backward pass" in result["method"]

@@ -240,7 +240,32 @@ def get_extraction(conn: sqlite3.Connection, extraction_id: str) -> dict | None:
 
 
 def current_extraction(conn: sqlite3.Connection, version_id: str) -> dict | None:
-    """The newest extraction for a version. Retries append a new row; old ones stay readable."""
+    """The preferred usable extraction for a version.
+
+    Retries append a new extraction instead of replacing history. A failed retry must not hide
+    the last usable text or invalidate citations, so a successful attempt is preferred; if no
+    attempt ever succeeded, the latest failure is returned so the error stays visible.
+    """
+    row = _row(
+        conn.execute(
+            "SELECT * FROM source_extractions WHERE version=? AND status<>'failed'"
+            " ORDER BY created DESC, rowid DESC LIMIT 1",
+            (version_id,),
+        ).fetchone()
+    )
+    if row is None:
+        row = _row(
+            conn.execute(
+                "SELECT * FROM source_extractions WHERE version=?"
+                " ORDER BY created DESC, rowid DESC LIMIT 1",
+                (version_id,),
+            ).fetchone()
+        )
+    return _decode_extraction(row)
+
+
+def latest_extraction(conn: sqlite3.Connection, version_id: str) -> dict | None:
+    """The most recent attempt, successful or not, for diagnostics and history."""
     row = _row(
         conn.execute(
             "SELECT * FROM source_extractions WHERE version=? ORDER BY created DESC, rowid DESC"
@@ -251,6 +276,17 @@ def current_extraction(conn: sqlite3.Connection, version_id: str) -> dict | None
     return _decode_extraction(row)
 
 
+def extractions_for(conn: sqlite3.Connection, version_id: str) -> list[dict]:
+    return [
+        _decode_extraction(dict(row))
+        for row in conn.execute(
+            "SELECT * FROM source_extractions WHERE version=?"
+            " ORDER BY created DESC, rowid DESC",
+            (version_id,),
+        )
+    ]
+
+
 def _decode_extraction(row: dict | None) -> dict | None:
     if row is None:
         return None
@@ -259,9 +295,7 @@ def _decode_extraction(row: dict | None) -> dict | None:
     return row
 
 
-def delete_extractions(conn: sqlite3.Connection, version_id: str) -> None:
-    """Used by retry so a version never shows two live extraction histories at once."""
-    conn.execute("DELETE FROM source_extractions WHERE version=?", (version_id,))
+
 
 
 # ------------------------------------------------------------------ segments

@@ -1384,20 +1384,28 @@ function Refine({
             disabled={!proposal.changed}
             onClick={() =>
               run(async () => {
-                await request("/api/projects/" + p.token + "/" + key, "PUT", {
-                  answer: proposal.proposed,
-                  origin: "Human approval",
-                  revision: p.revision,
-                });
-                setApplied("Applied. The requirement needs review again.");
+                await request(
+                  base + "/requirements/" + key + "/refinements/apply",
+                  "POST",
+                  {
+                    text: proposal.proposed,
+                    changes: proposal.changes,
+                    revision: p.revision,
+                  },
+                );
+                setApplied(
+                  "Saved as an unapproved revision. It still needs review and approval.",
+                );
                 setProposal(null);
                 onChanged?.();
               })
             }
           >
-            Apply this wording
+            Save as unapproved revision
           </button>
-          <small>Nothing is applied until you press this button.</small>
+          <small>
+            Saving creates an unapproved revision and keeps the previous approved wording.
+          </small>
         </>
       )}
       {applied && <p role="status">{applied}</p>}

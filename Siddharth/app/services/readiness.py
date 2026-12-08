@@ -8,6 +8,7 @@ It is not a model output, and it never hides a blocker behind an average: any fa
 from __future__ import annotations
 
 RISK_HIGH = 15  # likelihood x impact on a 1-5 scale
+RISK_CLOSED = {"accepted", "mitigated", "closed", "resolved"}
 
 # (id, label, weight, blocking, action)
 FACTORS: tuple[tuple[str, str, int, bool, str], ...] = (
@@ -18,6 +19,7 @@ FACTORS: tuple[tuple[str, str, int, bool, str], ...] = (
     ("stale_documents", "Technical documents current", 3, False, "Regenerate the documents whose inputs changed."),
     ("unapproved_artifacts", "Technical documents approved", 2, False, "Review the draft technical documents."),
     ("high_risks", "High risks mitigated", 3, True, "Assign an owner and a mitigation to each high risk."),
+    ("unresolved_contradictions", "Contradictions resolved", 5, True, "Resolve or dismiss each contradictory finding."),
     ("open_change_requests", "Change requests decided", 2, False, "Approve, reject or withdraw the open change requests."),
     ("unverified_assumptions", "Assumptions confirmed", 2, False, "Confirm or reject the recorded assumptions."),
 )
@@ -29,6 +31,9 @@ def _count_risks(items: list[dict]) -> tuple[int, list[str]]:
         if item.get("kind") != "Risk":
             continue
         body = item.get("body") or {}
+        state = str(body.get("risk_status") or "").lower()
+        if state in RISK_CLOSED:
+            continue
         score = body.get("score")
         if isinstance(score, (int, float)) and score >= RISK_HIGH:
             high += 1
@@ -62,6 +67,13 @@ def assess(item: dict, items: list[dict], coverage: dict) -> dict:
         if entry.get("kind") == "Assumption" and entry.get("state") == "Proposed"
     ]
     high_risks, risk_names = _count_risks(items)
+    contradictions = [
+        entry
+        for entry in items
+        if entry.get("kind") == "Comparison"
+        and (entry.get("body") or {}).get("relation") == "contradictory"
+        and entry.get("status") not in ("resolved", "dismissed")
+    ]
 
     counts = {
         "critical_unresolved": len(critical),
@@ -71,6 +83,7 @@ def assess(item: dict, items: list[dict], coverage: dict) -> dict:
         "stale_documents": len(stale),
         "unapproved_artifacts": len(draft),
         "high_risks": high_risks,
+        "unresolved_contradictions": len(contradictions),
         "open_change_requests": len(changes),
         "unverified_assumptions": len(assumptions),
     }

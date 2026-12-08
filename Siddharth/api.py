@@ -1,5 +1,11 @@
+import json
+
+import os
+
 from Rojin import intelligence as intel
 from Siddharth import store
+from Siddharth.app.repositories import workspace as repo
+from Siddharth.app.services import refinement
 from collections import deque
 from pathlib import Path
 from secrets import token_urlsafe
@@ -123,6 +129,30 @@ def workspace(item):
     )
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    path = request.url.path
+    if path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    if not path.startswith(("/api/", "/docs", "/openapi.json", "/redoc")):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        )
+    if os.getenv("BRIEFREADY_HTTPS") == "1":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
 @app.get("/api/projects/{token}")
 async def reopen(token: str):
     return workspace(session(token))
@@ -185,8 +215,38 @@ def topic(item, key):
     return row
 
 
+def settle_refinement(token, key, answer):
+    """Close the submitted revision whose wording was just approved, if one exists."""
+    with store.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        found = c.execute(
+            "SELECT * FROM work_items WHERE project=? AND kind='Requirement revision'"
+            " AND status='submitted' AND json_extract(body,'$.requirement')=?"
+            " AND json_extract(body,'$.proposed')=? ORDER BY at DESC LIMIT 1",
+            (token, key, answer),
+        ).fetchone()
+        if not found:
+            return
+        data = json.loads(found["body"])
+        data["review"] = {
+            "version": found["version"],
+            "rationale": "Requirement approved after refinement review.",
+            "actor": identity.actor.get(),
+        }
+        repo.write(
+            c,
+            token,
+            "Requirement revision",
+            data,
+            key=found["id"],
+            status="approved",
+            expected=found["version"],
+        )
+
+
 @app.put("/api/projects/{token}/{key}")
-async def approve(token: str, key: str, body: Decision):
+async def approve(token: str, key: str, body: Decision, request: Request):
+    identity.require(request.state.role, "requirement.approve")
     item = session(token)
     row = topic(item, key)
     if body.revision is not None and body.revision != item["revision"]:
@@ -194,6 +254,14 @@ async def approve(token: str, key: str, body: Decision):
     answer = body.answer.strip()
     if not answer or (key == "accounts" and answer not in row["choices"]):
         raise HTTPException(422, "Choose an applicable answer.")
+    markers = refinement.unresolved(answer)
+    if markers:
+        raise HTTPException(
+            422,
+            "Resolve the bracketed placeholders before approval: "
+            + ", ".join(markers)
+            + ".",
+        )
     previous = row["answer"]
     row["decisionOrigin"] = (
         "Approved AI suggestion" if body.origin == "AI suggestion" else "Human approval"
@@ -208,6 +276,10 @@ async def approve(token: str, key: str, body: Decision):
     if row["phase"] == "Unscheduled":
         row["phase"] = "Initial release"
     store.save(item, "Approved " + row["title"], previous, answer)
+    settle_refinement(token, key, answer)
+    with store.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        repo.notify_stale(c, token)
     return workspace(item)
 
 

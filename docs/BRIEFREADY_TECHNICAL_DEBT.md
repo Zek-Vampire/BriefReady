@@ -451,3 +451,28 @@ unchanged: no threshold was tuned, no model was added, no benchmark was run.
 
 None of these is a regression of a previously working capability; TD-21 and TD-22 are the measured
 limits of the lexical approach, and TD-23 is a process gap rather than a code defect.
+
+---
+
+## Phase 5.5 update (2026-12-08)
+
+Resolved or reduced: the legacy approval bypass, refinement confirmation mismatch, extraction
+history deletion, scheduling `KeyError`, incorrect float formula, nested-thread bypass, readiness
+blind spot for contradictions, generic test scenarios, numbered-API contracts and unresolved
+citation acceptance. Security headers and a single-process sign-in throttle were added.
+
+Still open, in priority order:
+
+1. **Semantic relation model (blocked):** lexical equivalence recall is 0.20; no model download is
+   authorized. Keep the feature advisory.
+2. **Independent evaluation:** the 24-pair corpus was authored with the feature.
+3. **Planning depth:** single-parent dependencies, no calendars, no resource leveling; the
+   "critical chain" label excludes Goldratt buffering.
+4. **Specification depth:** architecture/data model/ADR text remains generic; no section editing.
+5. **Validation:** 3 of 54 journey steps; no WCAG audit; no API or browser latency benchmark.
+6. **Security:** no explicit CSRF token, password reset, email verification, account recovery or
+   distributed throttling.
+7. **Frontend structure:** `Workbench.tsx` remains a single large component with substantial `any`
+   usage.
+8. **Notification scan:** stale evaluation now scans all artifacts on approval/source operations,
+   but there is no incremental index; cost grows with artifact count.

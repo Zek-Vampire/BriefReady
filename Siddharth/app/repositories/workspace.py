@@ -88,9 +88,6 @@ def stale(c, p, item):
     return json.dumps(old, sort_keys=True) != json.dumps(new, sort_keys=True)
 
 
-STALE_SCAN_LIMIT = 200
-
-
 def notify_stale(c, p):
     """Record one unread notice per technical document that its inputs have invalidated.
 
@@ -100,9 +97,11 @@ def notify_stale(c, p):
     state of the project, not an accusation aimed at one person.
     """
     affected = []
+    # Every artifact is scanned. A fixed cap silently stopped notifying projects past its
+    # limit, which is worse than a slower revision.
     for row in c.execute(
-        "SELECT * FROM work_items WHERE project=? AND kind='Artifact' ORDER BY id LIMIT ?",
-        (p, STALE_SCAN_LIMIT),
+        "SELECT * FROM work_items WHERE project=? AND kind='Artifact' ORDER BY id",
+        (p,),
     ):
         item = unpack(row)
         if stale(c, p, item):

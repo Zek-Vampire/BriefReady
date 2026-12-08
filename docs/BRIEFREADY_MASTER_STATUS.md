@@ -150,3 +150,30 @@ No phase is marked complete on the strength of a placeholder.
    CSRF token, encrypted off-machine backups.
 5. **Unblock live AI verification** with `GROQ_API_KEY`; run `Anushree/groq_live_check.py` and record
    latency and schema validity.
+
+---
+
+## 7. Phase 5.5 correction pass (2026-12-08)
+
+A correctness and hardening pass followed the phase completion work. It is recorded in
+`PHASE_5_5_FINAL_REPORT.md`; the overall result is **partial**, not complete.
+
+- Four critical defects were fixed and regression-tested: refinement no longer confirms a
+  requirement, approval policy is consistent across legacy and Workbench routes, extraction retry
+  preserves cited history, and excluded prerequisites no longer crash the scheduler.
+- True CPM total float replaced finish-minus-task-finish slack; external prerequisites are explicit
+  and can make a scenario provisional or blocked.
+- Nested replies respect a resolved ancestor; stale-artifact scanning is no longer capped at 200.
+- Readiness now blocks on unresolved contradictions and ignores accepted/mitigated risks.
+- Test scenarios, OpenAPI contracts, citation resolution and the offline discovery fallback were
+  materially improved.
+- Security headers and a five-failure sign-in throttle were added.
+
+Verified state: **305 backend tests pass**, the production build passes, three Chrome journeys
+pass, and the protected database is byte-identical (`7e2cb7b7…572b9`, `user_version` 1,
+`RESULT OK`). No Git command was executed.
+
+Still open: semantic cross-source intelligence (lexical, accuracy 0.583), independent evaluation,
+working calendars and many-to-many dependencies, section-level document editing, unified
+conversational discovery, meeting intelligence, 51 of 54 browser steps, a WCAG audit, CSRF tokens,
+password reset and email verification. CI has never run because this workspace has no Git baseline.

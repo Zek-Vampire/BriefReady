@@ -35,6 +35,40 @@ def validate_writer(conn):
 
 COOKIE = "br_session"
 
+# Canonical capability policy. The route middleware is deliberately coarse (it cannot know what
+# a body means), so every handler that changes approval state asks this table. Adding an alias
+# route later cannot grant a weaker rule by accident.
+CAPABILITIES: dict[str, frozenset[str]] = {
+    "project.read": frozenset({"Owner", "Editor", "Reviewer", "Viewer"}),
+    "project.update": frozenset({"Owner", "Editor"}),
+    "requirement.create": frozenset({"Owner", "Editor"}),
+    "requirement.edit": frozenset({"Owner", "Editor"}),
+    "requirement.submit": frozenset({"Owner", "Editor", "Reviewer"}),
+    "requirement.approve": frozenset({"Owner", "Reviewer"}),
+    "requirement.reject": frozenset({"Owner", "Reviewer"}),
+    "finding.review": frozenset({"Owner", "Reviewer"}),
+    "source.upload": frozenset({"Owner", "Editor"}),
+    "source.archive": frozenset({"Owner", "Editor"}),
+    "artifact.create": frozenset({"Owner", "Editor"}),
+    "artifact.edit": frozenset({"Owner", "Editor"}),
+    "artifact.approve": frozenset({"Owner", "Reviewer"}),
+    "comment.create": frozenset({"Owner", "Editor", "Reviewer"}),
+    "comment.resolve": frozenset({"Owner", "Editor", "Reviewer"}),
+    "membership.manage": frozenset({"Owner"}),
+    "audit.read": frozenset({"Owner", "Editor", "Reviewer", "Viewer"}),
+}
+
+
+def can(role: str | None, capability: str) -> bool:
+    return role in CAPABILITIES.get(capability, frozenset())
+
+
+def require(role: str | None, capability: str) -> None:
+    if not can(role, capability):
+        raise HTTPException(
+            403, "This action requires " + capability.replace(".", " ") + "."
+        )
+
 
 def stamp():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
@@ -130,7 +164,9 @@ async def authorize(request: Request):
                         )
                     if role == "Viewer" and not route.endswith(("/read", "/evidence")):
                         raise HTTPException(403, "Read-only membership.")
-                    if role == "Reviewer" and not any(
+                    # Reviewers may reach the legacy approval route; the handler enforces
+                    # requirement.approve, which still denies an Editor reaching it.
+                    reviewer_route = any(
                         route.endswith(end)
                         for end in (
                             "/comments",
@@ -139,7 +175,8 @@ async def authorize(request: Request):
                             "/change-requests",
                             "/evidence",
                         )
-                    ):
+                    ) or (route == "/api/projects/{token}/{key}" and method == "PUT")
+                    if role == "Reviewer" and not reviewer_route:
                         raise HTTPException(403, "Editing requires an editor or owner.")
     reset = actor.set(uid)
     context = None
@@ -161,6 +198,16 @@ async def authorize(request: Request):
 class Credentials(BaseModel):
     handle: str = Field(pattern=r"^[a-zA-Z0-9_.-]{3,48}$")
     password: SecretStr = Field(min_length=12, max_length=128)
+
+
+FAILED_SIGNINS: dict[str, list[float]] = {}
+SIGNIN_WINDOW = 900
+SIGNIN_LIMIT = 5
+
+
+def _signin_key(request, handle):
+    host = request.client.host if request.client else "local"
+    return host + "|" + handle.lower()
 
 
 def login(conn, user, response):
@@ -204,7 +251,12 @@ def signup(body: Credentials, response: Response):
 
 
 @router.post("/signin")
-def signin(body: Credentials, response: Response):
+def signin(body: Credentials, response: Response, request: Request):
+    key = _signin_key(request, body.handle)
+    now = time.time()
+    recent = [stamp for stamp in FAILED_SIGNINS.get(key, []) if stamp > now - SIGNIN_WINDOW]
+    if len(recent) >= SIGNIN_LIMIT:
+        raise HTTPException(429, "Too many failed sign-ins. Try again later.")
     with db() as c:
         row = c.execute(
             "SELECT * FROM users WHERE handle=?", (body.handle.lower(),)
@@ -219,7 +271,10 @@ def signin(body: Credentials, response: Response):
             )
             or not row
         ):
+            recent.append(now)
+            FAILED_SIGNINS[key] = recent
             raise HTTPException(401, "Invalid handle or password.")
+        FAILED_SIGNINS.pop(key, None)
         login(c, row["id"], response)
     return {"id": row["id"], "handle": row["handle"]}
 

@@ -50,11 +50,34 @@ try {
   await refine.locator("select").selectOption({ index: 1 });
   await refine.getByRole("button", { name: "Propose wording" }).click();
   await refine.getByText("Proposed", { exact: true }).waitFor();
-  const apply = refine.getByRole("button", { name: "Apply this wording" });
+  const apply = refine.getByRole("button", { name: "Save as unapproved revision" });
   await apply.waitFor();
-  assert.equal(await apply.isDisabled(), false, "a changed proposal can be applied");
+  assert.equal(await apply.isDisabled(), false, "a changed proposal can be saved");
   await apply.click();
-  await refine.getByText("Applied. The requirement needs review again.").waitFor();
+  await refine
+    .getByText("Saved as an unapproved revision. It still needs review and approval.")
+    .waitFor();
+
+  // The message must match persisted state, not just the UI toast.
+  const persisted = await page.evaluate(async () => {
+    const projects = await (await fetch("/api/v1/account/projects")).json();
+    const project = await (await fetch("/api/projects/" + projects[0].token)).json();
+    const row = project.rows.find(
+      (entry) => entry.lifecycle === "Unreviewed" && entry.refinement,
+    );
+    const studio = await (
+      await fetch("/api/v1/projects/" + projects[0].token + "/studio")
+    ).json();
+    return {
+      lifecycle: row && row.lifecycle,
+      previous: row && row.refinement.previous,
+      revision: studio.items.some(
+        (item) => item.kind === "Requirement revision" && item.status === "submitted",
+      ),
+    };
+  });
+  assert.equal(persisted.lifecycle, "Unreviewed");
+  assert.equal(persisted.revision, true, "the refinement is a submitted revision");
 
   // Traceability lives on the Documents tab.
   await page.getByRole("button", { name: "Documents", exact: true }).first().click();

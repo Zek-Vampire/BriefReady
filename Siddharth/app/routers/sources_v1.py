@@ -171,6 +171,13 @@ def version_segments(
         )
 
 
+@router.get("/projects/{token}/sources/{source_id}/versions/{version_id}/extractions")
+def extraction_history(token: str, source_id: str, version_id: str) -> dict:
+    item = load_project(token)
+    with store.db() as conn:
+        return service.extraction_history(conn, item["token"], source_id, version_id)
+
+
 @router.get("/projects/{token}/sources/{source_id}/versions/{version_id}/text")
 def version_text(token: str, source_id: str, version_id: str) -> dict:
     item = load_project(token)

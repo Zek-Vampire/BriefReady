@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from Siddharth import store
 from Siddharth.app.db import db
-from Siddharth.app.identity import actor, digest, event, role_of
+from Siddharth.app.identity import actor, digest, event, require, role_of, stamp
 from Siddharth.app.repositories import workspace as repo
 from Siddharth.app.services import (
     completeness,
@@ -86,6 +86,12 @@ class Change(BaseModel):
     cost_impact: str = Field(default="", max_length=1000)
     risks: str = Field(default="", max_length=2000)
     approvals: str = Field(default="", max_length=1000)
+
+
+class RefinementApply(BaseModel):
+    text: str = Field(min_length=1, max_length=64000)
+    changes: list[dict] = Field(default_factory=list, max_length=50)
+    revision: int | None = Field(default=None, ge=1)
 
 
 class Document(BaseModel):
@@ -281,11 +287,22 @@ def comment(token: str, body: Comment, request: Request):
         tx(c, token, request)
         material(c, token, body.model_dump())
         if body.parent:
-            parent = repo.get(c, token, body.parent)
-            if parent["kind"] != "Comment":
+            cursor = repo.get(c, token, body.parent)
+            if cursor["kind"] != "Comment":
                 raise HTTPException(422, "Reply to a comment, not to another record type.")
-            if parent["status"] != "posted":
-                raise HTTPException(409, "This thread is resolved. Open a new discussion.")
+            # Resolving a root must close the whole thread. Checking only the immediate
+            # parent let a reply to an unresolved child bypass a resolved ancestor.
+            seen: set[str] = set()
+            while cursor:
+                if cursor["id"] in seen:
+                    raise HTTPException(422, "This reply chain is cyclic.")
+                seen.add(cursor["id"])
+                if cursor["status"] != "posted":
+                    raise HTTPException(
+                        409, "An ancestor thread is resolved. Open a new discussion."
+                    )
+                ancestor = (cursor["body"] or {}).get("parent")
+                cursor = repo.get(c, token, ancestor) if ancestor else None
         return repo.write(c, token, "Comment", body.model_dump(), status="posted")
 
 
@@ -770,6 +787,69 @@ def refine(token: str, body: RefinementRequest):
     if row is None:
         raise HTTPException(404, "Requirement unavailable.")
     return refinement.proposal(row, text=body.text.strip() or None)
+
+
+@router.post("/requirements/{key}/refinements/apply")
+def apply_refinement(
+    token: str, key: str, body: RefinementApply, request: Request
+):
+    """Save proposed wording as an unapproved revision. It never confirms a requirement."""
+    require(request.state.role, "requirement.edit")
+    project = store.load(token)
+    row = next((item for item in project["rows"] if item["id"] == key), None)
+    if row is None:
+        raise HTTPException(404, "Requirement unavailable.")
+    if body.revision is not None and body.revision != project["revision"]:
+        raise HTTPException(409, "Project changed. Reload before applying wording.")
+    text = body.text.strip()
+    previous = {
+        "answer": row.get("answer") or "",
+        "lifecycle": row.get("lifecycle") or "",
+        "owner": row.get("owner") or "",
+    }
+    if not text:
+        raise HTTPException(422, "Proposed wording is empty.")
+    if text == previous["answer"].strip():
+        raise HTTPException(409, "The proposal does not change the wording.")
+    markers = refinement.unresolved(text)
+    based_on = project["revision"]
+    row.update(
+        answer=text,
+        lifecycle="Unreviewed",
+        decisionOrigin="Refinement proposal",
+    )
+    row["refinement"] = {
+        "proposed": text,
+        "previous": previous["answer"],
+        "at": stamp(),
+        "by": actor.get(),
+        "unresolved": markers,
+    }
+    store.save(project, "Refined " + row["title"], previous["answer"], text)
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        record = repo.write(
+            c,
+            token,
+            "Requirement revision",
+            {
+                "requirement": key,
+                "title": row["title"],
+                "previous": previous,
+                "proposed": text,
+                "changes": body.changes,
+                "unresolved": markers,
+                "source_revision": based_on,
+            },
+            status="submitted",
+        )
+    return {
+        "revision": record["id"],
+        "lifecycle": "Unreviewed",
+        "previous": previous["answer"],
+        "unresolved": markers,
+        "message": "Revision saved; it has not been approved.",
+    }
 
 
 @router.get("/traceability")

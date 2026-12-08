@@ -50,6 +50,20 @@ SHOULD = re.compile(r"\bshould\b", re.I)
 NO_ACTOR = re.compile(r"^(?!the\s|a\s|an\s|users?\b|admins?\b|customers?\b|clients?\b|staff\b|system\b|it\b|we\b|when\b|if\b|given\b)", re.I)
 COMPOUND = re.compile(r"\b(and|as well as)\b", re.I)
 
+# Every marker the proposal engine can insert. A requirement containing one is an explicit
+# instruction to a human, not an agreed value, so approval must refuse it.
+UNRESOLVED = re.compile(
+    r"\[(?:X(?:\s[^\]]*)?|N|unit|named control|state the criterion|describe[^\]]*|"
+    r"enumerate[^\]]*|list every[^\]]*|task|audience|failure mode|"
+    r"named design reference|limit)\]",
+    re.I,
+)
+
+
+def unresolved(text: str) -> list[str]:
+    """Return the unresolved placeholders present in ``text``."""
+    return sorted({match.group(0) for match in UNRESOLVED.finditer(text or "")})
+
 
 def _replace(text: str) -> tuple[str, list[dict]]:
     changes: list[dict] = []

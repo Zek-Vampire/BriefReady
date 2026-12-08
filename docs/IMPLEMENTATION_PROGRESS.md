@@ -88,3 +88,20 @@ Verified state:
 
 Remaining honest gaps: independent human scoring, WCAG and performance audits, the other 19 Phase
 4.5 journey steps, password reset/throttling/headers, and any semantic (non-lexical) relation model.
+
+## Phase 5.5 checkpoint (2026-12-08)
+
+A correctness pass fixed four critical defects: refinement approval, inconsistent approval policy,
+extraction provenance deletion and the excluded-prerequisite scheduler crash. It also corrected CPM
+float, nested thread resolution, stale scanning, readiness blockers, test scenarios, OpenAPI
+contracts, citation re-resolution, discovery domain coverage, security headers and sign-in
+throttling.
+
+Verified: **305 backend tests**, production build, three Chrome journeys (the studio journey now
+asserts the persisted `Unreviewed` state), cross-source safety gate 0, protected database unchanged.
+Benchmark medians: readiness 9/22/48/86/303 ms for 25/100/250/500/1000 requirements; scenario
+1.0/4.0/9.6 ms up to the 250-estimate cap.
+
+Overall Phase 5.5 status is **partial**: semantic intelligence, calendars, many-to-many
+dependencies, section editing, unified discovery, meeting intelligence, full browser coverage,
+accessibility and deployment security remain open. See `PHASE_5_5_FINAL_REPORT.md`.

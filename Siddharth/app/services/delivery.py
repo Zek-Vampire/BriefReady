@@ -1,5 +1,6 @@
 """User-supplied estimates, reproducible scenarios and source-grounded document drafts."""
 
+import re
 from datetime import date, timedelta
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator, ConfigDict
@@ -58,6 +59,12 @@ class Scenario(BaseModel):
     contingency_pct: float = Field(ge=0, le=100)
     assumption: str = Field(min_length=1, max_length=2000)
     costs: list[CostLine] = Field(default_factory=list, max_length=20)
+    # Prerequisites outside the selected estimates are never assumed satisfied. The caller
+    # declares one of these states for each; an undeclared prerequisite is unresolved.
+    external: dict[
+        str,
+        Literal["completed", "assumed", "awaiting", "external", "unresolved", "blocking"],
+    ] = Field(default_factory=dict)
 
 
 def scenario(model, estimates, rows):
@@ -68,11 +75,21 @@ def scenario(model, estimates, rows):
     indexed = {e["requirement"]: e for e in selected}
     if len(indexed) != len(selected):
         raise ValueError("Select one estimate per requirement.")
+    known = set(rows)
+    for key in indexed:
+        parent = rows[key]["parent"]
+        if parent and parent not in known:
+            raise ValueError(
+                f"Unknown prerequisite '{parent}' for requirement '{key}'."
+            )
+
     result = {}
     pending = set(indexed)
     resources: dict[str, tuple[float, str]] = {}
     ends: dict[str, float] = {}
     warnings = []
+    external: list[dict] = []
+    blockers: list[str] = []
     while pending:
         ready = sorted(k for k in pending if rows[k]["parent"] not in pending)
         if not ready:
@@ -81,14 +98,30 @@ def scenario(model, estimates, rows):
             e = indexed[key]
             parent = rows[key]["parent"]
             resource = e["assignee"] or "Shared capacity"
+            driver = ""
             if parent and parent not in indexed:
-                warnings.append("External prerequisite: " + rows[parent]["title"])
-            dependency_end = result.get(parent, {}).get("end_day", 0)
+                state = model.external.get(parent, "unresolved")
+                external.append(
+                    {"requirement": parent, "title": rows[parent]["title"], "status": state}
+                )
+                if state in ("unresolved", "blocking", "awaiting"):
+                    blockers.append(
+                        rows[parent]["title"]
+                        + " is "
+                        + state
+                        + " and is not part of this scenario."
+                    )
+                warnings.append(
+                    "External prerequisite: " + rows[parent]["title"] + " (" + state + ")"
+                )
+                dependency_end = 0
+            else:
+                dependency_end = result[parent]["end_day"] if parent else 0
             resource_end, resource_key = resources.get(resource, (0, ""))
-            # Record which constraint actually set the start. The critical chain is later
+            # Record which constraint actually set the start. The resource chain is later
             # followed backwards through this edge, so it reports what scheduled the work
             # rather than a dependency graph that ignores capacity.
-            if parent and dependency_end >= resource_end:
+            if parent and parent in indexed and dependency_end >= resource_end:
                 start, driver = dependency_end, parent
             elif resource_key:
                 start, driver = resource_end, resource_key
@@ -117,31 +150,82 @@ def scenario(model, estimates, rows):
     terminal = max(ends, key=lambda key: (ends[key], key))
     chain: list[str] = []
     cursor = terminal
-    while cursor:
+    while cursor and cursor in result:
         chain.append(cursor)
         cursor = result[cursor]["driver"]
     chain.reverse()
-    critical = set(chain)
+    resource_critical = set(chain)
+
+    # A forward and backward pass over dependency edges gives true total float. Project finish
+    # minus task finish is not float: a predecessor can end early and still have none if a
+    # successor waits on it. Resource sequencing is reported separately because it is a
+    # capacity heuristic, not a CPM result.
+    durations = {key: indexed[key]["hours"] / model.hours_per_day for key in result}
+    dependency_finish: dict[str, float] = {}
+    for key in result:
+        parent = rows[key]["parent"]
+        dependency_finish[key] = durations[key] + (
+            dependency_finish[parent] if parent in dependency_finish else 0
+        )
+    horizon = max(dependency_finish.values(), default=0)
+    successors: dict[str, list[str]] = {}
+    for key in result:
+        parent = rows[key]["parent"]
+        if parent in result:
+            successors.setdefault(parent, []).append(key)
+    latest: dict[str, float] = {}
+    for key in reversed(list(result)):
+        following = successors.get(key) or []
+        latest[key] = (
+            min(latest[child] - durations[child] for child in following)
+            if following
+            else horizon
+        )
     for key, row in result.items():
-        row["critical"] = key in critical
-        row["slack_days"] = round(finish - ends[key], 2)
+        total_float = max(0.0, latest[key] - dependency_finish[key])
+        row["slack_days"] = round(total_float, 2)
+        row["total_float_days"] = round(total_float, 2)
+        row["critical"] = total_float <= 0.001
+        row["resource_critical"] = key in resource_critical
+        row["dependency_finish_day"] = round(dependency_finish[key], 2)
+
+    dependency_chain: list[str] = []
+    cursor = (
+        max(dependency_finish, key=lambda key: (dependency_finish[key], key))
+        if result
+        else ""
+    )
+    while cursor:
+        dependency_chain.append(cursor)
+        parent = rows[cursor]["parent"]
+        cursor = parent if parent in result else ""
+    dependency_chain.reverse()
+
     return dict(
         **model.model_dump(mode="json"),
         schedule=result,
         critical_path=chain,
+        dependency_critical_path=dependency_chain,
+        resource_critical_path=list(chain),
+        external_prerequisites=external,
+        provisional=bool(blockers),
+        blocked=any(item["status"] == "blocking" for item in external),
+        blockers=blockers,
         effort_hours=round(sum(e["hours"] for e in selected), 2),
         labor=round(labor, 2),
         other_costs=round(other, 2),
         currency=currency.pop(),
         total=round(base * (1 + model.contingency_pct / 100), 2),
         duration_days=duration,
+        dependency_finish_day=round(horizon, 2),
         finish=(model.start + timedelta(days=max(0, duration - 1))).isoformat(),
         warnings=warnings,
         calendar="Calendar days; one capacity pool per assignee.",
         method=(
-            "The critical chain follows the binding constraint back from the latest task: a "
-            "dependency, or the previous task on the same resource. Slack is measured against "
-            "the plan finish, not a full CPM backward pass."
+            "Dependency float comes from a forward and backward pass over selected tasks. "
+            "The schedule itself also serialises tasks that share an assignee, so the "
+            "resource-critical sequence is reported separately from dependency float. This "
+            "is not Goldratt critical-chain scheduling: there are no buffers or calendars."
         ),
     )
 
@@ -194,6 +278,59 @@ ARTIFACTS = (
 )
 
 
+PERMISSION = re.compile(
+    r"\bonly\s+(.+?)\s+(?:may|can|is allowed to)\s+(.+?)(?:\.|$)", re.I
+)
+MEASURABLE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:ms|s|seconds?|minutes?|hours?|days?|weeks?|%|users?|records?)",
+    re.I,
+)
+
+
+def _scenario(row):
+    """A project-specific scenario, not a generic placeholder.
+
+    A permission requirement gets its positive and negative cases. A measurable requirement
+    gets a boundary case that names the value already stated; no threshold is invented.
+    """
+    title = (row.get("title") or "requirement").strip().rstrip(".")
+    answer = (row.get("answer") or title).strip().rstrip(".")
+    if not answer:
+        return []
+    permission = PERMISSION.search(answer)
+    if permission:
+        actor, action = permission.group(1).strip(), permission.group(2).strip()
+        return [
+            "Scenario: " + actor + " completes " + title.lower(),
+            "Given an authenticated " + actor,
+            "When " + actor + " chooses to " + action,
+            "Then the change is accepted and the audit record names that actor",
+            "",
+            "Scenario: an unauthorised user attempts " + title.lower(),
+            "Given an authenticated user without that permission",
+            "When the user attempts to " + action,
+            "Then the request is rejected and no state changes",
+            "",
+        ]
+    lines = [
+        "Scenario: " + title + " succeeds",
+        "Given an authenticated user and the preconditions stated in the requirement",
+        "When " + answer[0].lower() + answer[1:],
+        "Then the observed result matches the requirement and is recorded as evidence",
+        "",
+    ]
+    boundary = MEASURABLE.search(answer)
+    if boundary:
+        lines += [
+            "Scenario: " + title + " at the stated boundary",
+            "Given the value " + boundary.group(0) + " named in the requirement",
+            "When the boundary is exercised",
+            "Then the stated limit is accepted and a value beyond it is rejected",
+            "",
+        ]
+    return lines
+
+
 def artifact(kind, title, item, ids, notes):
     if kind not in ARTIFACTS:
         raise ValueError("Unknown document type.")
@@ -211,15 +348,7 @@ def artifact(kind, title, item, ids, notes):
     }
     if kind == "Test specification":
         sections["Proposed verification"] = [
-            line
-            for r in rows
-            if r["lifecycle"] == "Confirmed"
-            for line in (
-                "Given " + r["title"].rstrip("."),
-                "When " + (r["answer"] or r["title"]).rstrip("."),
-                "Then the agreed outcome is observable and accepted by the reviewer.",
-                "",
-            )
+            line for r in rows if r["lifecycle"] == "Confirmed" for line in _scenario(r)
         ]
         sections["How to use these scenarios"] = [
             "Each block is a template. Replace the generic outcome with the observable result "
