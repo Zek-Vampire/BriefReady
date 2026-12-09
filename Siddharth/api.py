@@ -112,12 +112,6 @@ def workspace(item):
     ranked = sorted(
         unresolved, key=lambda r: (order[r["severity"]], not bool(r["evidence"]))
     )
-    applicable = [
-        r
-        for r in active
-        if r["lifecycle"] not in ("Rejected", "Not applicable", "Deferred")
-        and r["phase"] not in ("Future phase", "Deferred")
-    ]
     return dict(
         **{k: v for k, v in item.items() if k != "rows"},
         rows=active,
@@ -125,8 +119,8 @@ def workspace(item):
         queue=[r["id"] for r in ranked],
         readiness=round(
             100
-            * sum(r["lifecycle"] == "Confirmed" for r in applicable)
-            / max(1, len(applicable))
+            * sum(r["lifecycle"] == "Confirmed" for r in rows if not r.get("mergedInto"))
+            / max(1, sum(not r.get("mergedInto") for r in rows))
         ),
     )
 

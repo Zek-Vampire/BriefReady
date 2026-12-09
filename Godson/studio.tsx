@@ -124,6 +124,18 @@ function route() {
 function go(page: string, token = "") {
   location.hash = token + "/" + page;
 }
+class WorkspaceErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: boolean }
+> {
+  state = { error: false };
+  static getDerivedStateFromError() { return { error: true }; }
+  componentDidCatch(error: Error) { console.error("BriefReady view failed", error); }
+  render() {
+    if (this.state.error) return <section role="alert" className="panel"><h2>This view could not load</h2><p>Your project is still saved. Reload this view or return to the project library.</p><button onClick={() => this.setState({ error: false })}>Try again</button><button onClick={() => { this.setState({ error: false }); go("library"); }}>Project library</button></section>;
+    return this.props.children;
+  }
+}
 function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
   const [path, setPath] = useState(route),
     [p, setProject] = useState<Project | null>(null),
@@ -260,7 +272,6 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
       accept(result);
       select(result.queue[0] || "");
       notify("Decision approved.");
-      if (!result.queue.length) go("brief", token);
     });
   }
   function proposal(rec: Recommendation) {
@@ -268,8 +279,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
     if (
       row &&
       (!row.answer || window.confirm("Replace the previously agreed wording?"))
-    )
-      void approve(row, rec.proposal, row.owner, "AI suggestion");
+    ) void approve(row, rec.proposal, row.owner, "AI suggestion");
   }
   const title = destinations.find((d) => d[0] === page)![1],
     projectView = !["new", "library"].includes(page);
@@ -440,6 +450,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
                 className="pagepanel"
                 key={p.token + page}
               >
+                <WorkspaceErrorBoundary key={p.token + page}>
                 <Suspense fallback={<p role="status">Loading workspace…</p>}>
                   {page === "analysis" && (
                     <>
@@ -559,6 +570,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
                   {page === "brief" && <Draft p={p} act={act} userId={user?.id} />}
                   {page === "history" && <History p={p} act={act} />}
                 </Suspense>
+                </WorkspaceErrorBoundary>
               </fieldset>
             </>
           ) : (

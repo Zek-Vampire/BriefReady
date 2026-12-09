@@ -68,7 +68,11 @@ export function Assistant({
               </b>
               <p>{turn.reply}</p>
               {turn.recommendations.map((rec, j) => {
-                const row = project.rows.find((r) => r.id === rec.topic);
+                // Recommendations are stored with the turn. Approving a parent
+                // decision can make child decisions inactive, but those rows
+                // still exist in allRows and should remain visibly linked.
+                const row = project.allRows.find((r) => r.id === rec.topic);
+                const inScope = project.rows.some((r) => r.id === rec.topic);
                 const approved =
                   row?.lifecycle === "Confirmed" &&
                   row?.answer === rec.proposal;
@@ -84,7 +88,7 @@ export function Assistant({
                     <strong>{rec.proposal}</strong>
                     <p>{rec.reason}</p>
                     <button
-                      disabled={busy || !row || approved || rejected}
+                      disabled={busy || !row || !inScope || approved || rejected}
                       onClick={() => approve(rec)}
                     >
                       {rejected
@@ -92,7 +96,9 @@ export function Assistant({
                         : approved
                           ? "Approved"
                           : !row
-                            ? "Outside current scope"
+                            ? "Not linked to a project decision"
+                            : !inScope
+                              ? "Outside current scope"
                             : row.answer
                               ? "Replace approved decision"
                               : "Approve recommendation"}

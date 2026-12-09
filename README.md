@@ -121,8 +121,9 @@ docs/        Architecture, phase reports, debt, security posture, status
 scripts/     Backup, database verification, fixture export
 ```
 
-The contributor folders are historical. The canonical application is the FastAPI service serving
-the compiled React client; see `docs/BRIEFREADY_MASTER_STATUS.md`.
+The local Python/FastAPI application remains available for development and as a behavioral
+reference. The Cloudflare deployment uses the TypeScript Worker in `src/` with the React client
+in `Godson/`; see `docs/CLOUDFLARE_DEPLOYMENT.md` and `docs/WORKER_API_PARITY.md`.
 
 ## Database and migrations
 
@@ -142,7 +143,8 @@ dropped or renamed. Live data is only migrated when you explicitly point `BRIEFR
 
 ## Known limits
 
-No password reset, email verification or login throttling. No security headers or CSP. Notifications
-are in-app only. Semantic paraphrase detection is lexical and its recall is measured, not assumed.
-No performance benchmark or accessibility audit has been run. Do not expose this to the public
-internet until the items in the security document's §7 are closed.
+The Cloudflare Worker is deployed at [briefready.siddev.workers.dev](https://briefready.siddev.workers.dev)
+and its health endpoint reports D1 connected. Worker smoke coverage exists, but full Python fixture
+parity and production CPU measurements remain outstanding. There is no password reset or email
+verification; failed-login throttling is per Worker isolate. Notifications are in-app only. See the
+Cloudflare deployment and parity documents for remaining limits.

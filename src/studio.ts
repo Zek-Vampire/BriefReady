@@ -1,0 +1,1201 @@
+// Studio / Workbench routes (/api/v1/projects/:token/studio*).
+// Mirrors Siddharth/app/routers/workbench.py.
+
+import { AppHono, Entry, Row } from './types';
+import {
+  HttpError, loadProject, saveProject, roleOf,
+  artifactGenerate, assessCompleteness, assessReadiness,
+  refinementProposal, traceabilityMatrix, interpretations,
+  contradictionDetect, duplicatesDetect, unresolvedPlaceholders,
+} from './services';
+import { approveRow, syncRowStatus } from './work';
+import { buildOpenApiSpec, renderCsv, renderDocx, renderPdf } from './export';
+import { sha256Hex, randomToken, uid, nowUnix, nowIso } from './crypto';
+import { safeJson } from './util';
+
+const NOTE_KINDS = new Set([
+  'Objective', 'Stakeholder', 'Meeting', 'Decision', 'Risk',
+  'Feature', 'Actual outcome', 'Discovery option', 'Epic', 'Work package', 'Task',
+]);
+
+const REVISABLE_KINDS = new Set([
+  'Artifact', 'Decision', 'Meeting', 'Objective', 'Risk', 'Change request',
+]);
+
+function riskBand(score: number): string {
+  if (score >= 15) return 'Critical';
+  if (score >= 10) return 'High';
+  if (score >= 5) return 'Medium';
+  return 'Low';
+}
+
+function unpackWorkItem(r: any, actorHandle?: string | null, stale?: boolean): Record<string, unknown> {
+  return {
+    id: r.id,
+    project: r.project,
+    kind: r.kind,
+    version: Number(r.version),
+    status: r.status,
+    body: safeJson(r.body, {}),
+    actor: r.actor ?? null,
+    at: r.at,
+    ...(actorHandle !== undefined ? { author: actorHandle } : {}),
+    ...(stale !== undefined ? { stale } : {}),
+  };
+}
+
+async function isItemStale(db: D1Database, token: string, item: Record<string, any>, rowsById: Map<string, Row>): Promise<boolean> {
+  const basis = item.body?.basis;
+  if (!basis || typeof basis !== 'object') return false;
+  if (Array.isArray(basis.requirements)) {
+    for (const [reqId, fp] of basis.requirements as Array<[string, string]>) {
+      const row = rowsById.get(reqId);
+      if (!row) return true;
+      const curFp = await sha256Hex(`${row.answer || ''}|${row.lifecycle}|${row.phase}|${row.question || ''}`);
+      if (curFp !== fp) return true;
+    }
+  }
+  if (Array.isArray(basis.reviewed_inputs)) {
+    for (const [inputId, ver] of basis.reviewed_inputs as Array<[string, number]>) {
+      const cur = await db.prepare(`SELECT version FROM work_items WHERE id=? AND project=?`).bind(inputId, token).first<{ version: number }>();
+      if (!cur || Number(cur.version) !== Number(ver)) return true;
+    }
+  }
+  return false;
+}
+
+async function computeBasis(
+  db: D1Database,
+  token: string,
+  reqIds: string[],
+  rowsById: Map<string, Row>,
+  reviewedInputIds: string[] = []
+): Promise<Record<string, unknown>> {
+  const requirements: Array<[string, string]> = [];
+  for (const id of [...new Set(reqIds)].sort()) {
+    const row = rowsById.get(id);
+    if (row) {
+      const fp = await sha256Hex(`${row.answer || ''}|${row.lifecycle}|${row.phase}|${row.question || ''}`);
+      requirements.push([id, fp]);
+    }
+  }
+  const reviewed_inputs: Array<[string, number]> = [];
+  for (const id of [...new Set(reviewedInputIds)].sort()) {
+    const cur = await db.prepare(`SELECT version FROM work_items WHERE id=? AND project=?`).bind(id, token).first<{ version: number }>();
+    if (cur) reviewed_inputs.push([id, Number(cur.version)]);
+  }
+  const srcRows = await db.prepare(
+    `SELECT id, current_version_id FROM sources WHERE project=? AND removed=0 ORDER BY id`
+  ).bind(token).all<{ id: string; current_version_id: string | null }>();
+  const source_versions = (srcRows.results ?? []).map((s) => [s.id, s.current_version_id]);
+  return { reviewed_inputs, requirements, source_versions, related_records: [] };
+}
+
+async function groundDocument(
+  db: D1Database,
+  token: string,
+  data: Record<string, any>,
+  reqIds: string[],
+  rowsById: Map<string, Row>
+): Promise<void> {
+  const reqSet = new Set(reqIds);
+  data.basis = await computeBasis(db, token, reqIds, rowsById);
+  const work = await db.prepare(
+    `SELECT id, version, status, body FROM work_items WHERE project=? AND kind IN ('Citation', 'Decision') ORDER BY id`
+  ).bind(token).all<any>();
+
+  const linked_inputs: any[] = [];
+  for (const row of work.results ?? []) {
+    const body = safeJson(row.body, {}) as Record<string, any>;
+    if (reqSet.has(body.requirement) && (row.status === 'approved' || (Array.isArray(body.evidence) && body.evidence.length > 0))) {
+      linked_inputs.push({
+        id: row.id,
+        version: Number(row.version),
+        title: body.title || row.id,
+        evidence: body.evidence ?? [],
+      });
+    }
+  }
+  data.linked_inputs = linked_inputs;
+  for (const link of linked_inputs) {
+    data.text = (data.text || '') + `\n\n${link.title} · v${link.version}`;
+    for (const ref of link.evidence ?? []) {
+      data.text += `\n${ref.quote || ''} · ${ref.version || ''}`;
+    }
+  }
+}
+
+async function impactOf(db: D1Database, token: string, seeds: string[]): Promise<{
+  requirements: Array<{ id: string; title: string }>;
+  records: Array<{ id: string; kind: string; title: string; status: string }>;
+}> {
+  const item = await loadProject(db, token);
+  const rows = (item.rows ?? []) as Row[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const seed of seeds) {
+    if (!byId.has(seed)) throw new HttpError(404, `Requirement '${seed}' not found.`);
+  }
+  const affected = new Set(seeds);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const row of rows) {
+      if (row.parent && affected.has(row.parent) && !affected.has(row.id)) {
+        affected.add(row.id);
+        changed = true;
+      }
+    }
+  }
+  const work = await db.prepare(`SELECT id, kind, status, body FROM work_items WHERE project=? ORDER BY id`).bind(token).all<any>();
+  const records: Array<{ id: string; kind: string; title: string; status: string }> = [];
+  for (const w of work.results ?? []) {
+    const b = safeJson(w.body, {}) as Record<string, any>;
+    const refs = new Set<string>([
+      ...(Array.isArray(b.requirements) ? b.requirements : []),
+      ...(b.schedule && typeof b.schedule === 'object' ? Object.keys(b.schedule) : []),
+      ...(typeof b.requirement === 'string' && b.requirement ? [b.requirement] : []),
+    ]);
+    if ([...refs].some((id) => affected.has(id))) {
+      records.push({ id: w.id, kind: w.kind, title: String(b.title || w.id), status: w.status });
+    }
+  }
+  return {
+    requirements: [...affected].sort().map((k) => ({ id: k, title: byId.get(k)?.title ?? k })),
+    records,
+  };
+}
+
+export function registerStudioRoutes(app: AppHono): void {
+  // GET /api/v1/projects/:token/studio
+  app.get('/api/v1/projects/:token/studio', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const offset = Math.max(0, parseInt(c.req.query('offset') ?? '0', 10) || 0);
+    const limit = Math.min(150, Math.max(1, parseInt(c.req.query('limit') ?? '80', 10) || 80));
+
+    const item = await loadProject(env.DB, token);
+    const rowsById = new Map(((item.rows ?? []) as Row[]).map((r) => [r.id, r]));
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const role = (c.get('role' as never) as string) || 'Owner';
+
+    const totalRes = await env.DB.prepare(`SELECT COUNT(*) AS total FROM work_items WHERE project=?`).bind(token).first<{ total: number }>();
+    const work = await env.DB.prepare(
+      `SELECT w.*, u.handle AS actor_handle FROM work_items w LEFT JOIN users u ON u.id = w.actor WHERE w.project=? ORDER BY w.at DESC, w.id DESC LIMIT ? OFFSET ?`
+    ).bind(token, limit, offset).all<any>();
+
+    const items: Record<string, unknown>[] = [];
+    for (const r of work.results ?? []) {
+      const unpacked = unpackWorkItem(r, r.actor_handle ?? r.actor ?? null);
+      unpacked.stale = await isItemStale(env.DB, token, unpacked, rowsById);
+      items.push(unpacked);
+    }
+
+    const memRes = await env.DB.prepare(
+      `SELECT m.user_id AS id, u.handle, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.project=? ORDER BY m.role, u.handle`
+    ).bind(token).all<any>();
+
+    const actRes = await env.DB.prepare(
+      `SELECT a.id, a.action, a.target, a.at, COALESCE(u.handle, a.actor, 'system') AS handle
+       FROM activity a LEFT JOIN users u ON u.id = a.actor
+       WHERE a.project=? ORDER BY a.id DESC LIMIT 50`
+    ).bind(token).all<any>();
+
+    const noticeRes = user
+      ? await env.DB.prepare(
+          `SELECT id, message, target, is_read, at FROM notices WHERE project=? AND recipient=? ORDER BY id DESC LIMIT 50`
+        ).bind(token, user.id).all<any>()
+      : { results: [] };
+
+    return c.json({
+      items,
+      total: totalRes?.total ?? 0,
+      members: memRes.results ?? [],
+      activity: actRes.results ?? [],
+      notices: (noticeRes.results ?? []).map((n: any) => ({ ...n, is_read: Boolean(n.is_read) })),
+      role,
+      self: user?.id ?? '',
+    });
+  });
+
+  // GET /api/v1/projects/:token/studio/items/:key/versions
+  app.get('/api/v1/projects/:token/studio/items/:key/versions', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const key = c.req.param('key');
+    const item = await env.DB.prepare(`SELECT id, kind FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+    if (!item) throw new HttpError(404, 'Record unavailable.');
+    const versions = await env.DB.prepare(
+      `SELECT v.*, u.handle AS actor_handle FROM work_versions v LEFT JOIN users u ON u.id = v.actor WHERE v.item=? ORDER BY v.version DESC LIMIT 100`
+    ).bind(key).all<any>();
+    return c.json((versions.results ?? []).map((v) => ({
+      id: key,
+      kind: item.kind,
+      version: Number(v.version),
+      status: v.status,
+      stale: false,
+      body: safeJson(v.body, {}),
+      actor: v.actor ?? null,
+      author: v.actor_handle ?? v.actor ?? null,
+      at: v.at,
+    })));
+  });
+
+  // POST /api/v1/projects/:token/studio/notes
+  app.post('/api/v1/projects/:token/studio/notes', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<Record<string, any>>();
+    const kind = String(body.kind || '');
+    if (!NOTE_KINDS.has(kind)) throw new HttpError(422, 'Choose a valid record kind.', 'kind');
+    const title = String(body.title || '').trim();
+    const detail = String(body.detail || '').trim();
+    if (!title || title.length > 160) throw new HttpError(422, 'Enter a title up to 160 characters.', 'title');
+    if (!detail || detail.length > 8000) throw new HttpError(422, 'Enter details up to 8,000 characters.', 'detail');
+
+    const proj = await loadProject(env.DB, token);
+    const rowsById = new Map(((proj.rows ?? []) as Row[]).map((r) => [r.id, r]));
+    if (body.requirement && !rowsById.has(body.requirement)) {
+      throw new HttpError(404, 'Requirement not found.');
+    }
+    if (body.target) {
+      const targetRow = await env.DB.prepare(`SELECT id FROM work_items WHERE id=? AND project=?`).bind(body.target, token).first();
+      if (!targetRow) throw new HttpError(404, 'Target record not found.');
+    }
+
+    const payload: Record<string, any> = { ...body, kind, title, detail };
+    if (kind === 'Risk') {
+      if (typeof body.likelihood !== 'number' || typeof body.impact_level !== 'number') {
+        throw new HttpError(422, 'Provide likelihood and impact level (1-5).');
+      }
+      const score = body.likelihood * body.impact_level;
+      payload.score = score;
+      payload.band = riskBand(score);
+      payload.scale = 'Ordinal likelihood x impact (1-5 each); not a calibrated probability.';
+    } else if (kind === 'Actual outcome') {
+      if (typeof body.actual_hours !== 'number' || !body.estimate) {
+        throw new HttpError(422, 'Provide actual hours and an estimate.');
+      }
+      const estRow = await env.DB.prepare(`SELECT version, body FROM work_items WHERE id=? AND project=? AND kind='Estimate'`).bind(body.estimate, token).first<any>();
+      if (!estRow) throw new HttpError(422, 'Select a valid estimate.');
+      const estBody = safeJson(estRow.body, {}) as Record<string, any>;
+      const planned = Number(estBody.hours || 0);
+      payload.estimated_hours = planned;
+      payload.variance_hours = Math.round((body.actual_hours - planned) * 100) / 100;
+      payload.variance_pct = planned ? Math.round(((body.actual_hours - planned) / planned) * 1000) / 10 : null;
+      payload.estimate_version = Number(estRow.version);
+    }
+
+    if (body.requirement) {
+      payload.basis = await computeBasis(env.DB, token, [body.requirement], rowsById);
+    }
+
+    const key = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, kind, 1, 'draft', JSON.stringify(payload), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'draft', actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Created ${kind}: ${title}`, key, now),
+    ]);
+    return c.json({ id: key, project: token, kind, version: 1, status: 'draft', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
+  });
+
+  // POST /api/v1/projects/:token/studio/comments
+  app.post('/api/v1/projects/:token/studio/comments', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{ title?: string; detail?: string; target?: string; parent?: string }>();
+    const title = String(body.title || '').trim();
+    const detail = String(body.detail || '').trim();
+    const target = String(body.target || '').trim();
+    const parent = String(body.parent || '').trim();
+    if (!title || !detail || !target) throw new HttpError(422, 'Provide title, detail, and target.');
+
+    if (parent) {
+      const pRow = await env.DB.prepare(`SELECT kind, status FROM work_items WHERE id=? AND project=?`).bind(parent, token).first<any>();
+      if (!pRow) throw new HttpError(404, 'Parent comment not found.');
+      if (pRow.kind !== 'Comment') throw new HttpError(422, 'Parent must be a comment.');
+      if (pRow.status === 'resolved') throw new HttpError(409, 'Cannot reply to a resolved thread.');
+    }
+
+    const key = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const payload = { title, detail, target, parent, author: user?.handle ?? 'local' };
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Comment', 1, 'posted', JSON.stringify(payload), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'posted', actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Commented: ${title}`, key, now),
+    ]);
+    return c.json({ id: key, project: token, kind: 'Comment', version: 1, status: 'posted', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
+  });
+
+  // POST /api/v1/projects/:token/studio/change-requests
+  app.post('/api/v1/projects/:token/studio/change-requests', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{
+      title?: string; detail?: string; target?: string; requirements?: string[];
+      schedule_impact?: string; cost_impact?: string; risks?: string; approvals?: string;
+    }>();
+    const title = String(body.title || '').trim();
+    const detail = String(body.detail || '').trim();
+    if (!title || !detail) throw new HttpError(422, 'Provide change request title and detail.');
+    const reqs = Array.isArray(body.requirements) ? body.requirements : [];
+    const impact = reqs.length ? await impactOf(env.DB, token, reqs) : { requirements: [], records: [] };
+
+    const key = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const payload = {
+      title, detail,
+      target: body.target ?? '',
+      requirements: reqs,
+      schedule_impact: body.schedule_impact ?? '',
+      cost_impact: body.cost_impact ?? '',
+      risks: body.risks ?? '',
+      approvals: body.approvals ?? '',
+      impact,
+    };
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Change request', 1, 'submitted', JSON.stringify(payload), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'submitted', actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Submitted change request: ${title}`, key, now),
+    ]);
+    return c.json({ id: key, project: token, kind: 'Change request', version: 1, status: 'submitted', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
+  });
+
+  // POST /api/v1/projects/:token/studio/estimates
+  app.post('/api/v1/projects/:token/studio/estimates', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{
+      title: string; requirement: string; low: number; likely: number; high: number;
+      rate: number; currency: string; assumption: string; priority?: string;
+      assignee?: string; reach?: number; impact?: number; confidence?: number;
+    }>();
+    if (!/^[A-Z]{3}$/.test(body.currency || '')) throw new HttpError(422, 'Use a 3-letter currency code (e.g. USD).', 'currency');
+    if (body.low > body.likely || body.likely > body.high || body.low < 0) {
+      throw new HttpError(422, 'Ensure 0 <= low <= likely <= high.');
+    }
+
+    const proj = await loadProject(env.DB, token);
+    const rowsById = new Map(((proj.rows ?? []) as Row[]).map((r) => [r.id, r]));
+    if (!rowsById.has(body.requirement)) throw new HttpError(404, 'Requirement not found.');
+
+    const hours = Math.round(((body.low + 4 * body.likely + body.high) / 6) * 100) / 100;
+    const labor_cost = Math.round(hours * body.rate * 100) / 100;
+    const reach = body.reach ?? 1;
+    const impactVal = body.impact ?? 1;
+    const confidence = body.confidence ?? 0.5;
+    const rice = Math.round(((reach * impactVal * confidence) / Math.max(1, hours)) * 100) / 100;
+    const basis = await computeBasis(env.DB, token, [body.requirement], rowsById);
+
+    const payload = {
+      title: body.title,
+      requirement: body.requirement,
+      low: body.low,
+      likely: body.likely,
+      high: body.high,
+      rate: body.rate,
+      currency: body.currency,
+      priority: body.priority ?? 'Should',
+      assumption: body.assumption,
+      assignee: body.assignee ?? '',
+      reach,
+      impact: impactVal,
+      confidence,
+      hours,
+      labor_cost,
+      rice,
+      basis,
+    };
+
+    const key = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Estimate', 1, 'draft', JSON.stringify(payload), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'draft', actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Created Estimate: ${body.title}`, key, now),
+    ]);
+    return c.json({ id: key, project: token, kind: 'Estimate', version: 1, status: 'draft', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
+  });
+
+  // POST /api/v1/projects/:token/studio/scenarios
+  app.post('/api/v1/projects/:token/studio/scenarios', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<any>();
+    if (!Array.isArray(body.estimates) || !body.estimates.length) {
+      throw new HttpError(422, 'Select at least one estimate.');
+    }
+
+    const item = await loadProject(env.DB, token);
+    const rowsById = new Map(((item.rows ?? []) as Row[]).map((r) => [r.id, r]));
+    const rowsRecord: Record<string, Row> = {};
+    for (const r of (item.rows ?? []) as Row[]) rowsRecord[r.id] = r;
+
+    const selectedEstimates: Record<string, any>[] = [];
+    const reqIds: string[] = [];
+    for (const estId of body.estimates as string[]) {
+      const estRow = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=? AND kind='Estimate'`).bind(estId, token).first<any>();
+      if (!estRow) throw new HttpError(404, `Estimate '${estId}' not found.`);
+      const unpacked = unpackWorkItem(estRow);
+      if (await isItemStale(env.DB, token, unpacked, rowsById)) {
+        throw new HttpError(422, `Estimate '${(unpacked.body as any).title || estId}' is stale; revise it first.`);
+      }
+      const estBody = unpacked.body as Record<string, any>;
+      selectedEstimates.push(estBody);
+      if (estBody.requirement) reqIds.push(estBody.requirement);
+    }
+
+    // Map model.estimates to requirement IDs for scenarioCalc
+    const calcInput = { ...body, estimates: reqIds };
+    const { scenarioCalc } = await import('./services');
+    let result: Record<string, any>;
+    try {
+      result = scenarioCalc(calcInput, selectedEstimates, rowsRecord);
+    } catch (err: any) {
+      throw new HttpError(422, err?.message || 'Unable to compute scenario.');
+    }
+    result.estimates = body.estimates;
+    result.basis = await computeBasis(env.DB, token, reqIds, rowsById, body.estimates);
+
+    const key = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Scenario', 1, 'draft', JSON.stringify(result), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(result), 'draft', actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Created Scenario: ${body.title}`, key, now),
+    ]);
+    return c.json({ id: key, project: token, kind: 'Scenario', version: 1, status: 'draft', body: result, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
+  });
+
+  // POST /api/v1/projects/:token/studio/scenarios/compare
+  app.post('/api/v1/projects/:token/studio/scenarios/compare', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const body = await c.req.json<{ left: string; right: string }>();
+    const leftResult = await env.DB.prepare(`SELECT body FROM work_items WHERE id=? AND project=? AND kind='Scenario'`).bind(body.left, token).first<{ body: string }>();
+    const rightResult = await env.DB.prepare(`SELECT body FROM work_items WHERE id=? AND project=? AND kind='Scenario'`).bind(body.right, token).first<{ body: string }>();
+    if (!leftResult || !rightResult) throw new HttpError(404, 'One or both scenarios not found.');
+    const left = safeJson(leftResult.body, {}) as any;
+    const right = safeJson(rightResult.body, {}) as any;
+    if (left.currency !== right.currency) throw new HttpError(422, 'Compare scenarios in one currency.');
+
+    const leftKeys = new Set(Object.keys(left.schedule ?? {}));
+    const rightKeys = new Set(Object.keys(right.schedule ?? {}));
+    const added = [...rightKeys].filter((k) => !leftKeys.has(k)).sort();
+    const removed = [...leftKeys].filter((k) => !rightKeys.has(k)).sort();
+    const common = [...leftKeys].filter((k) => rightKeys.has(k)).sort();
+
+    return c.json({
+      left: { id: body.left, title: left.title, duration_days: left.duration_days, effort_hours: left.effort_hours, total: left.total, finish: left.finish },
+      right: { id: body.right, title: right.title, duration_days: right.duration_days, effort_hours: right.effort_hours, total: right.total, finish: right.finish },
+      delta: {
+        duration_days: Number(right.duration_days ?? 0) - Number(left.duration_days ?? 0),
+        effort_hours: Math.round((Number(right.effort_hours ?? 0) - Number(left.effort_hours ?? 0)) * 100) / 100,
+        total: Math.round((Number(right.total ?? 0) - Number(left.total ?? 0)) * 100) / 100,
+      },
+      added,
+      removed,
+      common,
+      currency: left.currency,
+      warnings: [...(left.warnings ?? []), ...(right.warnings ?? [])],
+      note: 'Delta compares right minus left across shared and distinct scheduled requirements.',
+    });
+  });
+
+  // POST /api/v1/projects/:token/studio/artifacts
+  app.post('/api/v1/projects/:token/studio/artifacts', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{ kind: string; title: string; requirements?: string[]; ids?: string[]; notes?: string }>();
+    const reqIds = body.requirements ?? body.ids ?? [];
+    const item = await loadProject(env.DB, token);
+    const rowsById = new Map(((item.rows ?? []) as Row[]).map((r) => [r.id, r]));
+
+    let generated: Record<string, any>;
+    try {
+      generated = artifactGenerate(body.kind, body.title, item, reqIds, body.notes ?? '');
+    } catch (err: any) {
+      throw new HttpError(422, err?.message || 'Unable to generate artifact.');
+    }
+    if (body.kind === 'API design') {
+      const selectedRows = ((item.rows ?? []) as Row[]).filter((r) => reqIds.includes(r.id));
+      generated.openapi = buildOpenApiSpec(body.title, selectedRows);
+    }
+    await groundDocument(env.DB, token, generated, reqIds, rowsById);
+
+    const key = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Artifact', 1, 'draft', JSON.stringify(generated), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(generated), 'draft', actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Generated ${body.kind}: ${body.title}`, key, now),
+    ]);
+    return c.json({ id: key, project: token, kind: 'Artifact', version: 1, status: 'draft', body: generated, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
+  });
+
+  // PUT /api/v1/projects/:token/studio/items/:key
+  app.put('/api/v1/projects/:token/studio/items/:key', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const key = c.req.param('key');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{ version: number; text?: string; body?: Record<string, unknown> }>();
+
+    const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+    if (!existing) throw new HttpError(404, 'Record unavailable.');
+    if (!REVISABLE_KINDS.has(existing.kind)) throw new HttpError(422, `${existing.kind} records cannot be revised directly.`);
+
+    const nextBody = safeJson(existing.body, {}) as Record<string, any>;
+    if (typeof body.text === 'string') {
+      if (!body.text.trim() || body.text.length > 64000) throw new HttpError(422, 'Provide text between 1 and 64,000 characters.');
+      if (existing.kind === 'Artifact') nextBody.text = body.text;
+      else nextBody.detail = body.text;
+    } else if (body.body && typeof body.body === 'object') {
+      Object.assign(nextBody, body.body);
+    } else {
+      throw new HttpError(422, 'Provide revised text.');
+    }
+
+    const expectedVersion = Number(body.version);
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const res = await env.DB.prepare(
+      `UPDATE work_items SET body=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=?`
+    ).bind(JSON.stringify(nextBody), actorId, now, key, token, expectedVersion).run();
+    const changes = (res.meta as { changes?: number } | undefined)?.changes;
+    if (!changes) throw new HttpError(409, 'Record changed. Reload before saving.');
+
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(nextBody), existing.status, actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Revised ${existing.kind}`, key, now),
+    ]);
+    const updated = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+    return c.json(unpackWorkItem(updated, user?.handle ?? null, false));
+  });
+
+  // POST /api/v1/projects/:token/studio/items/:key/review
+  app.post('/api/v1/projects/:token/studio/items/:key/review', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const key = c.req.param('key');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const role = (c.get('role' as never) as string) || 'Owner';
+    const body = await c.req.json<{ version: number; state: string; rationale?: string; replaces?: string }>();
+
+    const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+    if (!existing) throw new HttpError(404, 'Record unavailable.');
+
+    const oldStatus = String(existing.status);
+    const nextState = String(body.state || '');
+    const rationale = String(body.rationale || '').trim();
+    if (!rationale || rationale.length > 2000) throw new HttpError(422, 'Provide a review rationale.');
+
+    let allowed: string[] = [];
+    if (existing.kind === 'Comment') {
+      allowed = oldStatus === 'posted' ? ['resolved'] : [];
+    } else if (existing.kind === 'Comparison') {
+      allowed = ['under_review', 'dismissed', 'resolved', 'escalated'];
+    } else if (oldStatus === 'draft' || oldStatus === 'changes_requested') {
+      allowed = ['submitted'];
+    } else if (oldStatus === 'submitted' || oldStatus === 'under_review') {
+      allowed = ['approved', 'rejected', 'changes_requested', 'under_review'];
+    } else if (oldStatus === 'approved') {
+      allowed = ['superseded'];
+    }
+    if (!allowed.includes(nextState)) {
+      throw new HttpError(409, 'Review transition unavailable.');
+    }
+
+    if (['approved', 'rejected', 'superseded'].includes(nextState) && role !== 'Owner' && role !== 'Reviewer') {
+      throw new HttpError(403, 'Approval requires a reviewer or owner.');
+    }
+
+    const oldBody = safeJson(existing.body, {}) as Record<string, any>;
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const expectedVersion = Number(body.version);
+
+    // Handle Requirement revision approval/rejection
+    if (existing.kind === 'Requirement revision' && (nextState === 'approved' || nextState === 'rejected')) {
+      const proj = await loadProject(env.DB, token);
+      const row = ((proj.rows ?? []) as Row[]).find((r) => r.id === oldBody.requirement);
+      if (!row) throw new HttpError(409, 'Target requirement no longer exists.');
+      if (nextState === 'approved') {
+        approveRow(row, String(oldBody.proposed || oldBody.text || ''), row.owner || '', 'Requirement revision', role);
+        row.approved_revision = key;
+        delete row.refinement_revision;
+      } else {
+        delete row.refinement_revision;
+      }
+      await saveProject(env.DB, proj, `Requirement revision ${nextState}`, row.answer || '', String(oldBody.proposed || ''));
+    } else if (nextState === 'approved') {
+      const proj = await loadProject(env.DB, token);
+      const rowsById = new Map(((proj.rows ?? []) as Row[]).map((r) => [r.id, r]));
+      if (await isItemStale(env.DB, token, { body: oldBody }, rowsById)) {
+        throw new HttpError(409, 'Inputs changed. Revise the record before approval.');
+      }
+    }
+
+    // Handle replaces
+    const replaces = String(body.replaces || '').trim();
+    if (replaces) {
+      if (replaces === key) throw new HttpError(422, 'A record cannot replace itself.');
+      const repRow = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(replaces, token).first<any>();
+      if (!repRow) throw new HttpError(404, 'Replaced record not found.');
+      if (repRow.kind !== existing.kind) throw new HttpError(422, 'Replacement must have the same kind.');
+      if (repRow.status === 'approved' && nextState === 'approved') {
+        const repBody = safeJson(repRow.body, {}) as Record<string, any>;
+        repBody.superseded_by = key;
+        const repNextVer = Number(repRow.version) + 1;
+        await env.DB.batch([
+          env.DB.prepare(`UPDATE work_items SET status='superseded', version=?, body=?, actor=?, at=? WHERE id=? AND project=?`)
+            .bind(repNextVer, JSON.stringify(repBody), actorId, now, replaces, token),
+          env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`)
+            .bind(replaces, repNextVer, JSON.stringify(repBody), 'superseded', actorId, now),
+        ]);
+      }
+    }
+
+    const updatedBody = { ...oldBody, review_rationale: rationale, reviewed_by: user?.handle ?? 'local', reviewed_at: now };
+    const updRes = await env.DB.prepare(
+      `UPDATE work_items SET status=?, body=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=?`
+    ).bind(nextState, JSON.stringify(updatedBody), actorId, now, key, token, expectedVersion).run();
+    const changes = (updRes.meta as { changes?: number } | undefined)?.changes;
+    if (!changes) throw new HttpError(409, 'Record changed. Reload before reviewing.');
+
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(updatedBody), nextState, actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `${existing.kind} ${nextState}`, key, now),
+    ]);
+
+    if (existing.actor && existing.actor !== actorId) {
+      await env.DB.prepare(
+        `INSERT INTO notices(project,recipient,message,target,is_read,at) VALUES(?,?,?,?,0,?)`
+      ).bind(token, existing.actor, `${existing.kind} "${oldBody.title || key}" marked ${nextState}.`, key, now).run();
+    }
+
+    const updated = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+    return c.json(unpackWorkItem(updated, user?.handle ?? null, false));
+  });
+
+  // POST /api/v1/projects/:token/studio/items/:key/regenerate
+  app.post('/api/v1/projects/:token/studio/items/:key/regenerate', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const key = c.req.param('key');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{ version: number; rationale: string }>();
+    if (!body.rationale?.trim()) throw new HttpError(422, 'Provide a regeneration rationale.');
+
+    const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=? AND kind='Artifact'`).bind(key, token).first<any>();
+    if (!existing) throw new HttpError(404, 'Artifact not found.');
+    const artifact = safeJson(existing.body, {}) as Record<string, any>;
+    const proj = await loadProject(env.DB, token);
+    const rowsById = new Map(((proj.rows ?? []) as Row[]).map((r) => [r.id, r]));
+
+    const reqIds = Array.isArray(artifact.requirements) ? artifact.requirements : [];
+    const kind = artifact.kind || artifact.type || 'Requirements specification';
+    const regenerated = artifactGenerate(kind, artifact.title || 'Artifact', proj, reqIds, artifact.notes ?? '');
+    if (kind === 'API design') {
+      const selectedRows = ((proj.rows ?? []) as Row[]).filter((r) => reqIds.includes(r.id));
+      regenerated.openapi = buildOpenApiSpec(artifact.title || 'API Design', selectedRows);
+    }
+    regenerated.regeneration_rationale = body.rationale.trim();
+    await groundDocument(env.DB, token, regenerated, reqIds, rowsById);
+
+    const expectedVersion = Number(body.version);
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const res = await env.DB.prepare(
+      `UPDATE work_items SET body=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=?`
+    ).bind(JSON.stringify(regenerated), actorId, now, key, token, expectedVersion).run();
+    const changes = (res.meta as { changes?: number } | undefined)?.changes;
+    if (!changes) throw new HttpError(409, 'Artifact changed. Reload before regenerating.');
+
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(regenerated), existing.status, actorId, now),
+      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Regenerated ${kind}`, key, now),
+    ]);
+    const updated = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+    return c.json(unpackWorkItem(updated, user?.handle ?? null, false));
+  });
+
+  // POST /api/v1/projects/:token/studio/compare
+  app.post('/api/v1/projects/:token/studio/compare', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+
+    const segs = await env.DB.prepare(
+      `SELECT s.id AS source, v.id AS version, g.id AS segment, g.text, g.start, g.locator
+       FROM sources s
+       JOIN source_versions v ON v.id = s.current_version_id
+       JOIN source_extractions x ON x.id = (
+         SELECT id FROM source_extractions WHERE version=v.id AND status IN ('ok','warning') ORDER BY created DESC, rowid DESC LIMIT 1
+       )
+       JOIN source_segments g ON g.extraction = x.id
+       WHERE s.project=? AND s.removed=0
+       ORDER BY s.id, g.ordinal LIMIT 200`
+    ).bind(token).all<any>();
+
+    const refs = (segs.results ?? []).map((r) => ({
+      source: r.source as string,
+      version: r.version as string,
+      segment: r.segment as string,
+      quote: (r.text as string).slice(0, 500),
+      start: Number(r.start),
+      end: Number(r.start) + Math.min(500, (r.text as string).length),
+      locator: safeJson(r.locator, {}),
+    }));
+
+    const precRow = await env.DB.prepare(
+      `SELECT body FROM work_items WHERE project=? AND kind='Source precedence' ORDER BY at LIMIT 1`
+    ).bind(token).first<{ body: string }>();
+    const order: string[] = precRow ? ((safeJson(precRow.body, {}) as any).order ?? []) : [];
+    const rank = new Map(order.map((s, i) => [s, i]));
+
+    const existingRes = await env.DB.prepare(
+      `SELECT json_extract(body, '$.fingerprint') AS fp FROM work_items WHERE project=? AND kind='Comparison'`
+    ).bind(token).all<{ fp: string }>();
+    const seenFp = new Set((existingRes.results ?? []).map((r) => r.fp).filter(Boolean));
+
+    const STOP = new Set('a an the is are be must shall should can will of to with by for and in on our users user customers system support have'.split(' '));
+    const termsOf = (t: string) => new Set(((t.toLowerCase().match(/[a-z0-9]+/g)) ?? []).filter((w) => !STOP.has(w)));
+
+    let checked = 0;
+    let created = 0;
+    let capped = false;
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const stmts: any[] = [];
+
+    for (let i = 0; i < refs.length; i++) {
+      for (let j = i + 1; j < refs.length; j++) {
+        if (refs[i].source === refs[j].source) continue;
+        checked++;
+        if (checked > 1500) { capped = true; break; }
+        const left = refs[i];
+        const right = refs[j];
+        const opposing = contradictionDetect([{ id: 'l', text: left.quote }, { id: 'r', text: right.quote }]).length > 0;
+        const identical = left.quote.toLowerCase() === right.quote.toLowerCase();
+        const t1 = termsOf(left.quote);
+        const t2 = termsOf(right.quote);
+        const common = [...t1].filter((w) => t2.has(w));
+        const unionSize = new Set([...t1, ...t2]).size;
+        const jaccard = common.length / Math.max(1, unionSize);
+
+        if (!opposing && !identical && !(common.length >= 2 && jaccard >= 0.35)) continue;
+        const relation = opposing ? 'contradictory' : identical || jaccard >= 0.75 ? 'equivalent' : 'overlapping';
+        const fp = await sha256Hex(`${left.source}|${left.quote}|${right.source}|${right.quote}|${relation}`);
+        if (seenFp.has(fp)) continue;
+        seenFp.add(fp);
+
+        let precedence: Record<string, unknown> | null = null;
+        const rl = rank.get(left.source);
+        const rr = rank.get(right.source);
+        if (rl !== undefined && rr !== undefined && rl !== rr) {
+          const [higher, lower] = rl < rr ? [left.source, right.source] : [right.source, left.source];
+          precedence = {
+            higher,
+            lower,
+            advisory: true,
+            basis: 'Project source precedence. A reviewer decides whether it applies to this statement.',
+          };
+        }
+
+        const payload = {
+          fingerprint: fp,
+          title: `Cross-source ${relation}: ${left.quote.slice(0, 60)}`,
+          reason: relation === 'contradictory'
+            ? 'These statements from different sources appear to conflict.'
+            : 'Compare the two extractions in context before deciding whether they describe the same obligation.',
+          relation,
+          precedence,
+          evidence: [left, right],
+        };
+        const wid = uid();
+        stmts.push(
+          env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(wid, token, 'Comparison', 1, 'open', JSON.stringify(payload), actorId, now),
+          env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(wid, 1, JSON.stringify(payload), 'open', actorId, now)
+        );
+        created++;
+        if (created >= 30) { capped = true; break; }
+      }
+      if (capped) break;
+    }
+
+    if (stmts.length > 0) await env.DB.batch(stmts);
+    return c.json({ created, capped, checked });
+  });
+
+  // GET /api/v1/projects/:token/studio/drift/:source
+  app.get('/api/v1/projects/:token/studio/drift/:source', async (c) => {
+    const env = c.env;
+    const source = c.req.param('source');
+    const versions = await env.DB.prepare(
+      `SELECT v.id, v.version, (SELECT text FROM source_extractions WHERE version=v.id AND status IN ('ok','warning') ORDER BY created DESC, rowid DESC LIMIT 1) AS text
+       FROM source_versions v WHERE v.source=? ORDER BY v.version DESC LIMIT 2`
+    ).bind(source).all<any>();
+    if ((versions.results?.length ?? 0) < 2) return c.json({});
+    const old = versions.results![1];
+    const newer = versions.results![0];
+    const oldLines = (old.text || '').split('\n');
+    const newLines = (newer.text || '').split('\n');
+    const changes: string[] = [];
+    const maxLen = Math.max(oldLines.length, newLines.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (oldLines[i] !== newLines[i]) {
+        changes.push(`-${oldLines[i] ?? ''}`);
+        changes.push(`+${newLines[i] ?? ''}`);
+      }
+      if (changes.length > 300) break;
+    }
+    return c.json({ before: old.id, after: newer.id, changes, truncated: changes.length > 300 });
+  });
+
+  // Team routes
+  app.post('/api/v1/projects/:token/studio/team/invite', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const body = await c.req.json<{ handle: string; role: string }>();
+    const invited = await env.DB.prepare(`SELECT id FROM users WHERE handle=?`).bind((body.handle || '').toLowerCase()).first<{ id: string }>();
+    if (!invited) throw new HttpError(404, 'User not found.');
+    if (!['Editor', 'Reviewer', 'Viewer'].includes(body.role)) throw new HttpError(422, 'Choose Editor, Reviewer or Viewer.');
+    if (await roleOf(env.DB, token, invited.id)) throw new HttpError(409, 'User is already a member.');
+    const raw = randomToken(30);
+    const digest = await sha256Hex(raw);
+    const expires = nowUnix() + 86400;
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM invitations WHERE project=? AND invited=?`).bind(token, invited.id),
+      env.DB.prepare(`INSERT INTO invitations VALUES(?,?,?,?,?)`).bind(digest, token, invited.id, body.role, expires),
+    ]);
+    return c.json({ invitation: raw, expires_in_hours: 24 });
+  });
+
+  app.delete('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const targetUid = c.req.param('uid');
+    const role = (c.get('role' as never) as string) || '';
+    if (role !== 'Owner') throw new HttpError(403, 'Only owners can remove members.');
+    const targetRole = await roleOf(env.DB, token, targetUid);
+    if (!targetRole || targetRole === 'Owner') throw new HttpError(409, 'Cannot remove the project owner or missing member.');
+    await env.DB.prepare(`DELETE FROM members WHERE project=? AND user_id=?`).bind(token, targetUid).run();
+    return c.json({ revoked: true });
+  });
+
+  app.put('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const targetUid = c.req.param('uid');
+    const body = await c.req.json<{ role: string }>();
+    const role = (c.get('role' as never) as string) || '';
+    if (role !== 'Owner') throw new HttpError(403, 'Only owners can change roles.');
+    if (!['Editor', 'Reviewer', 'Viewer'].includes(body.role)) throw new HttpError(422, 'Choose Editor, Reviewer or Viewer.');
+    const targetRole = await roleOf(env.DB, token, targetUid);
+    if (!targetRole || targetRole === 'Owner') throw new HttpError(409, 'Cannot change the owner role or missing member.');
+    await env.DB.prepare(`UPDATE members SET role=? WHERE project=? AND user_id=?`).bind(body.role, token, targetUid).run();
+    return c.json({ role: body.role });
+  });
+
+  app.post('/api/v1/projects/:token/studio/notifications/:key/read', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const key = c.req.param('key');
+    const user = c.get('user' as never) as { id: string } | null;
+    if (user) {
+      await env.DB.prepare(`UPDATE notices SET is_read=1 WHERE id=? AND project=? AND recipient=?`).bind(key, token, user.id).run();
+    }
+    return c.json({ read: true });
+  });
+
+  // GET /api/v1/projects/:token/studio/items/:key/export/:fmt
+  app.get('/api/v1/projects/:token/studio/items/:key/export/:fmt', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const key = c.req.param('key');
+    const fmt = c.req.param('fmt').toLowerCase();
+    const row = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+    if (!row) throw new HttpError(404, 'Artifact not found.');
+    if (row.kind !== 'Artifact') throw new HttpError(422, 'Choose a technical artifact.');
+
+    const unpacked = unpackWorkItem(row);
+    const d = unpacked.body as Record<string, any>;
+    const srcVers = Array.isArray(d.basis?.source_versions) ? d.basis.source_versions : [];
+    const text = `${d.text || `# ${d.title || key}`}\n\nRevision ${unpacked.version} · ${unpacked.status} · ${unpacked.at}\n` +
+      srcVers.map(([sid, ver]: [string, string]) => `Source ${sid} · version ${ver}`).join('\n');
+
+    const filename = `briefready-${key}-v${unpacked.version}.${fmt}`;
+    if (fmt === 'pdf') {
+      const pdfBytes = renderPdf(text);
+      return new Response(pdfBytes, {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${filename}"` },
+      });
+    }
+    if (fmt === 'docx') {
+      const docxBytes = renderDocx(text);
+      return new Response(docxBytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'Content-Disposition': `attachment; filename="${filename}"`,
+        },
+      });
+    }
+    if (fmt === 'openapi') {
+      if (!d.openapi) throw new HttpError(422, 'OpenAPI export is only available for API design artifacts.');
+      return new Response(JSON.stringify(d.openapi, null, 2), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${filename}.json"` },
+      });
+    }
+    if (fmt === 'json') {
+      return new Response(JSON.stringify(unpacked, null, 2), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${filename}"` },
+      });
+    }
+    if (fmt === 'csv') {
+      const reqPairs: Array<[string, string]> = Array.isArray(d.basis?.requirements) ? d.basis.requirements : [];
+      return new Response(renderCsv(reqPairs), {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"` },
+      });
+    }
+    if (fmt === 'md' || fmt === 'markdown') {
+      return new Response(text, {
+        status: 200,
+        headers: { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"` },
+      });
+    }
+    throw new HttpError(422, `Unsupported export format '${fmt}'.`);
+  });
+
+  app.get('/api/v1/projects/:token/studio/interpretations', async (c) => {
+    const item = await loadProject(c.env.DB, c.req.param('token'));
+    return c.json(interpretations(item));
+  });
+
+  app.post('/api/v1/projects/:token/studio/citations', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<Record<string, any>>();
+    const key = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const evidenceEntry = {
+      source: body.source,
+      version: body.version,
+      extraction: body.extraction ?? body.extraction_id ?? null,
+      segment: body.segment ?? body.segment_id ?? null,
+      quote: body.quote,
+      start: body.start,
+      end: body.end,
+      locator: body.locator ?? {},
+    };
+    const payload = {
+      title: body.title || `Citation: ${String(body.quote || '').slice(0, 60)}`,
+      requirement: body.requirement,
+      evidence: [evidenceEntry],
+      ...evidenceEntry,
+    };
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Citation', 1, 'linked', JSON.stringify(payload), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'linked', actorId, now),
+    ]);
+    return c.json({ id: key, project: token, kind: 'Citation', version: 1, status: 'linked', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
+  });
+
+  // GET /api/v1/projects/:token/studio/impact/:requirement
+  app.get('/api/v1/projects/:token/studio/impact/:requirement', async (c) => {
+    const result = await impactOf(c.env.DB, c.req.param('token'), [c.req.param('requirement')]);
+    return c.json(result);
+  });
+
+  app.get('/api/v1/projects/:token/studio/completeness', async (c) => {
+    const item = await loadProject(c.env.DB, c.req.param('token'));
+    return c.json(assessCompleteness(item));
+  });
+
+  app.get('/api/v1/projects/:token/studio/readiness', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const item = await loadProject(env.DB, token);
+    const workResult = await env.DB.prepare(`SELECT id, kind, status, body FROM work_items WHERE project=?`).bind(token).all<any>();
+    const work = (workResult.results ?? []).map((r) => ({ ...safeJson(r.body, {}), id: r.id, kind: r.kind, status: r.status, body: safeJson(r.body, {}) }));
+    const coverage = assessCompleteness(item);
+    return c.json(assessReadiness(item, work as Entry[], coverage));
+  });
+
+  app.post('/api/v1/projects/:token/studio/refinements', async (c) => {
+    const body = await c.req.json<{ requirement: string; text?: string }>();
+    const item = await loadProject(c.env.DB, c.req.param('token'));
+    const row = ((item.rows ?? []) as Row[]).find((r) => r.id === body.requirement);
+    if (!row) throw new HttpError(404, 'Requirement not found.');
+    return c.json(refinementProposal(row, body.text));
+  });
+
+  // POST /api/v1/projects/:token/studio/requirements/:key/refinements/apply
+  app.post('/api/v1/projects/:token/studio/requirements/:key/refinements/apply', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const key = c.req.param('key');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{ text?: string; proposed?: string; changes?: unknown[]; revision?: number }>();
+    const proposedText = String(body.text ?? body.proposed ?? '').trim();
+    if (!proposedText || proposedText.length > 64000) throw new HttpError(422, 'Provide refined wording.');
+
+    const item = await loadProject(env.DB, token);
+    const row = ((item.rows ?? []) as Row[]).find((r) => r.id === key);
+    if (!row) throw new HttpError(404, 'Requirement not found.');
+    if (body.revision !== undefined && body.revision !== item.revision) {
+      throw new HttpError(409, 'Project changed. Reload before applying.');
+    }
+    const previous = row.answer || '';
+    if (previous === proposedText) throw new HttpError(409, 'Wording is unchanged.');
+
+    const revId = uid();
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+    const revBody = {
+      title: `Refinement for ${row.title}`,
+      requirement: key,
+      previous,
+      proposed: proposedText,
+      changes: body.changes ?? [],
+    };
+
+    row.answer = proposedText;
+    row.refinement_revision = revId;
+    if (row.lifecycle === 'Confirmed') {
+      row.lifecycle = 'Unreviewed';
+      row.decisionOrigin = 'Edited after approval';
+    }
+    syncRowStatus(row);
+
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(revId, token, 'Requirement revision', 1, 'submitted', JSON.stringify(revBody), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(revId, 1, JSON.stringify(revBody), 'submitted', actorId, now),
+    ]);
+    await saveProject(env.DB, item, `Refinement applied to ${row.title}`, previous, proposedText);
+
+    return c.json({
+      revision: revId,
+      lifecycle: row.lifecycle,
+      previous,
+      unresolved: unresolvedPlaceholders(proposedText),
+      message: 'Refinement applied as a pending revision for review.',
+    });
+  });
+
+  app.get('/api/v1/projects/:token/studio/traceability', async (c) => {
+    const item = await loadProject(c.env.DB, c.req.param('token'));
+    return c.json(await traceabilityMatrix(item, c.env.DB));
+  });
+
+  // GET /api/v1/projects/:token/studio/items/:key/diff/:before/:after
+  app.get('/api/v1/projects/:token/studio/items/:key/diff/:before/:after', async (c) => {
+    const env = c.env;
+    const key = c.req.param('key');
+    const before = c.req.param('before');
+    const after = c.req.param('after');
+    const vBefore = await env.DB.prepare(`SELECT body FROM work_versions WHERE item=? AND version=?`).bind(key, Number(before)).first<{ body: string }>();
+    const vAfter = await env.DB.prepare(`SELECT body FROM work_versions WHERE item=? AND version=?`).bind(key, Number(after)).first<{ body: string }>();
+    if (!vBefore || !vAfter) throw new HttpError(404, 'Version not found.');
+    const bLines = JSON.stringify(safeJson(vBefore.body, {}), null, 2).split('\n');
+    const aLines = JSON.stringify(safeJson(vAfter.body, {}), null, 2).split('\n');
+    const lines: string[] = [];
+    const maxLen = Math.max(bLines.length, aLines.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (bLines[i] !== aLines[i]) {
+        lines.push(`- ${bLines[i] ?? ''}`);
+        lines.push(`+ ${aLines[i] ?? ''}`);
+      }
+      if (lines.length >= 300) break;
+    }
+    return c.json({ item: key, before: Number(before), after: Number(after), lines, truncated: lines.length >= 300 });
+  });
+
+  // GET /api/v1/projects/:token/studio/precedence
+  app.get('/api/v1/projects/:token/studio/precedence', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const precRow = await env.DB.prepare(
+      `SELECT * FROM work_items WHERE project=? AND kind='Source precedence' ORDER BY at LIMIT 1`
+    ).bind(token).first<any>();
+    const record = precRow ? unpackWorkItem(precRow) : null;
+    const order: string[] = record ? ((record.body as any).order ?? []) : [];
+    const rankMap = new Map(order.map((s, i) => [s, i + 1]));
+
+    const srcRows = await env.DB.prepare(
+      `SELECT id, label, removed, current_version_id FROM sources WHERE project=? ORDER BY id`
+    ).bind(token).all<any>();
+    const sources = (srcRows.results ?? []).map((s) => ({
+      id: s.id,
+      label: s.label,
+      removed: s.removed,
+      current_version_id: s.current_version_id,
+      rank: rankMap.get(s.id) ?? null,
+    }));
+
+    return c.json({
+      sources,
+      record,
+      note: 'Precedence is what the project states; it is never inferred from a newer file or from an AI suggestion. It is shown on comparison findings as a hint only.',
+    });
+  });
+
+  // POST /api/v1/projects/:token/studio/precedence
+  app.post('/api/v1/projects/:token/studio/precedence', async (c) => {
+    const env = c.env;
+    const token = c.req.param('token');
+    const user = c.get('user' as never) as { id: string; handle: string } | null;
+    const body = await c.req.json<{ sources?: string[]; order?: string[]; note?: string }>();
+    const order = body.sources ?? body.order ?? [];
+    if (!Array.isArray(order) || order.length === 0) throw new HttpError(422, 'Select at least one source.');
+
+    const srcRows = await env.DB.prepare(`SELECT id FROM sources WHERE project=?`).bind(token).all<{ id: string }>();
+    const validIds = new Set((srcRows.results ?? []).map((r) => r.id));
+    for (const s of order) {
+      if (!validIds.has(s)) throw new HttpError(422, `Unknown source '${s}'.`);
+    }
+
+    const existing = await env.DB.prepare(
+      `SELECT * FROM work_items WHERE project=? AND kind='Source precedence' ORDER BY at LIMIT 1`
+    ).bind(token).first<any>();
+    const payload = { title: 'Authoritative source precedence', order, note: body.note ?? '' };
+    const now = nowIso();
+    const actorId = user?.id ?? null;
+
+    if (existing) {
+      const nextVer = Number(existing.version) + 1;
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE work_items SET body=?, status='set', version=?, actor=?, at=? WHERE id=?`).bind(JSON.stringify(payload), nextVer, actorId, now, existing.id),
+        env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(existing.id, nextVer, JSON.stringify(payload), 'set', actorId, now),
+      ]);
+      return c.json({ id: existing.id, project: token, kind: 'Source precedence', version: nextVer, status: 'set', body: payload, actor: actorId, at: now });
+    }
+
+    const key = uid();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Source precedence', 1, 'set', JSON.stringify(payload), actorId, now),
+      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'set', actorId, now),
+    ]);
+    return c.json({ id: key, project: token, kind: 'Source precedence', version: 1, status: 'set', body: payload, actor: actorId, at: now });
+  });
+}

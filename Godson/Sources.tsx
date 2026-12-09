@@ -57,6 +57,24 @@ function quoteOf(segment: SourceSegment) {
   return segment.text.length > 2000 ? segment.text.slice(0, 2000) : segment.text;
 }
 
+async function extractInWorker(file: File, ext: string): Promise<any> {
+  const buffer = await file.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./extractWorker.ts", import.meta.url), { type: "module" });
+    const id = Math.random().toString(36).slice(2);
+    worker.onmessage = (ev) => {
+      worker.terminate();
+      if (ev.data?.ok) resolve(ev.data.result);
+      else reject(new Error(ev.data?.error || "Browser extraction failed."));
+    };
+    worker.onerror = (err) => {
+      worker.terminate();
+      reject(new Error(err.message || "Worker error."));
+    };
+    worker.postMessage({ id, ext, buffer }, [buffer]);
+  });
+}
+
 export function Sources({ token, project }: { token: string; project: Project }) {
   const [linkedRequirement,linkRequirement]=useState("");
   const [drift,setDrift]=useState<{source:string;changes:string[]}|null>(null);
@@ -248,7 +266,21 @@ export function Sources({ token, project }: { token: string; project: Project })
         versionOf ? { version_of: versionOf } : distinct ? {distinct:"true"} : {},
         setProgress,
       );
-      setNotice(body.reused ? body.message : `${file.name} uploaded and extracted.`);
+      let statusNote = body.reused ? body.message : `${file.name} uploaded and extracted.`;
+      if (!body.reused && ["pdf", "docx", "xlsx"].includes(ext) && body.version?.status === "uploaded") {
+        try {
+          const extracted = await extractInWorker(file, ext);
+          await apiV1(
+            `${root}/${encodeURIComponent(body.source.id)}/versions/${encodeURIComponent(body.version.id)}/extraction`,
+            "POST",
+            extracted,
+          );
+          statusNote = `${file.name} uploaded and extracted in browser (client-extracted provenance).`;
+        } catch (extErr) {
+          statusNote = `${file.name} uploaded; browser extraction could not parse text (${extErr instanceof Error ? extErr.message : "error"}).`;
+        }
+      }
+      setNotice(statusNote);
       await load();
       setSelected(body.source.id);
       setVersionId(body.version.id);
