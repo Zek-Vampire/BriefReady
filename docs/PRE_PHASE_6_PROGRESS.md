@@ -27,6 +27,24 @@ The follow-up repair brief identified six remaining gaps. This checkout now incl
 
 Regression coverage was extended for concurrent invitation acceptance. This follow-up has **not** completed the broader six-fix acceptance run: `npm run build` passes, but Wrangler cannot start in this restricted environment (`uv_interface_addresses returned Unknown system error 1`), so `npm run test:worker` could not exercise the Worker. The earlier Worker and Python pass counts in this report are the prior baseline, not verification of these new edits. No deploy, remote D1 operation, or Git mutation was performed.
 
+### Runtime-fix follow-up — actual results
+
+The narrower runtime-fixes brief addressed the two reported failures. The invitation regression now checks the `/studio` response shape and signup's `{ id, handle }` contract, retains concurrent/replay/foreign-invitee checks, and accepts only a 404 or 409 for the losing concurrent request. `atomicMutation()` now runs each independent precondition as its own assertion pair in the same D1 batch; artifact review and `saveProject()` pass these guards independently. Artifact staleness now receives the record kind so legacy artifacts are rejected as stale.
+
+| Command | Actual result |
+|---|---|
+| `npm run build` | PASS |
+| `npm --prefix Godson run build` | PASS |
+| `node --check tests/worker-smoke.test.mjs` | PASS |
+| `node --test tests/mutations.test.mjs` | PASS, 1 parent test and 3 rollback/success subtests |
+| `npm run test:worker` | BLOCKED, helper tests passed but Worker smoke test could not connect because Wrangler was not running |
+| Fresh local D1 migration with Wrangler | BLOCKED, `listen EPERM: operation not permitted 127.0.0.1` while applying migrations |
+| `curl http://127.0.0.1:8788/api/health` | BLOCKED, local socket access denied |
+| `Siddharth/.venv/bin/python -m pytest -q -p no:cacheprovider Anushree/` | INTERRUPTED after the sandboxed run hung without producing results; no pass is claimed |
+| Protected SQLite SHA-256 before / after | PASS, unchanged: `7e2cb7b7b61d2db9420b3850fc64d764e6ff29b7d8c5f787f34539cb385572b9` |
+
+Modified in this runtime follow-up: `package.json`, `src/mutations.ts`, `src/services.ts`, `src/studio.ts`, `tests/worker-smoke.test.mjs`, and new `tests/mutations.test.mjs`. Documentation updated: this file and `PRE_PHASE_6_ACCEPTANCE_MATRIX.md`. No commit, deployment, remote database operation, or protected database write was made.
+
 | Check | Result |
 |---|---|
 | `npx tsc --noEmit` | PASS |

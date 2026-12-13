@@ -704,9 +704,9 @@ app.post('/api/projects/:token/assistant', async (c) => {
   const history = item.transcript;
   const message = (body.message || '').trim();
   if (!message && history.length) return c.json(history[0].assistant);
-  const rows = workspaceProjection(item)['rows'] as any[];
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  const decisions = rows.slice(0, 50).map((r) => ({ id: r.id, title: r.title, answer: r.answer, status: r.lifecycle }));
+  let rows = workspaceProjection(item)['rows'] as any[];
+  let byId = new Map(rows.map((r) => [r.id, r]));
+  let decisions = rows.slice(0, 50).map((r) => ({ id: r.id, title: r.title, answer: r.answer, status: r.lifecycle }));
   const previouslySuggestedTopics = history.flatMap((turn: any) =>
     Array.isArray(turn.assistant?.recommendations)
       ? turn.assistant.recommendations.map((rec: any) => rec.topic)
@@ -746,10 +746,56 @@ app.post('/api/projects/:token/assistant', async (c) => {
     await saveProject(env.DB, item, 'Assistant conversation');
     return c.json(result);
   }
+  if (asksForMoreCategories && !asksForAlternative) {
+    // Older projects may have been created before the full set of source-backed
+    // categories was extracted. Reconcile only on this explicit user request,
+    // so existing decisions retain their IDs and ordinary reads stay read-only.
+    const existingIds = new Set((item.rows as Row[]).map((row) => row.id));
+    const sourceBackedRows = extract(item.source, [], item.project_type)
+      .filter((row) => !existingIds.has(row.id) && (row.refs?.length ?? 0) > 0);
+    if (sourceBackedRows.length) {
+      item.rows.push(...sourceBackedRows);
+      rows = workspaceProjection(item)['rows'] as any[];
+      byId = new Map(rows.map((row) => [row.id, row]));
+      decisions = rows.slice(0, 50).map((row) => ({ id: row.id, title: row.title, answer: row.answer, status: row.lifecycle }));
+    }
+  }
   const unseenOpenRows = rows.filter((row) =>
     !['Confirmed', 'Rejected', 'Deferred', 'Not applicable'].includes(row.lifecycle) &&
     !previouslySuggestedTopics.includes(row.id)
   );
+  if (asksForMoreCategories && !asksForAlternative) {
+    const groundedStartingPoints: Record<string, string> = {
+      content: 'Marketing supplies final copy and images, with approval recorded before launch.',
+      deadline: 'Agree the launch milestone after the page scope and content handoff are confirmed.',
+      acceptance: 'Marketing approves the final copy and the campaign owner signs off on the page before launch.',
+    };
+    const remainingRecommendations = unseenOpenRows
+      .map((row: any) => {
+        const proposal = groundedStartingPoints[row.id] || row.choices?.[0] || row.evidence?.trim();
+        if (!proposal || proposal.length > 500) return null;
+        return {
+          topic: row.id,
+          proposal,
+          reason: row.evidence
+            ? `This follows the project request: “${String(row.evidence).slice(0, 300)}”`
+            : `This is an open ${String(row.title || 'decision').toLowerCase()} in the project scope.`,
+        };
+      })
+      .filter((rec: any): rec is { topic: string; proposal: string; reason: string } => Boolean(rec))
+      .slice(0, 3);
+    if (remainingRecommendations.length) {
+      const result = {
+        reply: 'You have additional decisions in the request that are not covered by the first three. Here are grounded starting points; approving one updates only its linked project decision.',
+        recommendations: remainingRecommendations,
+        exploratory_stage: 'recommendations',
+      };
+      history.push({ user: message, assistant: result });
+      if (history.length > 16) history.splice(1, 1);
+      await saveProject(env.DB, item, 'Assistant conversation');
+      return c.json(result);
+    }
+  }
   if (asksForMoreCategories && !asksForAlternative && unseenOpenRows.length === 0) {
     const typeOrder: Record<string, string[]> = {
       'Landing page': ['lead_capture', 'accessibility', 'analytics', 'content', 'search', 'security', 'privacy', 'integrations'],

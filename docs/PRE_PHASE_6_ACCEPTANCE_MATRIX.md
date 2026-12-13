@@ -45,6 +45,19 @@ The entries below supersede the earlier runtime PASS labels for affected areas u
 | Upload cleanup race | BLOCKED | Failure cleanup no longer deletes adopted bytes; reuse validates full reconstructed content. D1 failure injection and concurrency checks remain. |
 | Updated Worker smoke suite | BLOCKED | `npm run test:worker` could not connect because Wrangler did not start; earlier 9-test pass is only baseline evidence. |
 
+## Runtime-fix follow-up — 2026-12-13
+
+| Check | Status | Actual evidence |
+|---|---|---|
+| Invitation acceptance test contract | BLOCKED | Test updated to `/studio`, signup `{ id, handle }`, one 200 plus one 404/409, one persisted membership, replay rejection, and foreign invitee rejection. The Worker test could not run because local Wrangler startup was blocked. |
+| Independent D1 assertions | PARTIAL | Added three helper regression subtests for successful cleanup, false second assertion rollback, and later-statement failure rollback. They pass against a transactional D1 mock; the actual D1 batch path remains unverified. |
+| Artifact approval query depth | BLOCKED | Artifact approval now sends each existing authorization, requirement, source/extraction, linked-version, and replacement guard as an independent assertion. Actual fixture could not run because Wrangler migration startup failed with `listen EPERM` on `127.0.0.1`. |
+| Worker TypeScript build | PASS | `npm run build` completed successfully. |
+| Frontend production build | PASS | `npm --prefix Godson run build` completed successfully. |
+| Worker smoke suite | BLOCKED | `npm run test:worker` reported the helper tests passing and Worker smoke test failing because no local Worker could start. |
+| Python suite | BLOCKED | Sandboxed pytest invocation hung and was interrupted before results; no pass is claimed for this follow-up. |
+| Protected SQLite unchanged | PASS | Before and after hash: `7e2cb7b7b61d2db9420b3850fc64d764e6ff29b7d8c5f787f34539cb385572b9`. |
+
 ## Production-only measurements
 
 Cloudflare Workers Free documents a 10 ms CPU limit and 128 MB memory limit. Local tests cannot establish that scrypt login, large project serialization, document processing, or analysis fit the deployed CPU budget. Measure those against the real Worker before rollout. The current compatibility date enables Node compatibility by default; Cloudflare documents `node:crypto` support. References: [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Node.js crypto API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/crypto/), [compatibility flags](https://developers.cloudflare.com/workers/configuration/compatibility-flags/).

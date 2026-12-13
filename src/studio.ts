@@ -759,7 +759,7 @@ export function registerStudioRoutes(app: AppHono): void {
     if (nextState === 'approved') {
       const proj = await loadProject(env.DB, token);
       const rowsById = new Map(((proj.rows ?? []) as Row[]).map((r) => [r.id, r]));
-      if (await isItemStale(env.DB, token, { body: oldBody }, rowsById)) {
+      if (await isItemStale(env.DB, token, { kind: existing.kind, body: oldBody }, rowsById)) {
         throw new HttpError(409, 'Inputs changed. Revise the record before approval.');
       }
     }
@@ -857,11 +857,10 @@ export function registerStudioRoutes(app: AppHono): void {
         `INSERT INTO notices(project,recipient,message,target,is_read,at) VALUES(?,?,?,?,0,?)`
       ).bind(token, existing.actor, `${existing.kind} "${oldBody.title || key}" marked ${nextState}.`, key, now));
     }
-    const predicate = `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?` +
-      extraPreconditions.map((guard) => ` AND EXISTS (${guard.sql})`).join('');
-    const values: Array<string | number | null> = [key, token, expectedVersion, oldStatus, ...extraPreconditions.flatMap((guard) => guard.values)];
+    const predicate = `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?`;
+    const values: Array<string | number | null> = [key, token, expectedVersion, oldStatus];
     try {
-      await atomicMutation(env.DB, predicate, values, statements);
+      await atomicMutation(env.DB, predicate, values, statements, extraPreconditions);
     } catch (error) {
       if (error instanceof Error && error.name === 'MutationPreconditionError') {
         throw new HttpError(409, 'Record changed. Reload before reviewing.');

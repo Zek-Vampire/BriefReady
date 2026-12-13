@@ -229,13 +229,8 @@ export async function saveProject(
     ...(options?.preconditionSql ? [{ sql: options.preconditionSql, values: options.preconditionValues ?? [] }] : []),
     ...(options?.preconditions ?? []),
   ];
-  const guardedPredicate = preconditions.reduce(
-    (sql, guard) => `${sql} AND EXISTS (${guard.sql})`,
-    predicateSql!
-  );
-  const guardedValues = [...predicateValues!, ...preconditions.flatMap((guard) => guard.values)];
   try {
-    await atomicMutation(db, guardedPredicate, guardedValues, stmts);
+    await atomicMutation(db, predicateSql!, predicateValues!, stmts, preconditions);
   } catch (error) {
     if (error instanceof MutationPreconditionError) {
       throw new HttpError(409, 'This project changed. Reload it before saving your edits.');
@@ -281,6 +276,9 @@ export const SPECS: Record<string, [string, RegExp, string]> = {
   'loyalty': ['Business', /loyalty|reward points/i, 'Which customer rewards, if any, are planned?'],
   'reports': ['Functional', /reports?|analytics/i, 'Which decisions should the reports support?'],
   'api_contract': ['Technical', /endpoint|api contract/i, 'What inputs, outputs and error cases should the API support?'],
+  'content': ['Content', /content|\bcopy\b|image|asset/i, 'Who supplies and approves the copy and images before launch?'],
+  'deadline': ['Delivery', /deadline|launch|quickly|soon|weeks?|months?/i, 'Which delivery milestone should the team plan toward?'],
+  'acceptance': ['Delivery', /accept|sign.off|approv/i, 'Who approves the work, and what must be checked before launch?'],
   'pages': ['Delivery', /\bpages?\b/i, 'Which pages are in scope?'],
   'responsive': ['Non-functional', /responsive|mobile.friendly/i, 'Which screen sizes and workflows should be tested?'],
   'hosting': ['Operational', /hosting|deploy/i, 'Who supplies hosting and approves deployment?'],

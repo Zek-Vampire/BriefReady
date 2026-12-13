@@ -155,6 +155,96 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     }
   });
 
+  await t.test('keeps explicit copy and launch decisions open after the first three approvals', async () => {
+    const intake = await request('/api/projects', 'POST', {
+      name: 'Campaign landing page',
+      source: 'Build a landing page for our summer campaign. Marketing owns the copy. We need approval before launch.',
+      use_groq: true,
+      allow_local_fallback: true,
+    }, ownerCookie);
+    assert.equal(intake.response.status, 200);
+    const assistantToken = intake.data.token;
+    const decisionIds = new Set(intake.data.rows.map((row) => row.id));
+    for (const id of ['pages', 'responsive', 'hosting', 'content', 'deadline', 'acceptance']) {
+      assert.ok(decisionIds.has(id), `expected source-backed decision ${id}`);
+    }
+    execFileSync('npx', [
+      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
+      '--command', `UPDATE projects SET ai=1 WHERE token='${assistantToken}'`,
+    ], {
+      cwd: process.cwd(),
+      stdio: 'ignore',
+      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
+    });
+
+    let revision = intake.data.revision;
+    for (const id of ['pages', 'responsive', 'hosting']) {
+      const approved = await request(`/api/projects/${encodeURIComponent(assistantToken)}/${id}`, 'PUT', {
+        revision,
+        answer: `Initial decision approved for ${id}.`,
+      }, ownerCookie);
+      assert.equal(approved.response.status, 200);
+      revision = approved.data.revision;
+    }
+    const afterThree = await request(`/api/projects/${encodeURIComponent(assistantToken)}`, 'GET', undefined, ownerCookie);
+    assert.equal(afterThree.data.readiness, 50, 'three of six source-backed decisions must not report full completion');
+
+    const more = await request(`/api/projects/${encodeURIComponent(assistantToken)}/assistant`, 'POST', {
+      message: 'give me more suggestions for different categories',
+    }, ownerCookie);
+    assert.equal(more.response.status, 200);
+    assert.deepEqual(more.data.recommendations.map((rec) => rec.topic), ['content', 'deadline', 'acceptance']);
+    assert.equal(more.data.exploratory_stage, 'recommendations');
+    assert.ok(more.data.recommendations.every((rec) => decisionIds.has(rec.topic)));
+
+    const nextIdeas = await request(`/api/projects/${encodeURIComponent(assistantToken)}/assistant`, 'POST', {
+      message: 'give me more suggestions',
+    }, ownerCookie);
+    assert.equal(nextIdeas.response.status, 200);
+    assert.equal(nextIdeas.data.exploratory_stage, 'offered');
+    assert.equal(nextIdeas.data.exploratory_categories.length, 3);
+  });
+
+  await t.test('repairs older projects with missing source-backed decisions when more suggestions are requested', async () => {
+    const source = 'Build a landing page for our summer campaign. Marketing owns the copy. We need approval before launch.';
+    const intake = await request('/api/projects', 'POST', {
+      name: 'Older campaign project', source, use_groq: true, allow_local_fallback: true,
+    }, ownerCookie);
+    assert.equal(intake.response.status, 200);
+    const legacyToken = intake.data.token;
+    execFileSync('npx', [
+      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
+      '--command', `DELETE FROM entities WHERE project='${legacyToken}' AND kind='rows' AND id IN ('content','deadline','acceptance')`,
+    ], {
+      cwd: process.cwd(), stdio: 'ignore',
+      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
+    });
+    execFileSync('npx', [
+      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
+      '--command', `UPDATE projects SET ai=1 WHERE token='${legacyToken}'`,
+    ], {
+      cwd: process.cwd(), stdio: 'ignore',
+      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
+    });
+
+    let revision = intake.data.revision;
+    for (const id of ['pages', 'responsive', 'hosting']) {
+      const approved = await request(`/api/projects/${encodeURIComponent(legacyToken)}/${id}`, 'PUT', {
+        revision, answer: `Approved ${id}.`,
+      }, ownerCookie);
+      assert.equal(approved.response.status, 200);
+      revision = approved.data.revision;
+    }
+    const more = await request(`/api/projects/${encodeURIComponent(legacyToken)}/assistant`, 'POST', {
+      message: 'give me more suggestions',
+    }, ownerCookie);
+    assert.equal(more.response.status, 200);
+    assert.deepEqual(more.data.recommendations.map((rec) => rec.topic), ['content', 'deadline', 'acceptance']);
+    const repaired = await request(`/api/projects/${encodeURIComponent(legacyToken)}`, 'GET', undefined, ownerCookie);
+    assert.equal(repaired.data.rows.length, 6);
+    assert.equal(repaired.data.readiness, 50);
+  });
+
   const editorSignup = await request('/api/v1/account/signup', 'POST', { handle: editorHandle, password });
   assert.equal(editorSignup.response.status, 201);
   const editorCookie = editorSignup.cookie;
@@ -214,8 +304,9 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const afterMismatch = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
     assert.equal(afterMismatch.data.revision, pendingProject.data.revision);
     const approved = await request(`/api/projects/${encodeURIComponent(token)}/${encodeURIComponent(row.id)}`, 'PUT', {
-      revision: pendingProject.data.revision,
-      answer: proposed,
+		revision: pendingProject.data.revision,
+		answer: proposed,
+		refinement: applied.data.revision,
     }, ownerCookie);
     assert.equal(approved.response.status, 200);
     const approvedRow = approved.data.rows.find((item) => item.id === row.id);
@@ -283,15 +374,29 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
       request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, reviewerSignup.cookie),
       request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, reviewerSignup.cookie),
     ]);
-    assert.equal(acceptRace.filter((result) => result.response.status === 200).length, 1);
-    assert.equal(acceptRace.filter((result) => result.response.status !== 200).length, 1);
-    const team = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/team`, 'GET', undefined, ownerCookie);
-    assert.equal(team.data.members.filter((member) => member.id === reviewerSignup.data.user.id).length, 1);
+    const statuses = acceptRace.map((result) => result.response.status).sort();
+    assert.equal(statuses.filter((status) => status === 200).length, 1);
+    const rejectedStatus = statuses.find((status) => status !== 200);
+    assert.ok([404, 409].includes(rejectedStatus), `unexpected invitation race result: ${statuses}`);
 
-    const third = await request('/api/v1/account/signup', 'POST', { handle: thirdHandle, password });
-    assert.equal(third.response.status, 201);
-    const reused = await request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, third.cookie);
-    assert.equal(reused.response.status, 404);
+    const team = await request(
+      `/api/v1/projects/${encodeURIComponent(token)}/studio`,
+      'GET', undefined, ownerCookie
+    );
+    assert.equal(team.response.status, 200);
+    assert.ok(Array.isArray(team.data.members));
+    assert.equal(
+      team.data.members.filter((member) => member.id === reviewerSignup.data.id).length,
+      1
+    );
+
+    const replay = await request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, reviewerSignup.cookie);
+    assert.ok([404, 409].includes(replay.response.status));
+
+    const thirdSignup = await request('/api/v1/account/signup', 'POST', { handle: thirdHandle, password });
+    assert.equal(thirdSignup.response.status, 201);
+    const foreignInvitee = await request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, thirdSignup.cookie);
+    assert.equal(foreignInvitee.response.status, 404);
   });
 
   await t.test('serves the analysis contract and persists an analysis run', async () => {
