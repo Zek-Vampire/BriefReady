@@ -82,6 +82,10 @@ export interface Project {
       recommendations: Proposal[];
       exploratory_categories?: string[];
       exploratory_stage?: string;
+      conversation_intent?: {
+        kind: 'replacement';
+        state: 'awaiting_topic';
+      };
     };
   }[];
 }

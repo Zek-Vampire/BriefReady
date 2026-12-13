@@ -117,6 +117,20 @@ function mentionedExploratoryIdeas(value: string): string[] {
   }).map((idea) => idea.id);
 }
 
+function normalizeDecisionTopic(value: string): string {
+  return value.toLowerCase().replace(/[_-]+/g, ' ').replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\b(the|decision|topic|requirement|category)\b/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function matchDecisionTopic(value: string, rows: Row[]): Row[] {
+  const topic = normalizeDecisionTopic(value);
+  if (!topic) return [];
+  return rows.filter((row) => [row.id, row.title].some((candidate) => {
+    const normalized = normalizeDecisionTopic(candidate);
+    return normalized === topic || normalized.split(' ').includes(topic);
+  }));
+}
+
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 // Security headers + API cache-control
@@ -728,8 +742,83 @@ app.post('/api/projects/:token/assistant', async (c) => {
     : refersToLastOfferedIdeas ? [...new Set(lastOfferedIdeas)] : [];
   const asksForIdeaDetails = /\b(suggest|suggestions|recommend|recommendations|details?|examples?|expand|develop|all)\b/i.test(message);
   const asksForMoreCategories = /\b(more|additional|different|other|new|remaining|left)\b/i.test(message) &&
-    /\b(suggest|recommend|idea|option|category|categories|area|areas)\b/i.test(message);
+    /\b(suggest(?:ions?)?|recommend(?:ations?)?|ideas?|options?|categor(?:y|ies)|areas?)\b/i.test(message);
   const asksForAlternative = /\b(alternative|instead|replace|reconsider|change)\b/i.test(message);
+  const asksForReplacement = asksForAlternative && /\b(suggest(?:ions?)?|recommend(?:ations?)?|ideas?|options?|alternative|alternatives|replace|reconsider|change)\b/i.test(message);
+  const pendingReplacement = history.at(-1)?.assistant?.conversation_intent?.kind === 'replacement' &&
+    history.at(-1)?.assistant?.conversation_intent?.state === 'awaiting_topic';
+  const cancellation = /\b(cancel|never mind|nevermind|forget it|stop|no thanks|no|nope|skip it)\b/i.test(message);
+  const mentionedRows = (value: string) => rows.filter((row: any) => {
+    const normalizedMessage = normalizeDecisionTopic(value);
+    const text = ` ${normalizedMessage} `;
+    const generic = new Set('a an and as at for from give me more of on or please recommend recommendation recommendations suggestion suggestions suggest to the this alternatives alternative replace replacement change instead'.split(' '));
+    const terms = new Set(normalizedMessage.split(' ').filter((word) => word && !generic.has(word)));
+    return [row.id, row.title].some((candidate) => {
+      const normalized = normalizeDecisionTopic(candidate);
+      return normalized && (text.includes(` ${normalized} `) || normalized.split(' ').some((word) => !generic.has(word) && terms.has(word)));
+    });
+  });
+  const explicitlySelectedReplacementIds = new Set(
+    asksForReplacement ? mentionedRows(message).map((row: any) => row.id) : []
+  );
+  const replacementProposal = (row: any) => {
+    const alternatives = Array.isArray(row.choices)
+      ? row.choices.filter((choice: unknown) => typeof choice === 'string' && choice.trim() && choice.trim() !== row.answer).map((choice: string) => choice.trim())
+      : [];
+    if (alternatives.length) return alternatives[0];
+    if (row.id === 'refunds' || /refund/i.test(row.title)) {
+      return 'Route refund requests through the payment provider, with an authorized team member reviewing each request before it is processed.';
+    }
+    return `Define a project-specific ${String(row.title || 'decision').toLowerCase()} rule and have the responsible owner review it before release.`;
+  };
+  const saveAssistantTurn = async (reply: string, recommendations: any[] = [], extra: Record<string, unknown> = {}) => {
+    const result = { reply, recommendations, ...extra };
+    history.push({ user: message, assistant: result });
+    if (history.length > 16) history.splice(1, 1);
+    await saveProject(env.DB, item, 'Assistant conversation');
+    return c.json(result);
+  };
+
+  if (pendingReplacement && !asksForMoreCategories && !asksForAlternative) {
+    if (cancellation) {
+      return saveAssistantTurn('Replacement suggestions cancelled. Your confirmed decisions are unchanged.');
+    }
+    const matches = matchDecisionTopic(message, rows);
+    if (matches.length === 1) {
+      const row = matches[0] as any;
+      if (['Rejected', 'Deferred', 'Not applicable'].includes(row.lifecycle)) {
+        return saveAssistantTurn(`I can’t offer a replacement for ${row.title} while it is ${row.lifecycle.toLowerCase()}. No project decision was changed.`);
+      }
+      const proposal = replacementProposal(row);
+      return saveAssistantTurn(
+        `Here is one replacement suggestion for ${row.title}. It is only a proposal; the current decision remains unchanged until you choose to replace it.`,
+        [{ topic: row.id, proposal, reason: `This is an alternative for the ${row.title} decision you selected.` }]
+      );
+    }
+    return saveAssistantTurn('I couldn’t match that reply to one project decision, so I cancelled the replacement request. Your decisions are unchanged. Ask for new suggestions or name a decision to explore replacements.');
+  }
+
+  if (asksForReplacement) {
+    const matches = mentionedRows(message);
+    if (matches.length === 1) {
+      const row = matches[0] as any;
+      if (['Rejected', 'Deferred', 'Not applicable'].includes(row.lifecycle)) {
+        return saveAssistantTurn(`I can’t offer a replacement for ${row.title} while it is ${row.lifecycle.toLowerCase()}. No project decision was changed.`);
+      }
+      return saveAssistantTurn(
+        `Here is one replacement suggestion for ${row.title}. It is only a proposal; the current decision remains unchanged until you choose to replace it.`,
+        [{ topic: row.id, proposal: replacementProposal(row), reason: `This is an alternative for the ${row.title} decision you selected.` }]
+      );
+    }
+    if (matches.length > 1) {
+      return saveAssistantTurn('Which one decision would you like replacement suggestions for? Reply with its category or title.', [], {
+        conversation_intent: { kind: 'replacement', state: 'awaiting_topic' },
+      });
+    }
+    return saveAssistantTurn('Which project decision would you like replacement suggestions for? Reply with its category or title.', [], {
+      conversation_intent: { kind: 'replacement', state: 'awaiting_topic' },
+    });
+  }
   if (selectedIdeaIds.length > 0 && asksForIdeaDetails) {
     const selectedIdeas = [...new Set(selectedIdeaIds)]
       .map((id) => EXPLORATORY_IDEAS.find((idea) => idea.id === id))
@@ -796,7 +885,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
       return c.json(result);
     }
   }
-  if (asksForMoreCategories && !asksForAlternative && unseenOpenRows.length === 0) {
+  if (asksForMoreCategories && !asksForAlternative) {
     const typeOrder: Record<string, string[]> = {
       'Landing page': ['lead_capture', 'accessibility', 'analytics', 'content', 'search', 'security', 'privacy', 'integrations'],
       Website: ['content', 'lead_capture', 'accessibility', 'search', 'analytics', 'integrations', 'security', 'privacy'],
@@ -853,9 +942,9 @@ app.post('/api/projects/:token/assistant', async (c) => {
       ? data.recommendations.filter((rec: any) => {
         const row = byId.get(rec?.topic) as any;
         if (!row || usedTopics.has(row.id)) return false;
-        if (asksForMoreCategories && previouslySuggestedTopics.includes(row.id) && !asksForAlternative) return false;
+        if (asksForMoreCategories && previouslySuggestedTopics.includes(row.id) && !explicitlySelectedReplacementIds.has(row.id)) return false;
         if (['Rejected', 'Deferred', 'Not applicable'].includes(row.lifecycle)) return false;
-        if (row.lifecycle === 'Confirmed' && !asksForAlternative) return false;
+        if (row.lifecycle === 'Confirmed' && !explicitlySelectedReplacementIds.has(row.id)) return false;
         if (typeof rec.proposal !== 'string' || !rec.proposal.trim() || rec.proposal.length > 500) return false;
         if (typeof rec.reason !== 'string' || !rec.reason.trim() || rec.reason.length > 500) return false;
         if (row.id === 'accounts' && !(row.choices ?? []).includes(rec.proposal.trim())) return false;

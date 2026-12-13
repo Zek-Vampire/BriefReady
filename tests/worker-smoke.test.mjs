@@ -21,6 +21,19 @@ if (!localD1Persist.startsWith('/tmp/briefready-audit-local-d1-')) {
 }
 let reviewerCookie;
 
+function executeLocalD1(command) {
+  // Invoke the installed Wrangler CLI directly (no npx/npm network lookup) and
+  // keep every fixture write synchronous against this test's single D1 path.
+  execFileSync(process.execPath, [
+    'node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'briefready-db',
+    '--local', '--persist-to', localD1Persist, '--command', command,
+  ], {
+    cwd: process.cwd(),
+    stdio: 'ignore',
+    env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
+  });
+}
+
 async function request(path, method = 'GET', body, cookie, origin = base) {
   const response = await fetch(base + path, {
     method,
@@ -106,14 +119,7 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const assistantToken = assistantProject.data.token;
     // Enable the assistant flag in disposable local D1 so the suggestion flow can be
     // exercised without a live Groq credential or provider request.
-    execFileSync('npx', [
-      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
-      '--command', `UPDATE projects SET ai=1 WHERE token='${assistantToken}'`,
-    ], {
-      cwd: process.cwd(),
-      stdio: 'ignore',
-      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
-    });
+    executeLocalD1(`UPDATE projects SET ai=1 WHERE token='${assistantToken}'`);
     let revision = assistantProject.data.revision;
 
     for (const row of assistantProject.data.rows) {
@@ -159,8 +165,6 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const intake = await request('/api/projects', 'POST', {
       name: 'Campaign landing page',
       source: 'Build a landing page for our summer campaign. Marketing owns the copy. We need approval before launch.',
-      use_groq: true,
-      allow_local_fallback: true,
     }, ownerCookie);
     assert.equal(intake.response.status, 200);
     const assistantToken = intake.data.token;
@@ -168,14 +172,7 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     for (const id of ['pages', 'responsive', 'hosting', 'content', 'deadline', 'acceptance']) {
       assert.ok(decisionIds.has(id), `expected source-backed decision ${id}`);
     }
-    execFileSync('npx', [
-      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
-      '--command', `UPDATE projects SET ai=1 WHERE token='${assistantToken}'`,
-    ], {
-      cwd: process.cwd(),
-      stdio: 'ignore',
-      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
-    });
+    executeLocalD1(`UPDATE projects SET ai=1 WHERE token='${assistantToken}'`);
 
     let revision = intake.data.revision;
     for (const id of ['pages', 'responsive', 'hosting']) {
@@ -190,7 +187,7 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     assert.equal(afterThree.data.readiness, 50, 'three of six source-backed decisions must not report full completion');
 
     const more = await request(`/api/projects/${encodeURIComponent(assistantToken)}/assistant`, 'POST', {
-      message: 'give me more suggestions for different categories',
+      message: 'give me more suggestions',
     }, ownerCookie);
     assert.equal(more.response.status, 200);
     assert.deepEqual(more.data.recommendations.map((rec) => rec.topic), ['content', 'deadline', 'acceptance']);
@@ -205,27 +202,86 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     assert.equal(nextIdeas.data.exploratory_categories.length, 3);
   });
 
+  await t.test('resolves replacement suggestions across turns without changing the selected decision', async () => {
+    const intake = await request('/api/projects', 'POST', {
+      name: 'Refund replacement regression',
+      project_type: 'E-commerce',
+      source: 'Build an e-commerce website with payment processing and a clear process for handling refunds.',
+    }, ownerCookie);
+    assert.equal(intake.response.status, 200);
+    const assistantToken = intake.data.token;
+    const allRows = intake.data.allRows ?? intake.data.rows;
+    const refundRow = allRows.find((row) => row.id === 'refunds' || /refund/i.test(row.title));
+    const paymentRow = allRows.find((row) => row.id === 'payment');
+    assert.ok(refundRow, `deterministic intake should create the refunds decision; got ${intake.data.rows.map((row) => `${row.id}:${row.title}`).join(', ')}`);
+    assert.ok(paymentRow, 'deterministic intake should create the parent payment decision');
+    executeLocalD1(`UPDATE projects SET ai=1 WHERE token='${assistantToken}'`);
+
+    const paymentApproved = await request(`/api/projects/${encodeURIComponent(assistantToken)}/payment`, 'PUT', {
+      revision: intake.data.revision,
+      answer: 'Payment processing is handled by the project team.',
+    }, ownerCookie);
+    assert.equal(paymentApproved.response.status, 200);
+    const approved = await request(`/api/projects/${encodeURIComponent(assistantToken)}/${encodeURIComponent(refundRow.id)}`, 'PUT', {
+      revision: paymentApproved.data.revision,
+      answer: 'Refunds are reviewed by the project owner.',
+    }, ownerCookie);
+    assert.equal(approved.response.status, 200);
+    const confirmedAnswer = approved.data.rows.find((row) => row.id === refundRow.id).answer;
+
+    const ask = async (message) => request(`/api/projects/${encodeURIComponent(assistantToken)}/assistant`, 'POST', { message }, ownerCookie);
+    const clarification = await ask('give me more suggestions to replace');
+    assert.equal(clarification.response.status, 200);
+    assert.deepEqual(clarification.data.recommendations, []);
+    assert.equal(clarification.data.conversation_intent?.kind, 'replacement');
+    assert.equal(clarification.data.conversation_intent?.state, 'awaiting_topic');
+
+    const alternatives = await ask('refunds');
+    assert.equal(alternatives.response.status, 200);
+    assert.deepEqual(alternatives.data.recommendations.map((rec) => rec.topic), [refundRow.id]);
+    assert.match(alternatives.data.reply, /only a proposal|remains unchanged/i);
+    assert.equal(alternatives.data.conversation_intent, undefined, 'fulfilled replacement intent must be cleared');
+    const afterAlternative = await request(`/api/projects/${encodeURIComponent(assistantToken)}`, 'GET', undefined, ownerCookie);
+    const unchangedRefund = afterAlternative.data.rows.find((row) => row.id === refundRow.id);
+    assert.equal(unchangedRefund.answer, confirmedAnswer);
+    assert.equal(unchangedRefund.lifecycle, 'Confirmed');
+
+    const cancelPrompt = await ask('give me more suggestions to replace');
+    assert.equal(cancelPrompt.data.conversation_intent?.state, 'awaiting_topic');
+    const cancelled = await ask('cancel that');
+    assert.equal(cancelled.response.status, 200);
+    assert.match(cancelled.data.reply, /cancelled/i);
+    assert.equal(cancelled.data.conversation_intent, undefined);
+    assert.deepEqual(cancelled.data.recommendations, []);
+
+    const unrelatedPrompt = await ask('give me more suggestions to replace');
+    assert.equal(unrelatedPrompt.data.conversation_intent?.state, 'awaiting_topic');
+    const unrelated = await ask('what is the weather today?');
+    assert.equal(unrelated.response.status, 200);
+    assert.match(unrelated.data.reply, /couldn’t match|couldn't match|cancelled/i);
+    assert.equal(unrelated.data.conversation_intent, undefined);
+    assert.deepEqual(unrelated.data.recommendations, []);
+
+    const ordinaryPrompt = await ask('give me more suggestions to replace');
+    assert.equal(ordinaryPrompt.data.conversation_intent?.state, 'awaiting_topic');
+    const ordinarySuggestions = await ask('give me more suggestions');
+    assert.equal(ordinarySuggestions.response.status, 200);
+    assert.equal(ordinarySuggestions.data.conversation_intent, undefined);
+    assert.doesNotMatch(ordinarySuggestions.data.reply, /replacement request|which one decision/i);
+    assert.ok(ordinarySuggestions.data.recommendations.length > 0 || ordinarySuggestions.data.exploratory_categories?.length > 0);
+  });
+
   await t.test('repairs older projects with missing source-backed decisions when more suggestions are requested', async () => {
     const source = 'Build a landing page for our summer campaign. Marketing owns the copy. We need approval before launch.';
     const intake = await request('/api/projects', 'POST', {
-      name: 'Older campaign project', source, use_groq: true, allow_local_fallback: true,
+      name: 'Older campaign project', source,
     }, ownerCookie);
     assert.equal(intake.response.status, 200);
     const legacyToken = intake.data.token;
-    execFileSync('npx', [
-      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
-      '--command', `DELETE FROM entities WHERE project='${legacyToken}' AND kind='rows' AND id IN ('content','deadline','acceptance')`,
-    ], {
-      cwd: process.cwd(), stdio: 'ignore',
-      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
-    });
-    execFileSync('npx', [
-      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
-      '--command', `UPDATE projects SET ai=1 WHERE token='${legacyToken}'`,
-    ], {
-      cwd: process.cwd(), stdio: 'ignore',
-      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
-    });
+    executeLocalD1(
+      `DELETE FROM entities WHERE project='${legacyToken}' AND kind='rows' AND id IN ('content','deadline','acceptance'); ` +
+      `UPDATE projects SET ai=1 WHERE token='${legacyToken}'`
+    );
 
     let revision = intake.data.revision;
     for (const id of ['pages', 'responsive', 'hosting']) {
