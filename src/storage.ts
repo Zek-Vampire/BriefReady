@@ -77,18 +77,28 @@ export async function putDocument(
 
   // Check if already stored (content-addressed)
   const existing = await db.prepare(
-    `SELECT size FROM document_store WHERE key = ?`
-  ).bind(storageKey).first<{ size: number }>();
+    `SELECT project, sha256, size, chunk_count, chunk_size, uploaded FROM document_store WHERE key = ?`
+  ).bind(storageKey).first<{ project: string; sha256: string; size: number; chunk_count: number; chunk_size: number; uploaded: string }>();
   if (existing) {
+    if (existing.project !== project || existing.sha256 !== sha256 || existing.size !== size ||
+        existing.chunk_count !== Math.ceil(size / CHUNK_SIZE) || existing.chunk_size !== CHUNK_SIZE) {
+      throw new StorageError('storage_conflict', 'A stored document has inconsistent metadata.');
+    }
+    const stored = await getDocument(db, storageKey);
+    const storedHash = await crypto.subtle.digest('SHA-256', stored);
+    const storedHex = Array.from(new Uint8Array(storedHash), (b) => b.toString(16).padStart(2, '0')).join('');
+    if (stored.byteLength !== size || storedHex !== sha256) {
+      throw new StorageError('corrupt', 'Stored document bytes do not match their checksum.');
+    }
     return {
       key: storageKey,
       created: false,
       meta: {
         sha256,
         size: existing.size,
-        chunkCount: Math.ceil(existing.size / CHUNK_SIZE),
+        chunkCount: existing.chunk_count,
         chunkSize: CHUNK_SIZE,
-        uploaded: '',
+        uploaded: existing.uploaded,
       },
     };
   }
@@ -180,13 +190,6 @@ export async function documentExists(db: D1Database, key: string): Promise<boole
   } catch {
     return false;
   }
-}
-
-export async function deleteDocument(db: D1Database, key: string): Promise<void> {
-  await db.batch([
-    db.prepare(`DELETE FROM document_chunks WHERE key = ?`).bind(key),
-    db.prepare(`DELETE FROM document_store WHERE key = ?`).bind(key),
-  ]);
 }
 
 export async function projectTotalBytes(db: D1Database, project: string): Promise<number> {

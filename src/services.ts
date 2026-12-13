@@ -16,6 +16,7 @@ import {
 } from './types';
 import { putDocument, getDocument, documentSize, StorageError } from './storage';
 import { atomicMutation, MutationPreconditionError } from './mutations';
+import { resolveDocumentEvidence } from './evidence';
 
 // ============================================================================
 // Auth helpers
@@ -1377,7 +1378,7 @@ export async function traceabilityMatrix(item: any, db: D1Database): Promise<any
   // Load all work_items from D1
   const workResult = await db.prepare(`SELECT id,kind,status,body FROM work_items WHERE project=? ORDER BY id`).bind(token).all<{ id: string; kind: string; status: string; body: string }>();
   for (const r of allRows(workResult)) {
-    work.push({ state: '', title: '', ...safeJson(r.body, {}), id: r.id, kind: r.kind, status: r.status } as Entry);
+    work.push({ id: r.id, kind: r.kind, status: r.status, state: '', title: '', body: safeJson(r.body, {}) } as Entry);
   }
   const linked = buckets(work);
 
@@ -1458,17 +1459,10 @@ async function validateRef(db: D1Database, project: string, sourceText: string, 
   const sourceId = ref.source;
   const itemRecords = records ?? [];
   if (sourceId === 'original') return exactSpan(sourceText, ref);
-  if (ref.version) {
-    // Use the source evidence endpoint logic
-    try {
-      // Validate via D1 query
-      const versionResult = await db.prepare(`SELECT * FROM source_versions WHERE id = ?`).bind(ref.version).first();
-      if (!versionResult) return false;
-      return exactSpan(sourceText, ref);
-    } catch {
-      return false;
-    }
-  }
+  if (ref.version && ref.extraction) return Boolean(await resolveDocumentEvidence(db, project, {
+    source: ref.source, version: ref.version, extraction: ref.extraction, segment: ref.segment,
+    quote, start: ref.start, end: ref.end,
+  }, { allowRemoved: true }));
   const response = itemRecords.find((r: Entry) => r.id === sourceId && r.kind === 'Client response');
   if (response) return exactSpan(response.title || '', ref);
   return false;

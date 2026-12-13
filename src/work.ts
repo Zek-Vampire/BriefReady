@@ -11,6 +11,7 @@ import {
 import { requireCap } from './services';
 import { uid, nowIso } from './crypto';
 import { safeJson } from './util';
+import { authorizationGuard, MutationActor } from './mutation-auth';
 
 const WORK_KINDS = new Set([
   'Assumption', 'Exclusion', 'Constraint', 'Deliverable', 'Responsibility',
@@ -138,7 +139,6 @@ export function approveRow(
   if (!row.phase || row.phase === 'Unscheduled') {
     row.phase = 'Initial release';
   }
-  delete row.refinement_revision;
   syncRowStatus(row);
 }
 
@@ -158,7 +158,6 @@ function restoredRows(rows: Row[], records: Entry[]): number {
     if (row.lifecycle === 'Confirmed') {
       row.lifecycle = 'Unreviewed';
       row.decisionOrigin = 'Restored snapshot; re-approval required';
-      delete row.refinement_revision;
       syncRowStatus(row);
       reset++;
     }
@@ -210,7 +209,7 @@ export async function buildPendingRevisionSettlement(
   token: string,
   requirementId: string,
   revisionId: string,
-  actorId: string,
+  actorId: string | null,
   rationale: string,
   outcome: 'approved' | 'rejected',
   approvedText = ''
@@ -259,6 +258,45 @@ export async function buildPendingRevisionSettlement(
   };
 }
 
+export async function prepareRequirementApproval(
+  db: D1Database,
+  token: string,
+  row: Row,
+  input: {
+    answer: string;
+    owner: string;
+    origin: string;
+    role: string;
+    actorId: string | null;
+    refinement?: string;
+    rationale?: string;
+  }
+): Promise<PendingRevisionSettlement | undefined> {
+  requireCap(input.role, 'requirement.approve');
+  if (typeof input.answer !== 'string') throw new HttpError(422, 'Enter a valid requirement answer.');
+  const clean = validateAnswer(row, input.answer);
+  const pendingId = String(row.refinement_revision || '');
+  if (input.refinement && input.refinement !== pendingId) {
+    throw new HttpError(409, 'The pending requirement revision changed.');
+  }
+  let settlement: PendingRevisionSettlement | undefined;
+  if (pendingId) {
+    if (input.refinement !== pendingId) {
+      throw new HttpError(409, 'Review the pending revision explicitly before approving.');
+    }
+    settlement = await buildPendingRevisionSettlement(
+      db, token, row.id, pendingId, input.actorId,
+      input.rationale || 'Requirement revision approved', 'approved', clean
+    );
+  }
+  approveRow(row, clean, input.owner, input.origin, input.role);
+  if (pendingId) {
+    row.approved_revision = pendingId;
+    delete row.refinement_revision;
+  }
+  return settlement;
+}
+
 export async function workCommand(
   db: D1Database,
   env: Env,
@@ -266,7 +304,8 @@ export async function workCommand(
   action: string,
   body: { revision?: number; value?: string; key?: string; fields?: Record<string, string> },
   role: string,
-  userId: string
+  userId: string,
+  actor: MutationActor
 ): Promise<Record<string, unknown>> {
   if (action === 'review') {
     requireCap(role, body.key ? 'register.review' : 'project.update');
@@ -321,6 +360,12 @@ export async function workCommand(
       if (!snapRow) throw new HttpError(404, 'Snapshot not found.');
       const saved = safeJson(snapRow.body, null) as Record<string, unknown> | null;
       must(saved && typeof saved === 'object', 'Select a snapshot.');
+      const pending = await db.prepare(`SELECT id FROM work_items WHERE project=? AND kind='Requirement revision' AND status IN ('submitted','under_review') LIMIT 1`)
+        .bind(token).first<{ id: string }>();
+      if (pending) throw new HttpError(409, 'Resolve pending requirement revisions before restoring a snapshot.');
+      if (Array.isArray(saved.rows)) {
+        for (const row of saved.rows as Row[]) delete row.refinement_revision;
+      }
       snapshot = ['Before restore', JSON.stringify(item)];
       for (const k of ['rows', 'records', 'draft', 'transcript'] as const) {
         if (k in saved) (item as any)[k] = saved[k];
@@ -372,6 +417,7 @@ export async function workCommand(
 
     case 'split': {
       const row = lookup(rows, key);
+      if (row.refinement_revision) throw new HttpError(409, 'Resolve the pending requirement revision before splitting it.');
       const idx = /^\d+$/.test(value) ? Number(value) : -1;
       must(Array.isArray(row.refs) && row.refs.length > 1 && idx >= 0 && idx < row.refs.length, 'Select one of the grouped references.');
       const [ref] = row.refs.splice(idx, 1);
@@ -406,6 +452,15 @@ export async function workCommand(
       const targetLifecycle = f.lifecycle ?? row.lifecycle;
       must(PHASES.includes(targetPhase) && STATES.includes(targetLifecycle), 'Choose a valid state and phase.');
 
+      const pendingRevision = String(row.refinement_revision || '');
+      if (pendingRevision) {
+        const materialFields = ['answer', 'question', 'phase', 'parent', 'mergedInto', 'lifecycle'];
+        const changesMaterialState = materialFields.some((field) => field in f && f[field] !== (row as any)[field]);
+        if (f.lifecycle === 'Confirmed' || changesMaterialState) {
+          throw new HttpError(409, 'Resolve the pending requirement revision before changing or approving it.');
+        }
+      }
+
       if (f.parent) {
         must(key !== 'accounts', 'The account decision must remain available to the assistant.');
         let cursor = f.parent;
@@ -431,7 +486,14 @@ export async function workCommand(
 
       before = `${row.lifecycle} · ${row.answer || ''}`;
       if (f.lifecycle === 'Confirmed') {
-        approveRow(row, f.answer ?? row.answer, f.owner ?? row.owner, row.origin || 'Human approval', role);
+        await prepareRequirementApproval(db, token, row, {
+          answer: f.answer ?? row.answer,
+          owner: f.owner ?? row.owner,
+          origin: row.origin || 'Human approval',
+          role,
+          actorId: userId === 'local' ? null : userId,
+        });
+        if (row.refinement_revision) throw new HttpError(409, 'Resolve the pending requirement revision before approving it.');
         if (f.phase) row.phase = f.phase;
         if (f.question !== undefined) row.question = f.question;
         if (f.parent !== undefined) row.parent = f.parent;
@@ -449,7 +511,7 @@ export async function workCommand(
         if (wasConfirmed && materialChanged) {
           row.lifecycle = 'Unreviewed';
           row.decisionOrigin = 'Edited after approval';
-          delete row.refinement_revision;
+          delete row.approved_revision;
         }
         syncRowStatus(row);
       }
@@ -522,6 +584,9 @@ export async function workCommand(
         must(r.state === 'Proposed', 'Response already reviewed.');
         requireCap(role, 'requirement.approve');
         let targetRow = r.related ? rows.find((row) => row.id === r.related) : undefined;
+        if (targetRow?.refinement_revision) {
+          throw new HttpError(409, 'Resolve the pending revision before approving this stakeholder response.');
+        }
         if (targetRow && (targetRow.answer || '') !== ((r.previous as string) || '')) {
           throw new HttpError(409, 'The decision changed after interpretation. Review this response again.');
         }
@@ -679,7 +744,15 @@ export async function workCommand(
       throw new HttpError(404, 'Unknown project action.');
   }
 
-  await saveProject(db, item, label, before, after, snapshot);
+  const reviewTarget = action === 'review' && key ? records.find((record) => record.id === key) : undefined;
+  const capability = action === 'requirement'
+    ? (f.lifecycle === 'Confirmed' ? 'requirement.approve' : 'requirement.edit')
+    : action === 'review' && f.state === 'Confirmed'
+      ? reviewTarget?.kind === 'Response' ? 'requirement.approve' : 'register.review'
+      : 'project.update';
+  await saveProject(db, item, label, before, after, snapshot, {
+    preconditions: [authorizationGuard(token, actor, capability)],
+  });
   const updated = await loadProject(db, token);
   return workspaceProjection(updated);
 }

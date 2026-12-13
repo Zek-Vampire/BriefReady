@@ -5,9 +5,10 @@ import { AppHono, Env, MAX_UPLOAD_BYTES, PROJECT_QUOTA_BYTES, SourceFormat } fro
 import { D1PreparedStatement } from '@cloudflare/workers-types';
 import { HttpError, loadProject, requireCap } from './services';
 import { atomicMutation, MutationPreconditionError } from './mutations';
-import { putDocument, getDocument, documentExists, deleteDocument, StorageError } from './storage';
+import { putDocument, getDocument, documentExists, StorageError } from './storage';
 import { uid, nowIso } from './crypto';
 import { safeJson, jsonObject } from './util';
+import { authorizationGuard } from './mutation-auth';
 
 export const SOURCE_FORMATS: SourceFormat[] = [
   { ext: 'txt', family: 'text', extractor: 'worker-text', version: '1.0.0-cf' },
@@ -310,12 +311,9 @@ export function registerSourceRoutes(app: AppHono): void {
       }
     }
 
-    let createdDocumentKey = '';
-    let sourceMetadataCommitted = false;
     try {
       const stored = await putDocument(env.DB, token, data, sha256, ext);
       const { key } = stored;
-      if (stored.created) createdDocumentKey = key;
       const now = nowIso();
       let sourceId = versionOf;
       let versionNum = 1;
@@ -353,8 +351,9 @@ export function registerSourceRoutes(app: AppHono): void {
       const predicateValues = versionOf
         ? [sourceId, token, versionNum, sourceId]
         : [token, sourceId];
-      await atomicMutation(env.DB, predicate, predicateValues, statements);
-      sourceMetadataCommitted = true;
+      const mutationAuth = authorizationGuard(token, c.get('mutationActor' as never) as any, 'source.upload');
+      await atomicMutation(env.DB, `SELECT 1 WHERE EXISTS (${predicate}) AND EXISTS (${mutationAuth.sql})`,
+        [...predicateValues, ...mutationAuth.values], statements);
 
       let extractionView: Record<string, unknown> | null = null;
       let versionStatus = 'uploaded';
@@ -399,9 +398,6 @@ export function registerSourceRoutes(app: AppHono): void {
         message,
       }, 201);
     } catch (exc) {
-      if (createdDocumentKey && !sourceMetadataCommitted) {
-        try { await deleteDocument(env.DB, createdDocumentKey); } catch { /* Preserve the original failure. */ }
-      }
       if (exc instanceof StorageError) {
         return c.json({ code: exc.code, message: exc.message, detail: exc.message }, exc.code === 'too_large' ? 413 : exc.code === 'quota_exceeded' ? 507 : 500);
       }
@@ -932,11 +928,16 @@ export function registerSourceRoutes(app: AppHono): void {
     const row = await env.DB.prepare(`SELECT * FROM sources WHERE id=? AND project=? AND removed=0`).bind(sourceId, token).first<any>();
     if (!row) throw new HttpError(404, 'Source not found.', 'source_not_found');
     const now = nowIso();
-    await env.DB.batch([
-      env.DB.prepare(`UPDATE sources SET removed=1, updated=? WHERE id=?`).bind(now, sourceId),
-      env.DB.prepare(`INSERT INTO source_events(project,source,label,detail,at) VALUES(?,?,?,?,?)`).bind(token, sourceId, 'source_removed', JSON.stringify({ label: row.label }), now),
-      env.DB.prepare(`INSERT INTO events(project,label,at,before,after) VALUES(?,?,?,?,?)`).bind(token, `Source removed: ${row.label}`, now, '', row.label),
-    ]);
+    const archiveAuth = authorizationGuard(token, c.get('mutationActor' as never) as any, 'source.archive');
+    await atomicMutation(env.DB,
+      `SELECT 1 FROM sources WHERE id=? AND project=? AND removed=0 AND EXISTS (${archiveAuth.sql})`,
+      [sourceId, token, ...archiveAuth.values],
+      [
+        env.DB.prepare(`UPDATE sources SET removed=1, updated=? WHERE id=? AND project=? AND removed=0`).bind(now, sourceId, token),
+        env.DB.prepare(`INSERT INTO source_events(project,source,label,detail,at) VALUES(?,?,?,?,?)`).bind(token, sourceId, 'source_removed', JSON.stringify({ label: row.label }), now),
+        env.DB.prepare(`INSERT INTO events(project,label,at,before,after) VALUES(?,?,?,?,?)`).bind(token, `Source removed: ${row.label}`, now, '', row.label),
+      ]
+    );
     return c.json({ removed: sourceId, label: row.label, note: 'The document and its versions are kept so existing citations stay resolvable.' });
   });
 

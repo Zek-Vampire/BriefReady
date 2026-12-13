@@ -21,6 +21,12 @@
 
 ## Verification ledger
 
+### Critical repair follow-up — 2026-12-13
+
+The follow-up repair brief identified six remaining gaps. This checkout now includes: an explicit pending-revision requirement approval path; guarded revision settlement for review and legacy approval; transaction-time role/session guards on the changed work, artifact-review, source-upload/archive, citation, and invitation-acceptance writes; a canonical resolver that checks project/source/version/extraction/segment ownership and exact quote offsets (including retained historical sources); schema-versioned artifact basis fingerprints covering requirement wording, references, source version/extraction identity, and linked work-item versions, with basis checks inside artifact approval; and non-destructive upload failure handling with stored-byte verification before content-addressed reuse.
+
+Regression coverage was extended for concurrent invitation acceptance. This follow-up has **not** completed the broader six-fix acceptance run: `npm run build` passes, but Wrangler cannot start in this restricted environment (`uv_interface_addresses returned Unknown system error 1`), so `npm run test:worker` could not exercise the Worker. The earlier Worker and Python pass counts in this report are the prior baseline, not verification of these new edits. No deploy, remote D1 operation, or Git mutation was performed.
+
 | Check | Result |
 |---|---|
 | `npx tsc --noEmit` | PASS |

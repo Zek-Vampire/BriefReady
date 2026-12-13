@@ -31,6 +31,20 @@
 | G24 No paid services required | PASS | No paid provider or Cloudflare service was activated or called by automated checks. |
 | G25 Documentation accuracy | PASS | Baseline, defect register, progress, final report, API parity and deployment docs report actual results and blockers. |
 
+## Critical repair follow-up — 2026-12-13
+
+The entries below supersede the earlier runtime PASS labels for affected areas until the updated Worker smoke suite runs successfully. That run was attempted, but Wrangler could not start because this execution environment returned `uv_interface_addresses returned Unknown system error 1` while initializing its local server.
+
+| Repair | Status | Evidence / remaining work |
+|---|---|---|
+| Explicit requirement revision settlement | BLOCKED | Exact pending revision is required for approval; generic confirmation, stakeholder confirmation, split, and restore paths are guarded. `npm run build` passes; Worker runtime regression not rerun. |
+| Transaction-time authorization | BLOCKED | Added session, role and membership predicates to changed work, artifact review/edit, source upload/archive, citation, and invitation acceptance writes. Full capability matrix and concurrent revoke test remain. |
+| Historical document evidence and traceability | BLOCKED | Added canonical project/source/version/extraction/segment resolver and fixed nested work-item body projection. Worker evidence fixtures not rerun. |
+| Artifact basis freshness | BLOCKED | Added schema-2 requirement and source/extraction/input basis plus transaction-time basis predicates at approval. D1 race fixtures not rerun. |
+| Invitation acceptance race | BLOCKED | Acceptance is atomic with role/expiry/session checks; concurrent-acceptance smoke case added but not run. |
+| Upload cleanup race | BLOCKED | Failure cleanup no longer deletes adopted bytes; reuse validates full reconstructed content. D1 failure injection and concurrency checks remain. |
+| Updated Worker smoke suite | BLOCKED | `npm run test:worker` could not connect because Wrangler did not start; earlier 9-test pass is only baseline evidence. |
+
 ## Production-only measurements
 
 Cloudflare Workers Free documents a 10 ms CPU limit and 128 MB memory limit. Local tests cannot establish that scrypt login, large project serialization, document processing, or analysis fit the deployed CPU budget. Measure those against the real Worker before rollout. The current compatibility date enables Node compatibility by default; Cloudflare documents `node:crypto` support. References: [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Node.js crypto API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/crypto/), [compatibility flags](https://developers.cloudflare.com/workers/configuration/compatibility-flags/).

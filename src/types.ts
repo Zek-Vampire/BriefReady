@@ -7,6 +7,8 @@ export interface Ref {
   start: number;
   end: number;
   version?: string;
+  extraction?: string;
+  segment?: string | null;
 }
 
 export interface Row {
@@ -357,6 +359,7 @@ export interface Env {
 export type AppVariables = {
   user: { id: string; handle: string } | null;
   role: string;
+  mutationActor: { userId: string | null; sessionDigest: string | null; personal: boolean };
 };
 
 export type AppHono = Hono<{ Bindings: Env; Variables: AppVariables }>;

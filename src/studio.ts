@@ -9,9 +9,10 @@ import {
   refinementProposal, traceabilityMatrix, interpretations,
   contradictionDetect, duplicatesDetect, unresolvedPlaceholders,
 } from './services';
-import { approveRow, buildPendingRevisionSettlement } from './work';
+import { prepareRequirementApproval, buildPendingRevisionSettlement } from './work';
 import { buildOpenApiSpec, renderCsv, renderDocx, renderPdf } from './export';
 import { atomicMutation } from './mutations';
+import { authorizationGuard } from './mutation-auth';
 import { sha256Hex, randomToken, uid, nowUnix, nowIso } from './crypto';
 import { safeJson, jsonObject } from './util';
 
@@ -46,15 +47,45 @@ function unpackWorkItem(r: any, actorHandle?: string | null, stale?: boolean): R
   };
 }
 
+function requirementBasisMaterial(row: Row): Record<string, unknown> {
+  const refs = row.refs ?? [];
+  return {
+    id: row.id, title: row.title, answer: row.answer, evidence: row.evidence,
+    lifecycle: row.lifecycle, phase: row.phase, intent: row.intent, question: row.question,
+    owner: row.owner, parent: row.parent, mergedInto: row.mergedInto ?? null,
+    approved_revision: row.approved_revision ?? null, refs,
+  };
+}
+
+async function requirementFingerprint(row: Row): Promise<string> {
+  return sha256Hex(JSON.stringify(requirementBasisMaterial(row)));
+}
+
 async function isItemStale(db: D1Database, token: string, item: Record<string, any>, rowsById: Map<string, Row>): Promise<boolean> {
   const basis = item.body?.basis;
-  if (!basis || typeof basis !== 'object') return false;
+  if (!basis || typeof basis !== 'object' || basis.schema !== 2) return item.kind === 'Artifact';
   if (Array.isArray(basis.requirements)) {
     for (const [reqId, fp] of basis.requirements as Array<[string, string]>) {
       const row = rowsById.get(reqId);
       if (!row) return true;
-      const curFp = await sha256Hex(`${row.answer || ''}|${row.lifecycle}|${row.phase}|${row.question || ''}`);
+      const curFp = await requirementFingerprint(row);
       if (curFp !== fp) return true;
+    }
+  }
+  if (item.kind === 'Artifact' && !Array.isArray(basis.requirement_snapshots)) return true;
+  if (Array.isArray(basis.source_versions)) {
+    const srcRows = await db.prepare(`SELECT id,current_version_id FROM sources WHERE project=? AND removed=0 ORDER BY id`)
+      .bind(token).all<{id:string;current_version_id:string|null}>();
+    const current = new Map<string, string | null>();
+    for (const source of srcRows.results ?? []) {
+      const extraction = source.current_version_id ? await db.prepare(
+        `SELECT id FROM source_extractions WHERE version=? AND status IN ('ok','warning') ORDER BY created DESC,id DESC LIMIT 1`
+      ).bind(source.current_version_id).first<{id:string}>() : null;
+      current.set(source.id, `${source.current_version_id ?? ''}|${extraction?.id ?? ''}`);
+    }
+    if (current.size !== basis.source_versions.length) return true;
+    for (const [id, version, extraction] of basis.source_versions as Array<[string,string|null,string|null]>) {
+      if (current.get(id) !== `${version ?? ''}|${extraction ?? ''}`) return true;
     }
   }
   if (Array.isArray(basis.reviewed_inputs)) {
@@ -74,11 +105,13 @@ async function computeBasis(
   reviewedInputIds: string[] = []
 ): Promise<Record<string, unknown>> {
   const requirements: Array<[string, string]> = [];
+  const requirement_snapshots: Array<[string, Record<string, unknown>]> = [];
   for (const id of [...new Set(reqIds)].sort()) {
     const row = rowsById.get(id);
     if (row) {
-      const fp = await sha256Hex(`${row.answer || ''}|${row.lifecycle}|${row.phase}|${row.question || ''}`);
+      const fp = await requirementFingerprint(row);
       requirements.push([id, fp]);
+      requirement_snapshots.push([id, requirementBasisMaterial(row)]);
     }
   }
   const reviewed_inputs: Array<[string, number]> = [];
@@ -89,8 +122,13 @@ async function computeBasis(
   const srcRows = await db.prepare(
     `SELECT id, current_version_id FROM sources WHERE project=? AND removed=0 ORDER BY id`
   ).bind(token).all<{ id: string; current_version_id: string | null }>();
-  const source_versions = (srcRows.results ?? []).map((s) => [s.id, s.current_version_id]);
-  return { reviewed_inputs, requirements, source_versions, related_records: [] };
+  const source_versions = await Promise.all((srcRows.results ?? []).map(async (s) => {
+    const extraction = s.current_version_id ? await db.prepare(
+      `SELECT id FROM source_extractions WHERE version=? AND status IN ('ok','warning') ORDER BY created DESC,id DESC LIMIT 1`
+    ).bind(s.current_version_id).first<{id:string}>() : null;
+    return [s.id, s.current_version_id, extraction?.id ?? null];
+  }));
+  return { schema: 2, reviewed_inputs, requirements, requirement_snapshots, source_versions, related_records: [] };
 }
 
 async function groundDocument(
@@ -118,6 +156,7 @@ async function groundDocument(
       });
     }
   }
+  data.basis = await computeBasis(db, token, reqIds, rowsById, linked_inputs.map((x) => x.id));
   data.linked_inputs = linked_inputs;
   for (const link of linked_inputs) {
     data.text = (data.text || '') + `\n\n${link.title} · v${link.version}`;
@@ -590,10 +629,11 @@ export function registerStudioRoutes(app: AppHono): void {
     const nextStatus = existing.status === 'approved' ? 'draft' : existing.status;
     const now = nowIso();
     const actorId = user?.id ?? null;
+    const mutationAuth = authorizationGuard(token, c.get('mutationActor' as never) as any, existing.kind === 'Artifact' ? 'artifact.edit' : 'project.update');
     try {
       await atomicMutation(env.DB,
-        `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?`,
-        [key, token, expectedVersion, existing.status],
+        `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=? AND EXISTS (${mutationAuth.sql})`,
+        [key, token, expectedVersion, existing.status, ...mutationAuth.values],
         [
           env.DB.prepare(`UPDATE work_items SET body=?, status=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=? AND status=?`)
             .bind(JSON.stringify(nextBody), nextStatus, actorId, now, key, token, expectedVersion, existing.status),
@@ -674,16 +714,24 @@ export function registerStudioRoutes(app: AppHono): void {
         throw new HttpError(409, 'This revision is no longer the pending revision for its requirement.');
       }
       const proposed = String(oldBody.proposed || oldBody.text || '').trim();
+      let settlement;
       if (nextState === 'approved') {
-        approveRow(row, proposed, row.owner || '', 'Requirement revision', role);
-        row.approved_revision = key;
+        settlement = await prepareRequirementApproval(env.DB, token, row, {
+          answer: proposed,
+          owner: row.owner || '',
+          origin: 'Requirement revision',
+          role,
+          actorId,
+          refinement: key,
+          rationale,
+        });
+        if (!settlement) throw new HttpError(409, 'Pending revision settlement is unavailable.');
+      } else {
+        settlement = await buildPendingRevisionSettlement(
+          env.DB, token, String(oldBody.requirement), key, actorId, rationale, 'rejected', proposed
+        );
+        delete row.refinement_revision;
       }
-      delete row.refinement_revision;
-
-      const settlement = await buildPendingRevisionSettlement(
-        env.DB, token, String(oldBody.requirement), key, actorId || 'local', rationale,
-        nextState as 'approved' | 'rejected', proposed
-      );
       if (Number(settlement.preconditionValues[2]) !== expectedVersion) {
         throw new HttpError(409, 'This revision changed. Reload before reviewing.');
       }
@@ -698,7 +746,10 @@ export function registerStudioRoutes(app: AppHono): void {
         ).bind(token, existing.actor, `Requirement revision "${oldBody.title || key}" marked ${nextState}.`, key, now));
       }
       await saveProject(env.DB, proj, `Requirement revision ${nextState}`, row.answer || '', proposed, undefined, {
-        preconditions: [{ sql: settlement.preconditionSql, values: settlement.preconditionValues }],
+        preconditions: [
+          authorizationGuard(token, c.get('mutationActor' as never) as any, nextState === 'approved' ? 'requirement.approve' : 'requirement.reject'),
+          { sql: settlement.preconditionSql, values: settlement.preconditionValues },
+        ],
         statements: extraStatements,
       });
       const updatedRevision = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
@@ -714,7 +765,59 @@ export function registerStudioRoutes(app: AppHono): void {
     }
 
     const statements: D1PreparedStatement[] = [];
-    const extraPreconditions: Array<{ sql: string; values: Array<string | number | null> }> = [];
+    const reviewGuard = authorizationGuard(token, c.get('mutationActor' as never) as any, capability);
+    const extraPreconditions: Array<{ sql: string; values: Array<string | number | null> }> = [reviewGuard];
+    if (nextState === 'approved' && existing.kind === 'Artifact') {
+      const basis = oldBody.basis;
+      const requirementSnapshots = JSON.stringify(Array.isArray(basis?.requirement_snapshots) ? basis.requirement_snapshots : []);
+      extraPreconditions.push({
+        sql: `SELECT 1 WHERE NOT EXISTS (
+          SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (
+            SELECT 1 FROM entities e WHERE e.project=? AND e.kind='rows'
+              AND e.id=json_extract(j.value,'$[0]')
+              AND json_extract(e.body,'$.title') IS json_extract(j.value,'$[1].title')
+              AND json_extract(e.body,'$.answer') IS json_extract(j.value,'$[1].answer')
+              AND json_extract(e.body,'$.evidence') IS json_extract(j.value,'$[1].evidence')
+              AND json_extract(e.body,'$.lifecycle') IS json_extract(j.value,'$[1].lifecycle')
+              AND json_extract(e.body,'$.phase') IS json_extract(j.value,'$[1].phase')
+              AND json_extract(e.body,'$.intent') IS json_extract(j.value,'$[1].intent')
+              AND json_extract(e.body,'$.question') IS json_extract(j.value,'$[1].question')
+              AND json_extract(e.body,'$.owner') IS json_extract(j.value,'$[1].owner')
+              AND json_extract(e.body,'$.parent') IS json_extract(j.value,'$[1].parent')
+              AND json_extract(e.body,'$.mergedInto') IS json_extract(j.value,'$[1].mergedInto')
+              AND json_extract(e.body,'$.approved_revision') IS json_extract(j.value,'$[1].approved_revision')
+              AND json(COALESCE(json_extract(e.body,'$.refs'),'[]'))=json(COALESCE(json_extract(j.value,'$[1].refs'),'[]'))
+          )
+        )`,
+        values: [requirementSnapshots, token],
+      });
+      const sourceBasis = JSON.stringify(Array.isArray(basis?.source_versions) ? basis.source_versions : []);
+      extraPreconditions.push({
+        sql: `SELECT 1 WHERE (SELECT COUNT(*) FROM sources WHERE project=? AND removed=0)=json_array_length(?)
+          AND NOT EXISTS (
+            SELECT 1 FROM json_each(?) j
+            WHERE NOT EXISTS (
+              SELECT 1 FROM sources s WHERE s.project=? AND s.removed=0
+                AND s.id=json_extract(j.value,'$[0]')
+                AND COALESCE(s.current_version_id,'')=COALESCE(json_extract(j.value,'$[1]'),'')
+                AND COALESCE((SELECT e.id FROM source_extractions e WHERE e.version=s.current_version_id
+                  AND e.status IN ('ok','warning') ORDER BY e.created DESC,e.id DESC LIMIT 1),'')
+                  =COALESCE(json_extract(j.value,'$[2]'),'')
+            )
+          )`,
+        values: [token, sourceBasis, sourceBasis, token],
+      });
+      const reviewed = JSON.stringify(Array.isArray(basis?.reviewed_inputs) ? basis.reviewed_inputs : []);
+      extraPreconditions.push({
+        sql: `SELECT 1 WHERE NOT EXISTS (
+          SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (
+            SELECT 1 FROM work_items w WHERE w.id=json_extract(j.value,'$[0]') AND w.project=?
+              AND w.version=json_extract(j.value,'$[1]')
+          )
+        )`,
+        values: [reviewed, token],
+      });
+    }
     // Handle replaces in the same transaction as the replacement approval.
     const replaces = String(body.replaces || '').trim();
     if (replaces) {
@@ -805,11 +908,12 @@ export function registerStudioRoutes(app: AppHono): void {
 
     const now = nowIso();
     const actorId = user?.id ?? null;
+    const mutationAuth = authorizationGuard(token, c.get('mutationActor' as never) as any, 'artifact.edit');
     const nextStatus = existing.status === 'approved' ? 'draft' : existing.status;
     try {
       await atomicMutation(env.DB,
-        `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?`,
-        [key, token, expectedVersion, existing.status],
+        `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=? AND EXISTS (${mutationAuth.sql})`,
+        [key, token, expectedVersion, existing.status, ...mutationAuth.values],
         [
           env.DB.prepare(`UPDATE work_items SET body=?, status=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=? AND status=?`)
             .bind(JSON.stringify(regenerated), nextStatus, actorId, now, key, token, expectedVersion, existing.status),
@@ -1160,14 +1264,16 @@ export function registerStudioRoutes(app: AppHono): void {
       evidence: [evidenceEntry],
       ...evidenceEntry,
     };
+    const citationAuth = authorizationGuard(token, c.get('mutationActor' as never) as any, 'citation.create');
     await atomicMutation(env.DB,
       `SELECT 1 FROM sources s
        JOIN source_versions v ON v.id=? AND v.source=s.id AND v.project=s.project
        JOIN source_extractions e ON e.id=? AND e.version=v.id AND e.status IN ('ok','warning')
        LEFT JOIN source_segments g ON g.id=? AND g.extraction=e.id
        JOIN entities r ON r.project=s.project AND r.kind='rows' AND r.id=?
-       WHERE s.id=? AND s.project=? AND s.removed=0 AND (? IS NULL OR g.id=?)`,
-      [versionId, extractionId, segmentId, requirementId, sourceId, token, segmentId, segmentId],
+       WHERE s.id=? AND s.project=? AND s.removed=0 AND (? IS NULL OR g.id=?)
+         AND EXISTS (${citationAuth.sql})`,
+      [versionId, extractionId, segmentId, requirementId, sourceId, token, segmentId, segmentId, ...citationAuth.values],
       [
         env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Citation', 1, 'linked', JSON.stringify(payload), actorId, now),
         env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'linked', actorId, now),

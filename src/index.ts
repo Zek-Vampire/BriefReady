@@ -17,12 +17,13 @@ import {
   runIntelligence, nextQuestions, extract, analyse, detectType,
   scopeDiff, groqComplete,
 } from './services';
-import { workspaceProjection, approveRow, buildPendingRevisionSettlement, workCommand } from './work';
+import { workspaceProjection, prepareRequirementApproval, workCommand } from './work';
 import { registerSourceRoutes } from './sources';
 import { registerStudioRoutes } from './studio';
 import { sha256Hex, hashPassword, verifyPassword, burnPasswordHash, randomToken, uid, nowUnix, nowIso } from './crypto';
 import { safeJson, firstRow, jsonObject, RequestBodyError } from './util';
 import { atomicMutation, MutationPreconditionError } from './mutations';
+import { authorizationGuard } from './mutation-auth';
 
 function jsonError(status: number, message: string, code?: string, field?: string): Response {
   const body: Record<string, unknown> = { detail: message };
@@ -182,10 +183,18 @@ const projectGuard = async (c: Context<{ Bindings: Env; Variables: AppVariables 
     role = foundRole;
   } else {
     user = await getIdentity(c.env.DB, cookie ?? '');
+    if (cookie && !user && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase())) {
+      return jsonError(401, 'Sign in again before making changes.');
+    }
   }
 
   c.set('user', user);
   c.set('role', role);
+  c.set('mutationActor', {
+    userId: user?.id ?? null,
+    sessionDigest: cookie && user ? await sha256Hex(cookie) : null,
+    personal: !shared,
+  });
 
   await next();
 };
@@ -346,11 +355,26 @@ app.post('/api/v1/account/join', async (c) => {
   const user = await requireAuth(env.DB, cookie ?? '');
   const row = await env.DB.prepare('SELECT * FROM invitations WHERE digest = ? AND invited = ? AND expires > ?').bind(invitationDigest, user.id, nowUnix()).first<{ project: string; role: string }>();
   if (!row) return jsonError(404, 'Invitation unavailable.');
+  if (!['Editor', 'Reviewer', 'Viewer'].includes(row.role)) return jsonError(404, 'Invitation unavailable.');
   if (await roleOf(env.DB, row.project, user.id)) return jsonError(409, 'Already a member.');
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO members VALUES(?,?,?)').bind(row.project, user.id, row.role),
-    env.DB.prepare('DELETE FROM invitations WHERE digest = ? AND invited = ?').bind(invitationDigest, user.id),
-  ]);
+  const sessionDigest = await sha256Hex(cookie!);
+  try {
+    await atomicMutation(env.DB, `SELECT 1 FROM invitations i
+      JOIN sessions s ON s.user_id=i.invited
+      JOIN projects p ON p.token=i.project
+      WHERE i.digest=? AND i.invited=? AND i.project=? AND i.role=? AND i.expires>unixepoch()
+      AND s.digest=? AND s.expires>unixepoch()
+      AND NOT EXISTS (SELECT 1 FROM members m WHERE m.project=i.project AND m.user_id=i.invited)`,
+      [invitationDigest, user.id, row.project, row.role, sessionDigest], [
+        env.DB.prepare('INSERT INTO members(project,user_id,role) VALUES(?,?,?)').bind(row.project, user.id, row.role),
+        env.DB.prepare('DELETE FROM invitations WHERE digest=? AND invited=?').bind(invitationDigest, user.id),
+        env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`)
+          .bind(row.project, user.id, 'Accepted invitation', user.id, nowIso()),
+      ]);
+  } catch (error) {
+    if (error instanceof MutationPreconditionError) return jsonError(409, 'Invitation is no longer available.');
+    throw error;
+  }
   return c.json({ token: row.project });
 });
 
@@ -600,30 +624,36 @@ app.put('/api/projects/:token/:key', async (c) => {
   const item = await loadProject(env.DB, token);
   const row = (item.rows as Row[]).find((r) => r.id === key);
   if (!row) return jsonError(404, 'This decision is not applicable.');
-  if (body.revision !== undefined && body.revision !== item.revision) {
+  if (!Number.isSafeInteger(body.revision) || body.revision !== item.revision) {
     return jsonError(409, 'Project changed. Reload before approving.');
   }
+  if (body.owner !== undefined && (typeof body.owner !== 'string' || body.owner.length > 100)) {
+    return jsonError(422, 'Owner must be 100 characters or fewer.');
+  }
+  if (body.origin !== undefined && (typeof body.origin !== 'string' || body.origin.length > 160)) {
+    return jsonError(422, 'Origin must be 160 characters or fewer.');
+  }
   const previous = row.answer ?? '';
-  const pendingRevisionId = String(row.refinement_revision || '');
-  if (body.refinement && body.refinement !== pendingRevisionId) {
-    throw new HttpError(409, 'The pending revision changed. Reload before approving.');
-  }
-  approveRow(row, body.answer, body.owner ?? '', body.origin ?? 'Confirmed by client', role);
-  const actorId = user?.id ?? 'local';
-  let settlement = undefined;
-  if (pendingRevisionId) {
-    row.approved_revision = pendingRevisionId;
-    settlement = await buildPendingRevisionSettlement(
-      env.DB, token, row.id, pendingRevisionId, actorId, 'Approved via decision', 'approved', row.answer
-    );
-  }
+  const actorId = user?.id ?? null;
+  const settlement = await prepareRequirementApproval(env.DB, token, row, {
+    answer: body.answer,
+    owner: body.owner ?? '',
+    origin: body.origin ?? 'Confirmed by client',
+    role,
+    actorId,
+    refinement: body.refinement,
+    rationale: 'Approved via decision',
+  });
+  const actor = c.get('mutationActor');
   await saveProject(
     env.DB, item, `Approved ${row.title}`, previous, row.answer, undefined,
-    settlement ? {
-      preconditionSql: settlement.preconditionSql,
-      preconditionValues: settlement.preconditionValues,
-      statements: settlement.statements,
-    } : undefined
+    {
+      preconditions: [
+        authorizationGuard(token, actor, 'requirement.approve'),
+        ...(settlement ? [{ sql: settlement.preconditionSql, values: settlement.preconditionValues }] : []),
+      ],
+      statements: settlement?.statements ?? [],
+    }
   );
   const updated = await loadProject(env.DB, token);
   return c.json(workspaceProjection(updated));
@@ -817,7 +847,7 @@ app.post('/api/projects/:token/work/:action', async (c) => {
   const role = c.get('role') || 'Owner';
   const user = c.get('user');
   const body = await jsonObject<Record<string, unknown>>(c.req);
-  const result = await workCommand(env.DB, env, token, action, body, role, user?.id ?? 'local');
+  const result = await workCommand(env.DB, env, token, action, body, role, user?.id ?? 'local', c.get('mutationActor' as never) as any);
   return c.json(result);
 });
 

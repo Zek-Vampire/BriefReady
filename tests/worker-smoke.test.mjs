@@ -279,8 +279,14 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
       role: 'Reviewer',
     }, ownerCookie);
     assert.equal(reviewerInvitation.response.status, 200);
-    const reviewerAccepted = await request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, reviewerSignup.cookie);
-    assert.equal(reviewerAccepted.response.status, 200);
+    const acceptRace = await Promise.all([
+      request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, reviewerSignup.cookie),
+      request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, reviewerSignup.cookie),
+    ]);
+    assert.equal(acceptRace.filter((result) => result.response.status === 200).length, 1);
+    assert.equal(acceptRace.filter((result) => result.response.status !== 200).length, 1);
+    const team = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/team`, 'GET', undefined, ownerCookie);
+    assert.equal(team.data.members.filter((member) => member.id === reviewerSignup.data.user.id).length, 1);
 
     const third = await request('/api/v1/account/signup', 'POST', { handle: thirdHandle, password });
     assert.equal(third.response.status, 201);
