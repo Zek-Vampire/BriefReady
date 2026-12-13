@@ -235,7 +235,7 @@ async function buildVersionView(db: D1Database, v: any): Promise<Record<string, 
 export function registerSourceRoutes(app: AppHono): void {
   // POST /api/v1/projects/:token/sources
   app.post('/api/v1/projects/:token/sources', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'source.upload');
+    requireCap((c.get('role' as never) as string) ?? '', 'source.upload');
     const env = c.env;
     const token = c.req.param('token');
     const item = await loadProject(env.DB, token);
@@ -412,7 +412,7 @@ export function registerSourceRoutes(app: AppHono): void {
   // Accepts browser-worker extraction results as UNTRUSTED data, validates structure & bounds,
   // and records explicit client_extracted provenance.
   app.post('/api/v1/projects/:token/sources/:source_id/versions/:version_id/extraction', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'source.upload');
+    requireCap((c.get('role' as never) as string) ?? '', 'source.upload');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');
@@ -871,7 +871,7 @@ export function registerSourceRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/sources/:source_id/versions/:version_id/retry
   app.post('/api/v1/projects/:token/sources/:source_id/versions/:version_id/retry', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'source.upload');
+    requireCap((c.get('role' as never) as string) ?? '', 'source.upload');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');
@@ -916,7 +916,7 @@ export function registerSourceRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/sources/:source_id/remove
   app.post('/api/v1/projects/:token/sources/:source_id/remove', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'source.archive');
+    requireCap((c.get('role' as never) as string) ?? '', 'source.archive');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');
@@ -943,7 +943,7 @@ export function registerSourceRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/sources/:source_id/evidence
   app.post('/api/v1/projects/:token/sources/:source_id/evidence', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'citation.create');
+    requireCap((c.get('role' as never) as string) ?? '', 'citation.create');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');

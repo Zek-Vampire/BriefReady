@@ -359,6 +359,7 @@ export interface Env {
   GROQ_MODEL?: string;
   BRIEFREADY_MODE?: string;
   BRIEFREADY_HTTPS?: string;
+  BRIEFREADY_CSRF_SECRET?: string;
 }
 
 export type AppVariables = {

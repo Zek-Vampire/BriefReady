@@ -28,8 +28,10 @@ function ruleConflict(left: Statement, right: Statement): boolean {
 }
 
 export function deterministicRelation(left: Statement, right: Statement): Relation | null {
-  if (!ruleConflict(left, right)) return null;
-  return 'contradiction';
+  // Lexical overlap and role/modality cues are candidate retrieval signals,
+  // not proof of a scoped logical incompatibility.
+  void left; void right;
+  return null;
 }
 
 /** Top-k retrieval streams comparisons and only retains each statement's best k hits. */
@@ -81,7 +83,14 @@ export function retrieveCandidates(
       if (ruleConflict(left, right)) add(left, right, 'rule_conflict', null);
     }
   }
-  return [...candidates.values()].slice(0, candidateLimit);
+  return [...candidates.values()]
+    .sort((left, right) => {
+      const leftRule = left.reasons.includes('rule_conflict') ? 0 : 1;
+      const rightRule = right.reasons.includes('rule_conflict') ? 0 : 1;
+      return leftRule - rightRule || (right.similarity ?? -2) - (left.similarity ?? -2) ||
+        left.leftId.localeCompare(right.leftId) || left.rightId.localeCompare(right.rightId);
+    })
+    .slice(0, candidateLimit);
 }
 
 export function candidateStatements(candidate: CandidatePair, statements: Map<string, Statement>): [Statement, Statement] {

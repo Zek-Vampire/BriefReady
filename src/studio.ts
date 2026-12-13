@@ -217,7 +217,7 @@ export function registerStudioRoutes(app: AppHono): void {
     const item = await loadProject(env.DB, token);
     const rowsById = new Map(((item.rows ?? []) as Row[]).map((r) => [r.id, r]));
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const role = (c.get('role' as never) as string) || 'Owner';
+    const role = (c.get('role' as never) as string) ?? '';
 
     const totalRes = await env.DB.prepare(`SELECT COUNT(*) AS total FROM work_items WHERE project=?`).bind(token).first<{ total: number }>();
     const work = await env.DB.prepare(
@@ -283,7 +283,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/notes
   app.post('/api/v1/projects/:token/studio/notes', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -345,7 +345,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/comments
   app.post('/api/v1/projects/:token/studio/comments', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'comment.create');
+    requireCap((c.get('role' as never) as string) ?? '', 'comment.create');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -377,7 +377,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/change-requests
   app.post('/api/v1/projects/:token/studio/change-requests', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'requirement.submit');
+    requireCap((c.get('role' as never) as string) ?? '', 'requirement.submit');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -414,7 +414,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/estimates
   app.post('/api/v1/projects/:token/studio/estimates', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -473,7 +473,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/scenarios
   app.post('/api/v1/projects/:token/studio/scenarios', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -526,7 +526,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/scenarios/compare
   app.post('/api/v1/projects/:token/studio/scenarios/compare', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.read');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.read');
     const env = c.env;
     const token = c.req.param('token');
     const body = await jsonObject<{ left: string; right: string }>(c.req);
@@ -562,7 +562,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/artifacts
   app.post('/api/v1/projects/:token/studio/artifacts', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'artifact.create');
+    requireCap((c.get('role' as never) as string) ?? '', 'artifact.create');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -605,7 +605,7 @@ export function registerStudioRoutes(app: AppHono): void {
     const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
     if (!existing) throw new HttpError(404, 'Record unavailable.');
     if (!REVISABLE_KINDS.has(existing.kind)) throw new HttpError(422, `${existing.kind} records cannot be revised directly.`);
-    requireCap((c.get('role' as never) as string) || 'Owner', existing.kind === 'Artifact' ? 'artifact.edit' : 'project.update');
+    requireCap((c.get('role' as never) as string) ?? '', existing.kind === 'Artifact' ? 'artifact.edit' : 'project.update');
 
     const expectedVersion = Number(body.version);
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion !== Number(existing.version)) {
@@ -655,7 +655,7 @@ export function registerStudioRoutes(app: AppHono): void {
     const token = c.req.param('token');
     const key = c.req.param('key');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const role = (c.get('role' as never) as string) || 'Owner';
+    const role = (c.get('role' as never) as string) ?? '';
     const body = await jsonObject<{ version: number; state: string; rationale?: string; replaces?: string }>(c.req);
 
     const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
@@ -874,7 +874,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/items/:key/regenerate
   app.post('/api/v1/projects/:token/studio/items/:key/regenerate', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'artifact.edit');
+    requireCap((c.get('role' as never) as string) ?? '', 'artifact.edit');
     const env = c.env;
     const token = c.req.param('token');
     const key = c.req.param('key');
@@ -930,7 +930,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/compare
   app.post('/api/v1/projects/:token/studio/compare', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -1069,7 +1069,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // Team routes
   app.post('/api/v1/projects/:token/studio/team/invite', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'membership.manage');
+    requireCap((c.get('role' as never) as string) ?? '', 'membership.manage');
     const env = c.env;
     const token = c.req.param('token');
     const body = await jsonObject<{ handle: string; role: string }>(c.req);
@@ -1088,7 +1088,7 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.delete('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'membership.manage');
+    requireCap((c.get('role' as never) as string) ?? '', 'membership.manage');
     const env = c.env;
     const token = c.req.param('token');
     const targetUid = c.req.param('uid');
@@ -1101,7 +1101,7 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.put('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'membership.manage');
+    requireCap((c.get('role' as never) as string) ?? '', 'membership.manage');
     const env = c.env;
     const token = c.req.param('token');
     const targetUid = c.req.param('uid');
@@ -1116,7 +1116,7 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.post('/api/v1/projects/:token/studio/notifications/:key/read', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.read');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.read');
     const env = c.env;
     const token = c.req.param('token');
     const key = c.req.param('key');
@@ -1196,7 +1196,7 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.post('/api/v1/projects/:token/studio/citations', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'citation.create');
+    requireCap((c.get('role' as never) as string) ?? '', 'citation.create');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -1303,7 +1303,7 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.post('/api/v1/projects/:token/studio/refinements', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.read');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.read');
     const body = await jsonObject<{ requirement: string; text?: string }>(c.req);
     const item = await loadProject(c.env.DB, c.req.param('token'));
     const row = ((item.rows ?? []) as Row[]).find((r) => r.id === body.requirement);
@@ -1313,7 +1313,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/requirements/:key/refinements/apply
   app.post('/api/v1/projects/:token/studio/requirements/:key/refinements/apply', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'requirement.submit');
+    requireCap((c.get('role' as never) as string) ?? '', 'requirement.submit');
     const env = c.env;
     const token = c.req.param('token');
     const key = c.req.param('key');
@@ -1482,7 +1482,7 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/precedence
   app.post('/api/v1/projects/:token/studio/precedence', async (c) => {
-    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
+    requireCap((c.get('role' as never) as string) ?? '', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;

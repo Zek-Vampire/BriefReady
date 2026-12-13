@@ -28,9 +28,13 @@ export async function getIdentity(db: D1Database, cookieValue: string): Promise<
   const result = await db.prepare(
     `SELECT u.id, u.handle FROM users u
      JOIN sessions s ON s.user_id = u.id
-     WHERE s.digest = ? AND s.expires > ?`
+     WHERE s.digest = ? AND s.expires > ? AND s.security_version=u.security_version
+       AND julianday(s.last_seen)>julianday('now','-30 minutes')`
   ).bind(digest, nowUnix()).all<{ id: string; handle: string }>();
-  return firstRow(result) ?? null;
+  const user = firstRow(result) ?? null;
+  if (user) await db.prepare(`UPDATE sessions SET last_seen=? WHERE digest=? AND expires>? AND julianday(last_seen)<julianday('now','-5 minutes')`)
+    .bind(nowIso(),digest,nowUnix()).run();
+  return user;
 }
 
 export async function requireAuth(db: D1Database, cookieValue: string): Promise<{ id: string; handle: string }> {
@@ -139,6 +143,8 @@ export async function loadProject(db: D1Database, token: string): Promise<Projec
 }
 
 export interface ProjectSaveOptions {
+  preStatements?: D1PreparedStatement[];
+  actor?: string | null;
   preconditionSql?: string;
   preconditionValues?: Array<string | number | null>;
   preconditions?: Array<{ sql: string; values: Array<string | number | null> }>;
@@ -161,17 +167,17 @@ export async function saveProject(
   // The assertion row turns the expected project revision (or absence for a
   // new project) into a failing D1 statement. D1 then rolls back all writes in
   // the batch if the precondition no longer holds.
-  const stmts: D1PreparedStatement[] = [];
+  const stmts: D1PreparedStatement[] = [...(options?.preStatements ?? [])];
   let predicateSql: string;
   let predicateValues: Array<string | number | null>;
   if (rev === 0) {
     predicateSql = `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM projects WHERE token = ?)`;
     predicateValues = [token];
     stmts.push(db.prepare(
-      `INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)`
+      `INSERT INTO projects(token,name,type,source,ai,draft,revision,updated,organization_id) VALUES(?,?,?,?,?,?,?,?,?)`
     ).bind(
       token, item.name, item.project_type, item.source, item.use_groq ? 1 : 0,
-      item.draft, 1, stamp
+      item.draft, 1, stamp, item.organization_id
     ));
   } else {
     predicateSql = `SELECT 1 FROM projects WHERE token = ? AND revision = ?`;
@@ -218,6 +224,9 @@ export async function saveProject(
     `INSERT INTO events(project, label, at, before, after)
      VALUES(?,?,?,?,?)`
   ).bind(token, label, stamp, before, after));
+  stmts.push(db.prepare(`INSERT INTO audit_events(id,organization_id,project,actor,action,resource_type,resource_id,outcome,request_id,detail,at)
+    VALUES(?,?,?,?,?,'project',?,'success',?,?,?)`).bind(uid(),item.organization_id ?? null,token,options?.actor ?? null,
+      rev===0?'project.created':'project.updated',token,uid(),JSON.stringify({revision:rev+1}),stamp));
   if (snapshot) {
     stmts.push(db.prepare(
       `INSERT INTO snapshots(project, label, at, body)

@@ -14,6 +14,7 @@ const otherOwnerHandle = `other${suffix}`.slice(0, 48);
 const reviewerHandle = `reviewer${suffix}`.slice(0, 48);
 const editorHandle = `editor${suffix}`.slice(0, 48);
 const thirdHandle = `third${suffix}`.slice(0, 48);
+const orgMemberHandle = `orgmember${suffix}`.slice(0, 48);
 const password = 'Local-Test-Password-2026!';
 const localD1Persist = process.env.BRIEFREADY_TEST_D1_PERSIST || '/tmp/briefready-audit-local-d1-v5';
 if (!localD1Persist.startsWith('/tmp/briefready-audit-local-d1-')) {
@@ -35,12 +36,20 @@ function executeLocalD1(command) {
 }
 
 async function request(path, method = 'GET', body, cookie, origin = base) {
+  const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+  let csrfToken;
+  if (cookie && unsafe) {
+    const csrf = await fetch(base + '/api/v1/account/csrf', { headers: { Cookie: cookie } });
+    const data = await csrf.json().catch(() => ({}));
+    csrfToken = data.token;
+  }
   const response = await fetch(base + path, {
     method,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(cookie ? { Cookie: cookie } : {}),
-      ...(cookie && !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) && origin ? { Origin: origin } : {}),
+      ...(unsafe && origin ? { Origin: origin } : {}),
+      ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -49,9 +58,11 @@ async function request(path, method = 'GET', body, cookie, origin = base) {
 }
 
 async function upload(path, bytes, cookie) {
+  const csrf = await fetch(base + '/api/v1/account/csrf', { headers: { Cookie: cookie } });
+  const csrfData = await csrf.json().catch(() => ({}));
   const response = await fetch(base + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream', Cookie: cookie, Origin: base },
+    headers: { 'Content-Type': 'application/octet-stream', Cookie: cookie, Origin: base, ...(csrfData.token ? { 'X-CSRF-Token': csrfData.token } : {}) },
     body: bytes,
   });
   const data = await response.json().catch(() => ({}));
@@ -66,13 +77,13 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
   await t.test('returns client errors for malformed JSON instead of a Worker 500', async () => {
     const malformed = await fetch(base + '/api/v1/account/signup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Origin: base },
       body: '{',
     });
     assert.equal(malformed.status, 400);
     const scalar = await fetch(base + '/api/v1/account/signup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Origin: base },
       body: 'null',
     });
     assert.equal(scalar.status, 422);
@@ -83,6 +94,14 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
   assert.match(ownerSignup.cookie || '', /^br_session=/);
   assert.match(ownerSignup.response.headers.get('set-cookie') || '', /HttpOnly/);
   const ownerCookie = ownerSignup.cookie;
+  const csrfResponse = await request('/api/v1/account/csrf', 'GET', undefined, ownerCookie);
+  assert.equal(csrfResponse.response.status, 200);
+  assert.match(csrfResponse.data.token, /^[a-f0-9]{64}$/);
+  assert.match(csrfResponse.response.headers.get('cache-control') || '', /no-store/i);
+  const csrfMissing = await fetch(base + '/api/v1/account/signout', { method:'POST', headers:{Origin:base,Cookie:ownerCookie,'Content-Type':'application/json'}, body:'{}' });
+  assert.equal(csrfMissing.status,403,'authenticated writes require the session-bound CSRF token');
+  const noOriginSignup = await fetch(base + '/api/v1/account/signup', { method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle:`badorigin${suffix}`.slice(0,48),password}) });
+  assert.equal(noOriginSignup.status,403,'unauthenticated writes require a strict same-origin header');
 
   const ownerSignin = await request('/api/v1/account/signin', 'POST', { handle: ownerHandle, password });
   assert.equal(ownerSignin.response.status, 200);
@@ -98,6 +117,30 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
 
   const session = await request('/api/v1/account/session', 'GET', undefined, ownerCookie);
   assert.equal(session.data.user.handle, ownerHandle);
+
+  await t.test('isolates organization projects and preserves the last-owner invariant', async () => {
+    const org = await request('/api/v1/organizations','POST',{name:'Local regression workspace'},ownerCookie);
+    assert.equal(org.response.status,201);
+    const orgProject = await request('/api/projects','POST',{name:'Org-owned project',source:'Build a private client portal.',organization_id:org.data.id},ownerCookie);
+    assert.equal(orgProject.response.status,200);
+    assert.equal(orgProject.data.organization_id,org.data.id);
+    const invitedAccount = await request('/api/v1/account/signup','POST',{handle:orgMemberHandle,password});
+    assert.equal(invitedAccount.response.status,201);
+    const invitation = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/invitations`,'POST',{handle:orgMemberHandle,role:'Member'},ownerCookie);
+    assert.equal(invitation.response.status,201);
+    const joined = await request('/api/v1/account/join-organization','POST',{invitation:invitation.data.invitation},invitedAccount.cookie);
+    assert.equal(joined.response.status,200);
+    const beforeProjectGrant = await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,invitedAccount.cookie);
+    assert.equal(beforeProjectGrant.response.status,404,'org membership alone must not grant project access');
+    const promoted = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(invitedAccount.data.id)}`,'PATCH',{role:'Owner'},ownerCookie);
+    assert.equal(promoted.response.status,200);
+    const removed = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(ownerSignup.data.id)}`,'DELETE',undefined,ownerCookie);
+    assert.equal(removed.response.status,200);
+    const lastOwner = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(invitedAccount.data.id)}`,'DELETE',undefined,invitedAccount.cookie);
+    assert.equal(lastOwner.response.status,409,'the final organization owner cannot remove themselves');
+    const priorOwnerRead = await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,ownerCookie);
+    assert.equal(priorOwnerRead.response.status,404,'revoked org membership blocks existing project grants');
+  });
 
   const created = await request('/api/projects', 'POST', {
     name: 'Worker regression project',

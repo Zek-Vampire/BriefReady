@@ -146,6 +146,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
     [name, rename] = useState(""),
     [type, choose] = useState(types[0]),
     [ai, useAI] = useState(true);
+  const [createInOrganization,setCreateInOrganization]=useState("");
   const [id, select] = useState(""),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
@@ -163,6 +164,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
       updated: project.updated,
       readiness: project.readiness,
       open: project.queue.length,
+      organization_id: (project as any).organization_id,
     };
     if(user){setProjects(old=>[info,...old.filter(x=>x.token!==project.token)]);return}
     const next = [info, ...recent().filter((x) => x.token !== project.token)];
@@ -249,6 +251,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
         project_type: type === types[0] ? "" : type,
         use_groq: ai,
         allow_local_fallback: true,
+        ...(createInOrganization?{organization_id:createInOrganization}:{}),
       });
       accept(result);
       select("");
@@ -339,7 +342,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
               {page === "library" ? (
                 <ProjectLibrary projects={projects} signedIn={!!user} samples={examples}
                   open={id=>go("analysis",id)} join={id=>go("workbench",id)}
-                  start={sample=>{if(sample)setSource(sample);go("new")}}/>
+                  start={(sample,organization)=>{if(sample)setSource(sample);setCreateInOrganization(organization||"");go("new")}}/>
               ) : (
                 <div className="intake-desk"><div className="desk-title"><h1>New project</h1><div className="route-art"><Wireframe variant="new"/></div></div><div className="layout">
                   <section className="panel">

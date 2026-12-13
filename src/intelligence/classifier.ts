@@ -3,7 +3,7 @@ import { GroqProviderError, groqComplete } from '../services';
 import type { PairClassifier, PairResult, Relation, Statement } from './contracts';
 import { MAX_CLASSIFICATION_BATCH } from './retrieval';
 
-export const SEMANTIC_CLASSIFIER_MODEL = 'GROQ_MODEL';
+export const SEMANTIC_CLASSIFIER_MODEL = 'openai/gpt-oss-20b';
 export const SEMANTIC_PROMPT_VERSION = 'semantic_pairs@1';
 const RELATIONS = new Set<Relation>(['equivalent', 'contradiction', 'related_distinct', 'unrelated', 'uncertain']);
 

@@ -4,7 +4,10 @@ export const EMBEDDING_MODEL = '@cf/baai/bge-small-en-v1.5';
 export const EMBEDDING_DIMENSIONS = 384;
 export const EMBEDDING_PREPROCESSING = 'exact-text-v1';
 export const EMBEDDING_BATCH_LIMIT = 16;
-export const MAX_EMBEDDING_TEXT_CHARS = 1200;
+// Without bundling a tokenizer for BGE's exact vocabulary, stay below 512
+// tokens by enforcing a conservative UTF-8 byte ceiling (each token requires
+// at least one input byte). This intentionally rejects long source clauses.
+export const MAX_EMBEDDING_TEXT_BYTES = 400;
 
 export function normalizeVector(value: unknown, dimensions = EMBEDDING_DIMENSIONS): number[] {
   if (!Array.isArray(value) || value.length !== dimensions ||
@@ -32,12 +35,19 @@ export function encodeVector(vector: number[]): ArrayBuffer {
   return bytes;
 }
 
-export function decodeVector(value: ArrayBuffer | Uint8Array, dimensions = EMBEDDING_DIMENSIONS): number[] {
-  const bytes = value instanceof Uint8Array
-    ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
-    : value;
+export function decodeVector(value: unknown, dimensions = EMBEDDING_DIMENSIONS): number[] {
+  if (!Number.isSafeInteger(dimensions) || dimensions !== EMBEDDING_DIMENSIONS) {
+    throw new Error('Unsupported embedding dimensions.');
+  }
+  let bytes: Uint8Array;
+  if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+  else if (value instanceof Uint8Array) bytes = value;
+  else if (Array.isArray(value) && value.length === dimensions * 4 &&
+      value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+    bytes = Uint8Array.from(value);
+  } else throw new Error('Stored embedding bytes are invalid.');
   if (bytes.byteLength !== dimensions * 4) throw new Error('Stored embedding has an invalid byte length.');
-  const view = new DataView(bytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const vector = Array.from({ length: dimensions }, (_, index) => view.getFloat32(index * 4, true));
   return normalizeVector(vector, dimensions);
 }
@@ -50,8 +60,8 @@ export class WorkersAIEmbeddingProvider implements EmbeddingProvider {
 
   async embed(texts: string[]): Promise<number[][]> {
     if (!texts.length || texts.length > EMBEDDING_BATCH_LIMIT) throw new Error('Invalid embedding batch size.');
-    if (texts.some((text) => !text.trim() || text.length > MAX_EMBEDDING_TEXT_CHARS)) {
-      throw new Error('Embedding input is empty or exceeds the safe 512-token input bound.');
+    if (texts.some((text) => !text.trim() || new TextEncoder().encode(text).byteLength > MAX_EMBEDDING_TEXT_BYTES)) {
+      throw new Error(`Embedding input is empty or exceeds the conservative ${MAX_EMBEDDING_TEXT_BYTES}-byte input bound.`);
     }
     const response = await this.ai.run(EMBEDDING_MODEL, { text: texts, pooling: 'cls' }) as { data?: unknown };
     if (!Array.isArray(response?.data) || response.data.length !== texts.length) {

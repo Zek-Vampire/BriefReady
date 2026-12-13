@@ -78,6 +78,7 @@ export function workspaceProjection(item: any): Record<string, unknown> {
 
   return {
     token: item.token,
+    organization_id: item.organization_id ?? null,
     name: item.name,
     project_type: item.project_type,
     source: item.source,

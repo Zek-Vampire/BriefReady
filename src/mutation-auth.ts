@@ -26,7 +26,10 @@ export function authorizationGuard(project: string, actor: MutationActor, capabi
   }
 
   const membershipSql = `SELECT 1 FROM members m JOIN sessions s ON s.user_id=m.user_id
-    WHERE m.project=? AND m.user_id=? AND s.digest=? AND s.expires>unixepoch()
+    JOIN projects p ON p.token=m.project JOIN organizations o ON o.id=p.organization_id AND o.archived_at IS NULL AND o.kind<>'quarantine'
+    JOIN organization_members om ON om.organization_id=o.id AND om.user_id=m.user_id
+    JOIN users u ON u.id=m.user_id
+    WHERE m.project=? AND m.user_id=? AND s.digest=? AND s.expires>unixepoch() AND s.security_version=u.security_version
     AND m.role IN (${roles.map(() => '?').join(',')})`;
   const membershipValues: Array<string | number | null> = [project, actor.userId, actor.sessionDigest, ...roles];
   if (personalAllowed) {
