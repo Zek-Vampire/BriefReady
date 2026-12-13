@@ -1,7 +1,7 @@
 // Core services for BriefReady Worker — ported from Python business logic.
 // All algorithms mirror the original Python implementations for behavioral parity.
 
-import { sha256Hex, scryptHash, verifyScrypt, randomToken, uid, nowIso, nowUnix } from './crypto';
+import { sha256Hex, randomToken, uid, nowIso, nowUnix } from './crypto';
 import { firstRow, allRows, safeJson } from './util';
 import {
   Env,
@@ -15,6 +15,7 @@ import {
   MAX_UPLOAD_BYTES, PROJECT_QUOTA_BYTES, ENGINE_VERSION, MAX_SEMANTIC_STATEMENTS,
 } from './types';
 import { putDocument, getDocument, documentSize, StorageError } from './storage';
+import { atomicMutation, MutationPreconditionError } from './mutations';
 
 // ============================================================================
 // Auth helpers
@@ -45,8 +46,7 @@ export async function roleOf(db: D1Database, project: string, userId: string): P
   return row?.role ?? null;
 }
 
-export function can(role: string | null, capability: string): boolean {
-  const CAPS: Record<string, Set<string>> = {
+export const CAPS: Readonly<Record<string, ReadonlySet<string>>> = {
     'project.read': new Set(['Owner', 'Editor', 'Reviewer', 'Viewer']),
     'project.update': new Set(['Owner', 'Editor']),
     'requirement.create': new Set(['Owner', 'Editor']),
@@ -60,11 +60,15 @@ export function can(role: string | null, capability: string): boolean {
     'artifact.create': new Set(['Owner', 'Editor']),
     'artifact.edit': new Set(['Owner', 'Editor']),
     'artifact.approve': new Set(['Owner', 'Reviewer']),
+    'register.review': new Set(['Owner', 'Reviewer']),
+    'citation.create': new Set(['Owner', 'Editor', 'Reviewer']),
     'comment.create': new Set(['Owner', 'Editor', 'Reviewer']),
     'comment.resolve': new Set(['Owner', 'Editor', 'Reviewer']),
     'membership.manage': new Set(['Owner']),
     'audit.read': new Set(['Owner', 'Editor', 'Reviewer', 'Viewer']),
-  };
+};
+
+export function can(role: string | null, capability: string): boolean {
   return role ? CAPS[capability]?.has(role) ?? false : false;
 }
 
@@ -130,55 +134,14 @@ export async function loadProject(db: D1Database, token: string): Promise<Projec
   item.records = byKind.records as Entry[];
   item.transcript = byKind.transcript as any[];
 
-  // Older Cloudflare projects may have their source and assistant transcript but no
-  // persisted decision entities. Rebuild the deterministic scope from the original
-  // brief so recommendations and project actions can resolve to real decision IDs.
-  // Projects created by an incomplete AI extraction may also have only a subset of
-  // the deterministic rows; restore missing stable IDs without replacing saved choices.
-  if (item.source) {
-    const recoveredRows: Row[] = [];
-    extract(item.source, recoveredRows, item.project_type);
-    const persistedIds = new Set(item.rows.map((row: Row) => row.id));
-    const missingRows = recoveredRows.filter((row) => !persistedIds.has(row.id));
-    if (item.rows.length === 0) {
-      item.rows = recoveredRows;
-      if (item.records.length === 0 && item.rows.length > 0) {
-        item.records = analyse(item.source, item.rows, item.project_type);
-        for (let index = 0; index < item.records.length; index++) {
-          const record = item.records[index];
-          record.id = (await sha256Hex(`${token}:recovered:${index}:${record.kind}:${record.title}`)).slice(0, 32);
-        }
-      }
-    } else {
-      item.rows.push(...missingRows);
-    }
-
-    // Older Worker saves could remove unchanged rows. The event log retains
-    // approved wording, so restore a missing row only when its latest relevant
-    // event is an explicit approval. Existing persisted rows always win.
-    if (missingRows.length > 0) {
-      const eventResult = await db.prepare(
-        `SELECT label, after FROM events WHERE project = ? ORDER BY id`
-      ).bind(token).all<{ label: string; after: string }>();
-      const events = allRows(eventResult);
-      for (const row of missingRows) {
-        const related = events.filter((event) =>
-          event.label === `Approved ${row.title}` ||
-          event.label.endsWith(` ${row.title}`)
-        );
-        const latest = related.at(-1);
-        if (!latest || latest.label !== `Approved ${row.title}` || !latest.after?.trim()) continue;
-        row.answer = latest.after.trim();
-        row.lifecycle = 'Confirmed';
-        row.origin = 'Recovered from approval history';
-        row.decisionOrigin = 'Recovered from approval history';
-        row.intent = intent(row.answer);
-        if (!row.phase || row.phase === 'Unscheduled') row.phase = 'Initial release';
-        row.status = 'confirmed';
-      }
-    }
-  }
   return item;
+}
+
+export interface ProjectSaveOptions {
+  preconditionSql?: string;
+  preconditionValues?: Array<string | number | null>;
+  preconditions?: Array<{ sql: string; values: Array<string | number | null> }>;
+  statements?: D1PreparedStatement[];
 }
 
 export async function saveProject(
@@ -187,18 +150,22 @@ export async function saveProject(
   label: string,
   before = '',
   after = '',
-  snapshot?: [string, string]
+  snapshot?: [string, string],
+  options?: ProjectSaveOptions
 ): Promise<void> {
   const stamp = nowIso();
   const token = item.token;
   const rev = item.revision;
 
-  // Keep the project revision, entity collections and audit entry in one D1
-  // transaction. The `changes()` guard lets a stale revision fail closed: if
-  // the compare-and-swap update affects no project row, every following write
-  // becomes a no-op and the batch can be rejected without partial persistence.
+  // The assertion row turns the expected project revision (or absence for a
+  // new project) into a failing D1 statement. D1 then rolls back all writes in
+  // the batch if the precondition no longer holds.
   const stmts: D1PreparedStatement[] = [];
+  let predicateSql: string;
+  let predicateValues: Array<string | number | null>;
   if (rev === 0) {
+    predicateSql = `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM projects WHERE token = ?)`;
+    predicateValues = [token];
     stmts.push(db.prepare(
       `INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)`
     ).bind(
@@ -206,6 +173,8 @@ export async function saveProject(
       item.draft, 1, stamp
     ));
   } else {
+    predicateSql = `SELECT 1 FROM projects WHERE token = ? AND revision = ?`;
+    predicateValues = [token, rev];
     stmts.push(db.prepare(
       `UPDATE projects SET draft = ?, revision = revision + 1, updated = ? WHERE token = ? AND revision = ?`
     ).bind(item.draft, stamp, token, rev));
@@ -226,7 +195,7 @@ export async function saveProject(
       if (current[key] !== encoded) {
         stmts.push(db.prepare(
           `INSERT INTO entities(project,kind,id,body)
-           SELECT ?,?,?,? WHERE changes() > 0
+           VALUES(?,?,?,?)
            ON CONFLICT(project,kind,id) DO UPDATE SET body = excluded.body`
         ).bind(token, kind, key, encoded));
       }
@@ -237,26 +206,40 @@ export async function saveProject(
     }
     for (const key of Object.keys(current)) {
       stmts.push(db.prepare(
-        `DELETE FROM entities WHERE project = ? AND kind = ? AND id = ? AND changes() > 0`
+        `DELETE FROM entities WHERE project = ? AND kind = ? AND id = ?`
       ).bind(token, kind, key));
     }
   }
 
+  if (options?.statements?.length) stmts.push(...options.statements);
+
   stmts.push(db.prepare(
     `INSERT INTO events(project, label, at, before, after)
-     SELECT ?,?,?,?,? WHERE changes() > 0`
+     VALUES(?,?,?,?,?)`
   ).bind(token, label, stamp, before, after));
   if (snapshot) {
     stmts.push(db.prepare(
       `INSERT INTO snapshots(project, label, at, body)
-       SELECT ?,?,?,? WHERE changes() > 0`
+       VALUES(?,?,?,?)`
     ).bind(token, snapshot[0], stamp, snapshot[1]));
   }
 
-  const results = await db.batch(stmts);
-  const changes = (results[0]?.meta as { changes?: number } | undefined)?.changes;
-  if (changes !== 1) {
-    throw new HttpError(409, 'This project changed. Reload it before saving your edits.');
+  const preconditions = [
+    ...(options?.preconditionSql ? [{ sql: options.preconditionSql, values: options.preconditionValues ?? [] }] : []),
+    ...(options?.preconditions ?? []),
+  ];
+  const guardedPredicate = preconditions.reduce(
+    (sql, guard) => `${sql} AND EXISTS (${guard.sql})`,
+    predicateSql!
+  );
+  const guardedValues = [...predicateValues!, ...preconditions.flatMap((guard) => guard.values)];
+  try {
+    await atomicMutation(db, guardedPredicate, guardedValues, stmts);
+  } catch (error) {
+    if (error instanceof MutationPreconditionError) {
+      throw new HttpError(409, 'This project changed. Reload it before saving your edits.');
+    }
+    throw error;
   }
 
   item.revision = rev + 1;

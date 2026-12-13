@@ -12,16 +12,17 @@ import {
   TRANSITIONS, NOTE_REQUIRED, ACTION_STATUS, Row, AppVariables,
 } from './types';
 import {
-  getIdentity, requireAuth, roleOf, isShared,
+  getIdentity, requireAuth, roleOf, isShared, requireCap,
   HttpError, GroqProviderError, loadProject, saveProject,
   runIntelligence, nextQuestions, extract, analyse, detectType,
   scopeDiff, groqComplete,
 } from './services';
-import { workspaceProjection, approveRow, settlePendingRevision, workCommand } from './work';
+import { workspaceProjection, approveRow, buildPendingRevisionSettlement, workCommand } from './work';
 import { registerSourceRoutes } from './sources';
 import { registerStudioRoutes } from './studio';
-import { sha256Hex, scryptHash, verifyScrypt, randomToken, uid, nowUnix } from './crypto';
-import { safeJson, firstRow } from './util';
+import { sha256Hex, hashPassword, verifyPassword, burnPasswordHash, randomToken, uid, nowUnix, nowIso } from './crypto';
+import { safeJson, firstRow, jsonObject, RequestBodyError } from './util';
+import { atomicMutation, MutationPreconditionError } from './mutations';
 
 function jsonError(status: number, message: string, code?: string, field?: string): Response {
   const body: Record<string, unknown> = { detail: message };
@@ -40,8 +41,57 @@ function cookieHeaderValue(raw: string, requestUrl: string): string {
 
 function parseCookie(cookieHeader: string | null, name: string): string | undefined {
   if (!cookieHeader) return undefined;
-  const part = cookieHeader.split('; ').find((p) => p.startsWith(name + '='));
+  const part = cookieHeader.split(';').map((p) => p.trim()).find((p) => p.startsWith(name + '='));
   return part ? part.split('=').slice(1).join('=') : undefined;
+}
+
+function clearCookieHeader(requestUrl: string): string {
+  const secure = new URL(requestUrl).protocol === 'https:';
+  return `${COOKIE}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/${secure ? '; Secure' : ''}`;
+}
+
+type RateBucket = { hits: number[]; touched: number };
+
+function recentWindowHits(storeName: string, key: string, now: number, windowSeconds: number): number[] {
+  const globals = globalThis as any;
+  let store = globals[storeName] as Map<string, RateBucket> | undefined;
+  if (!store) store = globals[storeName] = new Map<string, RateBucket>();
+  const sweepKey = `${storeName}_swept_at`;
+  if (!globals[sweepKey] || globals[sweepKey] <= now - 60) {
+    for (const [entryKey, bucket] of store) {
+      const retained = bucket.hits.filter((hit) => hit > now - windowSeconds);
+      if (!retained.length) store.delete(entryKey);
+      else store.set(entryKey, { hits: retained, touched: bucket.touched });
+    }
+    globals[sweepKey] = now;
+  }
+  const bucket = store.get(key);
+  if (!bucket) return [];
+  const recent = bucket.hits.filter((hit) => hit > now - windowSeconds);
+  if (!recent.length) store.delete(key);
+  else store.set(key, { hits: recent, touched: now });
+  return recent;
+}
+
+function storeWindowHits(storeName: string, key: string, hits: number[], now: number): void {
+  const globals = globalThis as any;
+  let store = globals[storeName] as Map<string, RateBucket> | undefined;
+  if (!store) store = globals[storeName] = new Map<string, RateBucket>();
+  const maxEntries = 4096;
+  if (!store.has(key) && store.size >= maxEntries) {
+    let oldestKey: string | undefined;
+    let oldest = Number.POSITIVE_INFINITY;
+    for (const [entryKey, bucket] of store) {
+      if (bucket.touched < oldest) { oldest = bucket.touched; oldestKey = entryKey; }
+    }
+    if (oldestKey !== undefined) store.delete(oldestKey);
+  }
+  store.set(key, { hits, touched: now });
+}
+
+function clearWindowHits(storeName: string, key: string): void {
+  const store = (globalThis as any)[storeName] as Map<string, RateBucket> | undefined;
+  store?.delete(key);
 }
 
 const EXPLORATORY_IDEAS = [
@@ -77,31 +127,29 @@ app.use('*', secureHeaders({
 }));
 
 app.use('/api/*', async (c, next) => {
-  // Per-isolate rate limit: 120 req / 60s per client IP
-  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+  // Bounded per-isolate rate limiting. This reduces local abuse without
+  // pretending to be a globally consistent limiter across Worker isolates.
+  const ip = (c.req.header('cf-connecting-ip') || 'local').slice(0, 80);
   const now = nowUnix();
-  const store = (globalThis as any).__rateLimit ?? new Map<string, number[]>();
-  const hits = (store.get(ip) ?? []).filter((t: number) => t > now - 60);
-  if (hits.length >= 120) {
+  const hits = recentWindowHits('__briefready_rate_limits_v1', ip, now, 60);
+  if (hits.length >= 1000) {
     return jsonError(429, 'Try again in a minute.');
   }
   hits.push(now);
-  store.set(ip, hits);
-  (globalThis as any).__rateLimit = store;
+  storeWindowHits('__briefready_rate_limits_v1', ip, hits, now);
 
-  // Same-origin check for mutating API requests
+  // Cookie-authenticated writes require a complete same-origin match. Host-only
+  // comparisons miss scheme changes and accept requests that omit Origin.
   const method = c.req.method.toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && parseCookie(c.req.header('Cookie') || '', COOKIE)) {
     const origin = c.req.header('Origin');
-    const host = c.req.header('Host');
-    if (origin && host) {
-      try {
-        if (new URL(origin).host !== host) {
-          return jsonError(403, 'This action needs a same-origin session.');
-        }
-      } catch {
+    if (!origin) return jsonError(403, 'This action needs a same-origin session.');
+    try {
+      if (new URL(origin).origin !== new URL(c.req.url).origin) {
         return jsonError(403, 'This action needs a same-origin session.');
       }
+    } catch {
+      return jsonError(403, 'This action needs a same-origin session.');
     }
   }
 
@@ -139,26 +187,6 @@ const projectGuard = async (c: Context<{ Bindings: Env; Variables: AppVariables 
   c.set('user', user);
   c.set('role', role);
 
-  const method = c.req.method.toUpperCase();
-  if (isProtected && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
-    const path = new URL(c.req.url).pathname;
-    if (path.includes('/team/') && !path.endsWith('/read') && role !== 'Owner') {
-      return jsonError(403, 'Only the project owner can manage membership.');
-    }
-    const viewerAllowed = path.endsWith('/evidence') || /\/notifications\/[^/]+\/read$/.test(path);
-    if (role === 'Viewer' && !viewerAllowed) {
-      return jsonError(403, 'Read-only membership.');
-    }
-    const reviewerRoute =
-      /\/(comments|review|change-requests|evidence)$/.test(path) ||
-      /\/notifications\/[^/]+\/read$/.test(path) ||
-      (method === 'PUT' && /^\/api\/projects\/[^/]+\/[^/]+$/.test(path)) ||
-      (method === 'POST' && /^\/api\/projects\/[^/]+\/work\/[^/]+$/.test(path));
-    if (role === 'Reviewer' && !reviewerRoute) {
-      return jsonError(403, 'Editing requires an editor or owner.');
-    }
-  }
-
   await next();
 };
 
@@ -170,6 +198,7 @@ app.notFound((c) => jsonError(404, 'Not found'));
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return jsonError(err.status, err.message, err.code, err.field);
+  if (err instanceof RequestBodyError) return jsonError(err.status, err.message);
   if (err instanceof GroqProviderError) return jsonError(503, err.message);
   console.error(err);
   return jsonError(500, 'Internal server error');
@@ -195,62 +224,86 @@ app.get('/api/health', async (c) => {
 
 app.post('/api/v1/account/signup', async (c) => {
   const env = c.env;
-  const body = await c.req.json<{ handle: string; password: string }>();
+  const body = await jsonObject<{ handle: string; password: string }>(c.req);
   if (!/^[a-zA-Z0-9_.-]{3,48}$/.test(body.handle || '') || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
     return jsonError(422, 'Enter a valid handle and a password between 12 and 128 characters.');
   }
+  const signupIp = (c.req.header('cf-connecting-ip') || 'local').slice(0, 80);
+  const signupNow = nowUnix();
+  const signupHits = recentWindowHits('__briefready_signup_ip_v1', signupIp, signupNow, 900);
+  if (signupHits.length >= 10) return jsonError(429, 'Too many account creation attempts. Try again later.');
+  signupHits.push(signupNow);
+  storeWindowHits('__briefready_signup_ip_v1', signupIp, signupHits, signupNow);
   const handle = body.handle.toLowerCase();
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const encoded = await scryptHash(body.password, salt);
+  const encoded = await hashPassword(body.password, salt);
   const userId = uid();
   const stamp = new Date().toISOString();
-  try {
-    await env.DB.prepare('INSERT INTO users VALUES(?,?,?,?)').bind(userId, handle, encoded, stamp).run();
-  } catch {
-    return jsonError(409, 'Choose a different handle.');
-  }
   const raw = randomToken();
   const digest = await sha256Hex(raw);
-  const expires = nowUnix() + SESSION_TTL_SECONDS;
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM sessions WHERE expires <= ?').bind(nowUnix()),
-    env.DB.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(digest, userId, expires),
-  ]);
+  const now = nowUnix();
+  const expires = now + SESSION_TTL_SECONDS;
+  try {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
+      env.DB.prepare('INSERT INTO users VALUES(?,?,?,?)').bind(userId, handle, encoded, stamp),
+      env.DB.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(digest, userId, expires),
+    ]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/UNIQUE constraint failed: users\.handle/i.test(message)) return jsonError(409, 'Choose a different handle.');
+    throw error;
+  }
   c.header('Set-Cookie', cookieHeaderValue(raw, c.req.url));
   return c.json({ id: userId, handle }, 201);
 });
 
 app.post('/api/v1/account/signin', async (c) => {
   const env = c.env;
-  const body = await c.req.json<{ handle: string; password: string }>();
+  const body = await jsonObject<{ handle: string; password: string }>(c.req);
   if (!/^[a-zA-Z0-9_.-]{3,48}$/.test(body.handle || '') || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
     return jsonError(422, 'Invalid handle or password.');
   }
-  const forwarded = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
-  const key = forwarded + '|' + body.handle.toLowerCase();
+  const ip = (c.req.header('cf-connecting-ip') || 'local').slice(0, 80);
+  const ipKey = ip;
+  const key = `${ip}|${body.handle.toLowerCase()}`;
   const now = nowUnix();
-  const failedMap = (globalThis as { __failedSignins?: Map<string, number[]> }).__failedSignins ?? new Map();
-  const recent = (failedMap.get(key) ?? []).filter((s: number) => s > now - SIGNIN_WINDOW);
+  const ipAttempts = recentWindowHits('__briefready_signin_ip_v1', ipKey, now, SIGNIN_WINDOW);
+  if (ipAttempts.length >= SIGNIN_LIMIT * 6) return jsonError(429, 'Too many sign-in attempts. Try again later.');
+  ipAttempts.push(now);
+  storeWindowHits('__briefready_signin_ip_v1', ipKey, ipAttempts, now);
+  const recent = recentWindowHits('__briefready_failed_signins_v1', key, now, SIGNIN_WINDOW);
   if (recent.length >= SIGNIN_LIMIT) return jsonError(429, 'Too many failed sign-ins. Try again later.');
-  const result = await env.DB.prepare('SELECT * FROM users WHERE handle = ?').bind(body.handle.toLowerCase()).all<{ id: string; password_hash: string }>();
-  const row = result.results?.[0] ?? null;
-  const ok = row && await verifyScrypt(body.password, row.password_hash);
-  if (!ok) {
+  const row = await env.DB.prepare('SELECT id, handle, password_hash FROM users WHERE handle = ?')
+    .bind(body.handle.toLowerCase()).first<{ id: string; handle: string; password_hash: string }>();
+  let verification: { valid: boolean; needsRehash: boolean } = { valid: false, needsRehash: false };
+  if (row) {
+    verification = await verifyPassword(body.password, row.password_hash);
+  } else {
+    await burnPasswordHash(body.password);
+  }
+  if (!row || !verification.valid) {
     recent.push(now);
-    failedMap.set(key, recent);
-    (globalThis as { __failedSignins?: Map<string, number[]> }).__failedSignins = failedMap;
+    storeWindowHits('__briefready_failed_signins_v1', key, recent, now);
     return jsonError(401, 'Invalid handle or password.');
   }
-  failedMap.delete(key);
+  clearWindowHits('__briefready_failed_signins_v1', key);
   const raw = randomToken();
   const digest = await sha256Hex(raw);
   const expires = now + SESSION_TTL_SECONDS;
-  await env.DB.batch([
+  const statements: D1PreparedStatement[] = [
     env.DB.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
-    env.DB.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(digest, row.id, expires),
-  ]);
+  ];
+  if (verification.needsRehash) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const upgradedHash = await hashPassword(body.password, salt);
+    statements.push(env.DB.prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?')
+      .bind(upgradedHash, row.id, row.password_hash));
+  }
+  statements.push(env.DB.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(digest, row.id, expires));
+  await env.DB.batch(statements);
   c.header('Set-Cookie', cookieHeaderValue(raw, c.req.url));
-  return c.json({ id: row.id, handle: body.handle.toLowerCase() });
+  return c.json({ id: row.id, handle: row.handle });
 });
 
 app.post('/api/v1/account/signout', async (c) => {
@@ -260,7 +313,7 @@ app.post('/api/v1/account/signout', async (c) => {
     const digest = await sha256Hex(cookie);
     await env.DB.prepare('DELETE FROM sessions WHERE digest = ?').bind(digest).run();
   }
-  c.header('Set-Cookie', `${COOKIE}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/`);
+  c.header('Set-Cookie', clearCookieHeader(c.req.url));
   return c.json({ signed_out: true });
 });
 
@@ -286,7 +339,7 @@ app.get('/api/v1/account/projects', async (c) => {
 
 app.post('/api/v1/account/join', async (c) => {
   const env = c.env;
-  const body = await c.req.json<{ invitation: string }>();
+  const body = await jsonObject<{ invitation: string }>(c.req);
   if (!body.invitation || body.invitation.length < 16 || body.invitation.length > 200) return jsonError(422, 'Invitation is invalid.');
   const invitationDigest = await sha256Hex(body.invitation);
   const cookie = parseCookie(c.req.header('Cookie') || '', COOKIE);
@@ -311,7 +364,7 @@ app.post('/api/projects', async (c) => {
   const shared = isShared(env.BRIEFREADY_MODE);
   const user = shared ? await requireAuth(env.DB, cookie ?? '') : await getIdentity(env.DB, cookie ?? '');
 
-  const body = await c.req.json<{ name?: string; project_type?: string; use_groq?: boolean; source: string; allow_local_fallback?: boolean }>();
+  const body = await jsonObject<{ name?: string; project_type?: string; use_groq?: boolean; source: string; allow_local_fallback?: boolean }>(c.req);
   const source = (body.source || '').trim();
   if (!source || source.length > 8000) return jsonError(422, 'Enter a client request of up to 8,000 characters.');
 
@@ -400,10 +453,9 @@ app.post('/api/projects', async (c) => {
     revision: 0,
     updated: new Date().toISOString(),
   };
-  await saveProject(env.DB, item, 'Project created');
-  if (user) {
-    await env.DB.prepare('INSERT INTO members VALUES(?,?,?)').bind(token, user.id, 'Owner').run();
-  }
+  await saveProject(env.DB, item, 'Project created', '', '', undefined, user ? {
+    statements: [env.DB.prepare('INSERT INTO members VALUES(?,?,?)').bind(token, user.id, 'Owner')],
+  } : undefined);
   return c.json({ ...workspaceProjection(item), warning });
 });
 
@@ -412,13 +464,139 @@ app.get('/api/projects/:token', async (c) => {
   return c.json(workspaceProjection(item));
 });
 
+// Legacy repairs are explicit and auditable. Ordinary project reads never
+// manufacture decision identities or infer approvals from event labels.
+app.get('/api/v1/projects/:token/legacy-recovery/requirements', async (c) => {
+  const token = c.req.param('token');
+  const item = await loadProject(c.env.DB, token);
+  const extracted: Row[] = [];
+  extract(item.source, extracted, item.project_type);
+  const persistedIds = new Set((item.rows as Row[]).map((row) => row.id));
+  const persistedTitles = new Map<string, Row[]>();
+  for (const row of item.rows as Row[]) {
+    const normalized = row.title.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+    persistedTitles.set(normalized, [...(persistedTitles.get(normalized) ?? []), row]);
+  }
+  const eventsResult = await c.env.DB.prepare(
+    `SELECT id, label, at, before, after FROM events WHERE project=? ORDER BY id`
+  ).bind(token).all<{ id: number; label: string; at: string; before: string; after: string }>();
+  const events = eventsResult.results ?? [];
+  const candidates = extracted.filter((row) => !persistedIds.has(row.id)).map((row) => {
+    const normalized = row.title.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+    const possibleMatches = persistedTitles.get(normalized) ?? [];
+    return {
+      ...row,
+      possible_existing_matches: possibleMatches.map(({ id, title, lifecycle }) => ({ id, title, lifecycle })),
+      approval_events: events.filter((event) => event.label === `Approved ${row.title}`),
+      requires_manual_resolution: possibleMatches.length > 0,
+    };
+  });
+  const repairRows = await c.env.DB.prepare(
+    `SELECT version, body, actor, at FROM project_repairs WHERE project=? AND repair_key='requirements-v1' ORDER BY version DESC LIMIT 20`
+  ).bind(token).all<any>();
+  return c.json({
+    project: token,
+    project_revision: item.revision,
+    repair_schema_version: 1,
+    candidates,
+    repair_history: (repairRows.results ?? []).map((row) => ({
+      version: row.version,
+      body: safeJson(row.body, {}),
+      actor: row.actor,
+      at: row.at,
+    })),
+  });
+});
+
+app.post('/api/v1/projects/:token/legacy-recovery/requirements', async (c) => {
+  const token = c.req.param('token');
+  const role = c.get('role') || 'Owner';
+  requireCap(role, 'membership.manage');
+  const user = c.get('user');
+  const body = await jsonObject<{ revision?: number; candidate_ids?: string[] }>(c.req);
+  if (!Number.isSafeInteger(body.revision) || Number(body.revision) < 1) {
+    throw new HttpError(422, 'Provide the current project revision.', 'invalid_revision', 'revision');
+  }
+  if (!Array.isArray(body.candidate_ids) || body.candidate_ids.length < 1 || body.candidate_ids.length > 100 || body.candidate_ids.some((id) => typeof id !== 'string')) {
+    throw new HttpError(422, 'Select between 1 and 100 legacy requirements.', 'invalid_candidates', 'candidate_ids');
+  }
+  const selectedIds = [...new Set(body.candidate_ids)];
+  if (selectedIds.length !== body.candidate_ids.length) throw new HttpError(422, 'Candidate IDs must be unique.');
+  const item = await loadProject(c.env.DB, token);
+  if (Number(body.revision) !== item.revision) throw new HttpError(409, 'Project changed. Reload before repairing legacy requirements.');
+
+  const extracted: Row[] = [];
+  extract(item.source, extracted, item.project_type);
+  const persistedIds = new Set((item.rows as Row[]).map((row) => row.id));
+  const candidates = extracted.filter((row) => !persistedIds.has(row.id));
+  const candidateById = new Map(candidates.map((row) => [row.id, row]));
+  if (selectedIds.some((id) => !candidateById.has(id))) throw new HttpError(409, 'A selected legacy requirement is no longer available.');
+
+  const titleOf = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+  const existingByTitle = new Map((item.rows as Row[]).map((row) => [titleOf(row.title), row]));
+  for (const id of selectedIds) {
+    const candidate = candidateById.get(id)!;
+    if (existingByTitle.has(titleOf(candidate.title))) {
+      throw new HttpError(409, `The legacy candidate '${candidate.title}' matches an existing requirement. Resolve that duplicate manually before applying this repair.`);
+    }
+  }
+
+  const eventResult = await c.env.DB.prepare(
+    `SELECT id, label, at, before, after FROM events WHERE project=? ORDER BY id`
+  ).bind(token).all<{ id: number; label: string; at: string; before: string; after: string }>();
+  const events = eventResult.results ?? [];
+  const recovered = selectedIds.map((id) => {
+    const row = candidateById.get(id)!;
+    return {
+      ...row,
+      answer: '',
+      lifecycle: 'Unreviewed',
+      status: row.evidence ? 'unclear' : 'missing',
+      origin: 'Recovered by explicit legacy repair v1; human review required',
+      decisionOrigin: 'Human review required',
+      legacy_recovery: {
+        version: 1,
+        review_required: true,
+        approval_events: events.filter((event) => event.label === `Approved ${row.title}`),
+      },
+    } as Row;
+  });
+  item.rows.push(...recovered);
+
+  const repairVersionRow = await c.env.DB.prepare(
+    `SELECT COALESCE(MAX(version), 0) AS version FROM project_repairs WHERE project=? AND repair_key='requirements-v1'`
+  ).bind(token).first<{ version: number }>();
+  const repairVersion = Number(repairVersionRow?.version ?? 0) + 1;
+  const now = nowIso();
+  const actorId = user?.id ?? null;
+  const repairBody = {
+    schema_version: 1,
+    selected_ids: selectedIds,
+    recovered_ids: recovered.map((row) => row.id),
+    human_review_required: true,
+    approvals_inferred: false,
+  };
+  const repairStatement = c.env.DB.prepare(
+    `INSERT INTO project_repairs(project,repair_key,version,body,actor,at) VALUES(?,?,?,?,?,?)`
+  ).bind(token, 'requirements-v1', repairVersion, JSON.stringify(repairBody), actorId, now);
+  await saveProject(c.env.DB, item, `Explicit legacy recovery v1 (${recovered.length} requirements)`, '', '', undefined, {
+    preconditions: [{
+      sql: `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM project_repairs WHERE project=? AND repair_key='requirements-v1' AND version=?)`,
+      values: [token, repairVersion],
+    }],
+    statements: [repairStatement],
+  });
+  return c.json({ ...workspaceProjection(item), repair: repairBody, repair_version: repairVersion });
+});
+
 app.put('/api/projects/:token/:key', async (c) => {
   const env = c.env;
   const token = c.req.param('token');
   const key = c.req.param('key');
   const role = c.get('role') || 'Owner';
+  requireCap(role, 'requirement.approve');
   const user = c.get('user');
-  const body = await c.req.json<{ revision?: number; answer: string; owner?: string; origin?: string; refinement?: string }>();
+  const body = await jsonObject<{ revision?: number; answer: string; owner?: string; origin?: string; refinement?: string }>(c.req);
   const item = await loadProject(env.DB, token);
   const row = (item.rows as Row[]).find((r) => r.id === key);
   if (!row) return jsonError(404, 'This decision is not applicable.');
@@ -426,20 +604,37 @@ app.put('/api/projects/:token/:key', async (c) => {
     return jsonError(409, 'Project changed. Reload before approving.');
   }
   const previous = row.answer ?? '';
-  approveRow(row, body.answer, body.owner ?? '', body.origin ?? 'Confirmed by client', role);
-  await saveProject(env.DB, item, `Approved ${row.title}`, previous, row.answer);
-  if (body.refinement) {
-    await settlePendingRevision(env.DB, token, body.refinement, user?.id ?? 'local', 'Approved via decision');
+  const pendingRevisionId = String(row.refinement_revision || '');
+  if (body.refinement && body.refinement !== pendingRevisionId) {
+    throw new HttpError(409, 'The pending revision changed. Reload before approving.');
   }
+  approveRow(row, body.answer, body.owner ?? '', body.origin ?? 'Confirmed by client', role);
+  const actorId = user?.id ?? 'local';
+  let settlement = undefined;
+  if (pendingRevisionId) {
+    row.approved_revision = pendingRevisionId;
+    settlement = await buildPendingRevisionSettlement(
+      env.DB, token, row.id, pendingRevisionId, actorId, 'Approved via decision', 'approved', row.answer
+    );
+  }
+  await saveProject(
+    env.DB, item, `Approved ${row.title}`, previous, row.answer, undefined,
+    settlement ? {
+      preconditionSql: settlement.preconditionSql,
+      preconditionValues: settlement.preconditionValues,
+      statements: settlement.statements,
+    } : undefined
+  );
   const updated = await loadProject(env.DB, token);
   return c.json(workspaceProjection(updated));
 });
 
 app.post('/api/projects/:token/:key/chat', async (c) => {
+  requireCap(c.get('role') || 'Owner', 'project.update');
   const env = c.env;
   const token = c.req.param('token');
   const key = c.req.param('key');
-  const body = await c.req.json<{ message: string }>();
+  const body = await jsonObject<{ message: string }>(c.req);
   const item = await loadProject(env.DB, token);
   const row = (item.rows as Row[]).find((r) => r.id === key);
   if (!row) return jsonError(404, 'This decision is not applicable.');
@@ -470,9 +665,10 @@ app.post('/api/projects/:token/:key/chat', async (c) => {
 });
 
 app.post('/api/projects/:token/assistant', async (c) => {
+  requireCap(c.get('role') || 'Owner', 'project.update');
   const env = c.env;
   const token = c.req.param('token');
-  const body = await c.req.json<{ message: string }>();
+  const body = await jsonObject<{ message: string }>(c.req);
   const item = await loadProject(env.DB, token);
   if (!item.use_groq) return jsonError(409, 'Enable Groq at intake to start an AI conversation.');
   const history = item.transcript;
@@ -505,7 +701,9 @@ app.post('/api/projects/:token/assistant', async (c) => {
     /\b(suggest|recommend|idea|option|category|categories|area|areas)\b/i.test(message);
   const asksForAlternative = /\b(alternative|instead|replace|reconsider|change)\b/i.test(message);
   if (selectedIdeaIds.length > 0 && asksForIdeaDetails) {
-    const selectedIdeas = EXPLORATORY_IDEAS.filter((idea) => selectedIdeaIds.includes(idea.id));
+    const selectedIdeas = [...new Set(selectedIdeaIds)]
+      .map((id) => EXPLORATORY_IDEAS.find((idea) => idea.id === id))
+      .filter((idea): idea is (typeof EXPLORATORY_IDEAS)[number] => Boolean(idea));
     const reply = `Here are concrete suggestions for each area. These are options to consider; they do not change the confirmed decisions or add anything to the project scope.\n\n${selectedIdeas.map((idea) => `${idea.label}: ${idea.detail}`).join('\n\n')}\n\nTell me which specific suggestions you want to consider adding to the brief.`;
     const result = {
       reply,
@@ -535,7 +733,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
     const ideas = orderedIdeas
       .filter((id) => !alreadyCovered.has(id))
       .map((id) => EXPLORATORY_IDEAS.find((idea) => idea.id === id)!)
-      .slice(0, 4);
+      .slice(0, 3);
     if (ideas.length === 0) {
       const result = {
         reply: 'We have already covered the additional idea areas raised so far. I can go deeper on any of them, or you can name another area you want to explore. None of these ideas change your confirmed decisions.',
@@ -618,7 +816,7 @@ app.post('/api/projects/:token/work/:action', async (c) => {
   const action = c.req.param('action');
   const role = c.get('role') || 'Owner';
   const user = c.get('user');
-  const body = await c.req.json();
+  const body = await jsonObject<Record<string, unknown>>(c.req);
   const result = await workCommand(env.DB, env, token, action, body, role, user?.id ?? 'local');
   return c.json(result);
 });
@@ -662,23 +860,24 @@ app.get('/api/v1/meta', async (c) => {
 });
 
 app.post('/api/v1/projects/:token/analysis', async (c) => {
+  requireCap(c.get('role') || 'Owner', 'project.update');
   const env = c.env;
   const token = c.req.param('token');
-  const body = await c.req.json<{ revision?: number; mode?: string }>();
+  const body = await jsonObject<{ revision?: number; mode?: string }>(c.req);
   const item = await loadProject(env.DB, token);
-  if (body.revision !== undefined && body.revision !== item.revision) {
+  if (!Number.isSafeInteger(body.revision) || body.revision !== item.revision) {
     return jsonError(409, 'Project changed. Reload before running analysis.', 'stale_revision');
   }
   const mode = body.mode ?? 'deterministic';
+  if (!ANALYSIS_MODES.includes(mode as never)) return jsonError(422, 'Choose a supported analysis mode.', 'invalid_mode', 'mode');
   const { findings, stats, prompt_version } = await runIntelligence(item, env.DB, mode, env);
   const runId = uid();
   const now = new Date().toISOString();
-  await env.DB.prepare(`INSERT INTO analysis_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
+  const stmts: D1PreparedStatement[] = [env.DB.prepare(`INSERT INTO analysis_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
     runId, token, item.revision, ENGINE_VERSION, prompt_version ?? null, 'succeeded', mode,
     JSON.stringify(stats), null, now, now
-  ).run();
+  )];
 
-  const stmts: D1PreparedStatement[] = [];
   for (const f of findings) {
     const kind = String(f.kind || 'quality').toLowerCase();
     const fp = String(f.fingerprint || f.id);
@@ -695,7 +894,14 @@ app.post('/api/v1/projects/:token/analysis', async (c) => {
       JSON.stringify(f.evidence ?? []), now, now
     ));
   }
-  if (stmts.length > 0) await env.DB.batch(stmts);
+  try {
+    await atomicMutation(env.DB, `SELECT 1 FROM projects WHERE token=? AND revision=?`, [token, item.revision], stmts);
+  } catch (error) {
+    if (error instanceof MutationPreconditionError) {
+      return jsonError(409, 'Project changed during analysis. Reload and run it again.', 'stale_revision');
+    }
+    throw error;
+  }
   return c.json({
     run: { id: runId, project: token, revision: item.revision, engine_version: ENGINE_VERSION, prompt_version, status: 'succeeded', mode, stats, error: null, started: now, finished: now },
     findings,
@@ -785,12 +991,17 @@ app.get('/api/v1/projects/:token/findings/:finding_id', async (c) => {
 });
 
 app.post('/api/v1/projects/:token/findings/:finding_id', async (c) => {
+  requireCap(c.get('role') || 'Owner', 'finding.review');
   const env = c.env;
   const token = c.req.param('token');
   const findingId = c.req.param('finding_id');
-  const body = await c.req.json<{ revision?: number; action?: string; note?: string }>();
+  const body = await jsonObject<{ revision?: number; action?: string; note?: string }>(c.req);
+  if (!Number.isSafeInteger(body.revision) || !body.action ||
+      (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > 2000))) {
+    return jsonError(422, 'Choose a review action and provide a valid project revision.', 'invalid_request');
+  }
   const item = await loadProject(env.DB, token);
-  if (body.revision !== undefined && body.revision !== item.revision) {
+  if (body.revision !== item.revision) {
     return jsonError(409, 'Project changed. Reload before reviewing.', 'stale_revision');
   }
   const result = await env.DB.prepare(`SELECT * FROM findings WHERE id=? AND project=?`).bind(findingId, token).first<any>();
@@ -805,9 +1016,21 @@ app.post('/api/v1/projects/:token/findings/:finding_id', async (c) => {
 
   const newStatus = ACTION_STATUS[action] ?? currentStatus;
   const now = new Date().toISOString();
-  await env.DB.prepare(`UPDATE findings SET status=?, updated=? WHERE id=? AND project=?`).bind(newStatus, now, findingId, token).run();
-  if (body.note) {
-    await env.DB.prepare(`UPDATE findings SET data=json_set(data, '$.review_note', ?) WHERE id=? AND project=?`).bind(body.note, findingId, token).run();
+  const update = body.note
+    ? env.DB.prepare(`UPDATE findings SET status=?, updated=?, data=json_set(data, '$.review_note', ?) WHERE id=? AND project=? AND status=?`)
+      .bind(newStatus, now, body.note, findingId, token, currentStatus)
+    : env.DB.prepare(`UPDATE findings SET status=?, updated=? WHERE id=? AND project=? AND status=?`)
+      .bind(newStatus, now, findingId, token, currentStatus);
+  try {
+    await atomicMutation(env.DB,
+      `SELECT 1 FROM projects p JOIN findings f ON f.project=p.token
+       WHERE p.token=? AND p.revision=? AND f.id=? AND f.project=? AND f.status=?`,
+      [token, item.revision, findingId, token, currentStatus],
+      [update]
+    );
+  } catch (error) {
+    if (error instanceof MutationPreconditionError) return jsonError(409, 'Project or finding changed. Reload before reviewing.', 'stale_revision');
+    throw error;
   }
   const updated = await env.DB.prepare(`SELECT * FROM findings WHERE id=? AND project=?`).bind(findingId, token).first<any>();
   return c.json({

@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def isolated_db(tmp_path, monkeypatch):
-    monkeypatch.setenv("BRIEFREADY_MODE","personal")
+    monkeypatch.setenv("BRIEFREADY_MODE", "personal")
     monkeypatch.setenv("BRIEFREADY_DB", str(tmp_path / "test.sqlite3"))
 
 
@@ -15,14 +15,43 @@ def isolated_files(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def isolated_rate_limit():
-    """Clear the in-process rate-limit window between tests.
+    """Reset the in-process limiters around every test.
 
-    ``Siddharth.api.hits`` is a module-level dict that survives across a test session, so a
-    suite that makes many requests would start returning 429 and mask real failures. The
-    limiter itself is not modified: this only resets its state.
+    TestClient presents the same synthetic IP across a test session, so accumulated
+    state would make independent cases interfere with one another.
     """
     from Siddharth import api
+    from Siddharth.app import identity
 
-    api.hits.clear()
+    stores = (
+        api.hits,
+        identity.FAILED_SIGNINS,
+        identity.FAILED_SIGNINS_IP,
+        identity.SIGNUP_ATTEMPTS,
+        identity.FAILED_SIGNINS_SWEEP_AT,
+    )
+    for store in stores:
+        store.clear()
     yield
-    api.hits.clear()
+    for store in stores:
+        store.clear()
+
+
+@pytest.fixture(autouse=True)
+def browser_origin_for_cookie_writes(monkeypatch):
+    """Give TestClient mutations the Origin header a browser sends automatically."""
+    from urllib.parse import urlsplit
+
+    from fastapi.testclient import TestClient
+
+    original_init = TestClient.__init__
+
+    def init_with_origin(self, *args, **kwargs):
+        headers = dict(kwargs.get("headers") or {})
+        if not any(key.lower() == "origin" for key in headers):
+            parsed = urlsplit(str(kwargs.get("base_url", "http://testserver")))
+            headers["Origin"] = f"{parsed.scheme}://{parsed.netloc}"
+        kwargs["headers"] = headers
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", init_with_origin)

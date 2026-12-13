@@ -1,2 +1,4 @@
 pytest>=8,<10
 httpx>=0.27,<1
+# Starlette's current TestClient prefers httpx2; the legacy httpx fallback is deprecated.
+httpx2>=2,<3

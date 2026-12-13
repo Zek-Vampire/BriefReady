@@ -45,32 +45,6 @@ function keyFor(project: string, sha256: string, ext: string): string {
   return `${projectKey}/${sha256.slice(0, 2)}/${sha256.slice(2, 4)}/${sha256}.${clean}`;
 }
 
-async function ensureDocStoreTable(db: D1Database): Promise<void> {
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS document_store (
-      key           TEXT PRIMARY KEY,
-      project       TEXT NOT NULL,
-      sha256        TEXT NOT NULL,
-      size          INTEGER NOT NULL,
-      chunk_count   INTEGER NOT NULL,
-      chunk_size    INTEGER NOT NULL,
-      uploaded      TEXT NOT NULL
-    )
-  `).run();
-
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS document_chunks (
-      key         TEXT NOT NULL,
-      chunk_index INTEGER NOT NULL,
-      data        TEXT NOT NULL,
-      PRIMARY KEY (key, chunk_index)
-    )
-  `).run();
-
-  await db.prepare(`CREATE INDEX IF NOT EXISTS doc_store_project ON document_store(project)`).run();
-  await db.prepare(`CREATE INDEX IF NOT EXISTS doc_chunks_key ON document_chunks(key, chunk_index)`).run();
-}
-
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
   const step = 0x8000;
@@ -86,9 +60,7 @@ export async function putDocument(
   data: ArrayBuffer,
   sha256: string,
   ext: string
-): Promise<{ key: string; meta: DocumentMeta }> {
-  await ensureDocStoreTable(db);
-
+): Promise<{ key: string; meta: DocumentMeta; created: boolean }> {
   const size = data.byteLength;
   if (size > MAX_UPLOAD_BYTES) {
     throw new StorageError('too_large', `Files may be at most ${MAX_UPLOAD_BYTES / (1024 * 1024)} MiB.`);
@@ -110,6 +82,7 @@ export async function putDocument(
   if (existing) {
     return {
       key: storageKey,
+      created: false,
       meta: {
         sha256,
         size: existing.size,
@@ -144,13 +117,15 @@ export async function putDocument(
       ).bind(storageKey, i, chunkBase64, storageKey)
     );
   }
-  await db.batch(stmts);
+  const results = await db.batch(stmts);
+  const created = Number((results[0]?.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
   const reserved = await db.prepare('SELECT size,chunk_count FROM document_store WHERE key=? AND project=?').bind(storageKey, project).first<{ size: number; chunk_count: number }>();
   if (!reserved) throw new StorageError('quota_exceeded', `Project storage quota of ${PROJECT_QUOTA_BYTES / (1024 * 1024)} MiB would be exceeded.`);
   if (reserved.size !== size || reserved.chunk_count !== chunkCount) throw new StorageError('storage_conflict', 'A stored document has inconsistent metadata.');
 
   return {
     key: storageKey,
+    created,
     meta: {
       sha256,
       size,
@@ -162,8 +137,6 @@ export async function putDocument(
 }
 
 export async function getDocument(db: D1Database, key: string): Promise<ArrayBuffer> {
-  await ensureDocStoreTable(db);
-
   const meta = await db.prepare(
     `SELECT size, chunk_count FROM document_store WHERE key = ?`
   ).bind(key).first<{ size: number; chunk_count: number }>();
@@ -195,7 +168,6 @@ export async function getDocument(db: D1Database, key: string): Promise<ArrayBuf
 }
 
 export async function documentSize(db: D1Database, key: string): Promise<number> {
-  await ensureDocStoreTable(db);
   const row = await db.prepare(`SELECT size FROM document_store WHERE key = ?`).bind(key).first<{ size: number }>();
   if (!row) throw new Missing(key);
   return row.size;
@@ -203,7 +175,6 @@ export async function documentSize(db: D1Database, key: string): Promise<number>
 
 export async function documentExists(db: D1Database, key: string): Promise<boolean> {
   try {
-    await ensureDocStoreTable(db);
     const row = await db.prepare(`SELECT 1 FROM document_store WHERE key = ?`).bind(key).first();
     return Boolean(row);
   } catch {
@@ -212,13 +183,13 @@ export async function documentExists(db: D1Database, key: string): Promise<boole
 }
 
 export async function deleteDocument(db: D1Database, key: string): Promise<void> {
-  await ensureDocStoreTable(db);
-  await db.prepare(`DELETE FROM document_chunks WHERE key = ?`).bind(key).run();
-  await db.prepare(`DELETE FROM document_store WHERE key = ?`).bind(key).run();
+  await db.batch([
+    db.prepare(`DELETE FROM document_chunks WHERE key = ?`).bind(key),
+    db.prepare(`DELETE FROM document_store WHERE key = ?`).bind(key),
+  ]);
 }
 
 export async function projectTotalBytes(db: D1Database, project: string): Promise<number> {
-  await ensureDocStoreTable(db);
   const row = await db.prepare(
     `SELECT COALESCE(SUM(size), 0) AS total FROM document_store WHERE project = ?`
   ).bind(project).first<{ total: number }>();

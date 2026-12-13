@@ -1,20 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 
 const base = process.env.BRIEFREADY_TEST_URL || 'http://127.0.0.1:8788';
+const baseUrl = new URL(base);
+if (baseUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(baseUrl.hostname)) {
+  throw new Error('Worker smoke tests only run against a local HTTP server.');
+}
 const suffix = randomUUID().replaceAll('-', '');
 const ownerHandle = `owner${suffix}`.slice(0, 48);
+const otherOwnerHandle = `other${suffix}`.slice(0, 48);
+const reviewerHandle = `reviewer${suffix}`.slice(0, 48);
 const editorHandle = `editor${suffix}`.slice(0, 48);
 const thirdHandle = `third${suffix}`.slice(0, 48);
 const password = 'Local-Test-Password-2026!';
+const localD1Persist = process.env.BRIEFREADY_TEST_D1_PERSIST || '/tmp/briefready-audit-local-d1-v5';
+if (!localD1Persist.startsWith('/tmp/briefready-audit-local-d1-')) {
+  throw new Error('Worker tests may only write to an isolated /tmp/briefready-audit-local-d1-* directory.');
+}
+let reviewerCookie;
 
-async function request(path, method = 'GET', body, cookie) {
+async function request(path, method = 'GET', body, cookie, origin = base) {
   const response = await fetch(base + path, {
     method,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(cookie ? { Cookie: cookie } : {}),
+      ...(cookie && !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) && origin ? { Origin: origin } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -25,7 +38,7 @@ async function request(path, method = 'GET', body, cookie) {
 async function upload(path, bytes, cookie) {
   const response = await fetch(base + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream', Cookie: cookie },
+    headers: { 'Content-Type': 'application/octet-stream', Cookie: cookie, Origin: base },
     body: bytes,
   });
   const data = await response.json().catch(() => ({}));
@@ -37,11 +50,38 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
   assert.equal(health.response.status, 200);
   assert.equal(health.data.status, 'healthy');
 
+  await t.test('returns client errors for malformed JSON instead of a Worker 500', async () => {
+    const malformed = await fetch(base + '/api/v1/account/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{',
+    });
+    assert.equal(malformed.status, 400);
+    const scalar = await fetch(base + '/api/v1/account/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'null',
+    });
+    assert.equal(scalar.status, 422);
+  });
+
   const ownerSignup = await request('/api/v1/account/signup', 'POST', { handle: ownerHandle, password });
   assert.equal(ownerSignup.response.status, 201);
   assert.match(ownerSignup.cookie || '', /^br_session=/);
   assert.match(ownerSignup.response.headers.get('set-cookie') || '', /HttpOnly/);
   const ownerCookie = ownerSignup.cookie;
+
+  const ownerSignin = await request('/api/v1/account/signin', 'POST', { handle: ownerHandle, password });
+  assert.equal(ownerSignin.response.status, 200);
+  assert.match(ownerSignin.cookie || '', /^br_session=/);
+  const blockedOrigin = await request('/api/v1/account/signout', 'POST', {}, ownerCookie, 'https://attacker.invalid');
+  assert.equal(blockedOrigin.response.status, 403);
+  const missingOrigin = await request('/api/v1/account/signout', 'POST', {}, ownerCookie, null);
+  assert.equal(missingOrigin.response.status, 403);
+  const signedOut = await request('/api/v1/account/signout', 'POST', {}, ownerSignin.cookie);
+  assert.equal(signedOut.response.status, 200);
+  const restoredSession = await request('/api/v1/account/session', 'GET', undefined, ownerCookie);
+  assert.equal(restoredSession.data.user.handle, ownerHandle);
 
   const session = await request('/api/v1/account/session', 'GET', undefined, ownerCookie);
   assert.equal(session.data.user.handle, ownerHandle);
@@ -55,6 +95,65 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
   assert.ok(created.data.token);
   assert.ok(created.data.rows.length > 0);
   const token = created.data.token;
+
+  await t.test('lists remaining idea categories and gives concrete suggestions for all selected categories', async () => {
+    const assistantProject = await request('/api/projects', 'POST', {
+      name: 'Assistant category regression',
+      project_type: 'Website',
+      source: 'Build a website for a local bakery with opening hours and a product menu.',
+    }, ownerCookie);
+    assert.equal(assistantProject.response.status, 200);
+    const assistantToken = assistantProject.data.token;
+    // Enable the assistant flag in disposable local D1 so the suggestion flow can be
+    // exercised without a live Groq credential or provider request.
+    execFileSync('npx', [
+      'wrangler', 'd1', 'execute', 'briefready-db', '--local', '--persist-to', localD1Persist,
+      '--command', `UPDATE projects SET ai=1 WHERE token='${assistantToken}'`,
+    ], {
+      cwd: process.cwd(),
+      stdio: 'ignore',
+      env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
+    });
+    let revision = assistantProject.data.revision;
+
+    for (const row of assistantProject.data.rows) {
+      const answer = row.id === 'accounts'
+        ? row.choices[0]
+        : `Confirmed for the offline assistant regression: ${row.title}.`;
+      const approved = await request(`/api/projects/${encodeURIComponent(assistantToken)}/${encodeURIComponent(row.id)}`, 'PUT', {
+        revision,
+        answer,
+      }, ownerCookie);
+      assert.equal(approved.response.status, 200, approved.response.statusText);
+      revision = approved.data.revision;
+    }
+
+    const offered = await request(`/api/projects/${encodeURIComponent(assistantToken)}/assistant`, 'POST', {
+      message: 'what categories are still remaining',
+    }, ownerCookie);
+    assert.equal(offered.response.status, 200);
+    const categoryIds = offered.data.exploratory_categories;
+    assert.equal(categoryIds.length, 3, 'the assistant should offer three categories, matching the user-facing prompt');
+    assert.equal(offered.data.exploratory_stage, 'offered');
+    assert.deepEqual(offered.data.recommendations, []);
+    assert.match(offered.data.reply, /not approved decisions|not part of the current scope/i);
+
+    for (const message of [
+      'then give me suggestions for all 3 categories',
+      'all 3 of these, give me suggestions',
+    ]) {
+      const detailed = await request(`/api/projects/${encodeURIComponent(assistantToken)}/assistant`, 'POST', { message }, ownerCookie);
+      assert.equal(detailed.response.status, 200);
+      assert.equal(detailed.data.exploratory_stage, 'details');
+      assert.deepEqual(detailed.data.exploratory_categories, categoryIds);
+      assert.deepEqual(detailed.data.recommendations, []);
+      assert.match(detailed.data.reply, /review before publishing/i, 'content suggestions must include a concrete review choice');
+      assert.match(detailed.data.reply, /spam protection/i, 'contact suggestions must include a concrete spam-control choice');
+      assert.match(detailed.data.reply, /keyboard use/i, 'accessibility suggestions must name concrete checks');
+      assert.doesNotMatch(detailed.data.reply, /which area .* explore/i, 'a selected set must be answered, not re-offered');
+      assert.doesNotMatch(detailed.data.reply, /\*\*/, 'assistant copy must not leak Markdown formatting markers');
+    }
+  });
 
   const editorSignup = await request('/api/v1/account/signup', 'POST', { handle: editorHandle, password });
   assert.equal(editorSignup.response.status, 201);
@@ -81,12 +180,86 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
       answer: 'This stale update must be rejected.',
     }, ownerCookie);
     assert.equal(stale.response.status, 409);
+
+    const concurrent = await Promise.all([
+      request(`/api/projects/${encodeURIComponent(token)}/${encodeURIComponent(row.id)}`, 'PUT', {
+        revision: changed.data.revision,
+        answer: 'Concurrent update A wins exactly once.',
+      }, ownerCookie),
+      request(`/api/projects/${encodeURIComponent(token)}/${encodeURIComponent(row.id)}`, 'PUT', {
+        revision: changed.data.revision,
+        answer: 'Concurrent update B must not partially persist.',
+      }, ownerCookie),
+    ]);
+    assert.deepEqual(concurrent.map((result) => result.response.status).sort(), [200, 409]);
+    const persisted = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
+    assert.equal(persisted.data.revision, changed.data.revision + 1);
+    const baselineAnswer = persisted.data.rows.find((item) => item.id === row.id).answer;
+
+    const proposed = 'The catalogue displays each product name, price, and availability.';
+    const applied = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/requirements/${encodeURIComponent(row.id)}/refinements/apply`, 'POST', {
+      text: proposed,
+      revision: persisted.data.revision,
+    }, ownerCookie);
+    assert.equal(applied.response.status, 200);
+    const pendingProject = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
+    const pendingRow = pendingProject.data.rows.find((item) => item.id === row.id);
+    assert.equal(pendingRow.refinement_revision, applied.data.revision);
+    assert.equal(pendingRow.answer, baselineAnswer, 'pending wording must not replace the current requirement before review');
+    const mismatchedApproval = await request(`/api/projects/${encodeURIComponent(token)}/${encodeURIComponent(row.id)}`, 'PUT', {
+      revision: pendingProject.data.revision,
+      answer: 'Different wording must not settle this pending revision.',
+    }, ownerCookie);
+    assert.equal(mismatchedApproval.response.status, 409);
+    const afterMismatch = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
+    assert.equal(afterMismatch.data.revision, pendingProject.data.revision);
+    const approved = await request(`/api/projects/${encodeURIComponent(token)}/${encodeURIComponent(row.id)}`, 'PUT', {
+      revision: pendingProject.data.revision,
+      answer: proposed,
+    }, ownerCookie);
+    assert.equal(approved.response.status, 200);
+    const approvedRow = approved.data.rows.find((item) => item.id === row.id);
+    assert.equal(approvedRow.approved_revision, applied.data.revision);
+    const revisionHistory = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/items/${encodeURIComponent(applied.data.revision)}/versions`, 'GET', undefined, ownerCookie);
+    assert.equal(revisionHistory.response.status, 200);
+    assert.equal(revisionHistory.data[0].status, 'approved');
+
+    const secondProposal = 'The catalogue displays product name and current price.';
+    const secondPending = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/requirements/${encodeURIComponent(row.id)}/refinements/apply`, 'POST', {
+      text: secondProposal,
+      revision: approved.data.revision,
+    }, ownerCookie);
+    assert.equal(secondPending.response.status, 200);
+    const afterSecond = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
+    const thirdProposal = 'The catalogue displays product name, current price, and stock status.';
+    const thirdPending = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/requirements/${encodeURIComponent(row.id)}/refinements/apply`, 'POST', {
+      text: thirdProposal,
+      revision: afterSecond.data.revision,
+    }, ownerCookie);
+    assert.equal(thirdPending.response.status, 200);
+    const secondHistory = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/items/${encodeURIComponent(secondPending.data.revision)}/versions`, 'GET', undefined, ownerCookie);
+    assert.equal(secondHistory.data[0].status, 'superseded');
+    const thirdProject = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
+    const thirdRow = thirdProject.data.rows.find((item) => item.id === row.id);
+    assert.equal(thirdRow.refinement_revision, thirdPending.data.revision);
+    assert.equal(thirdRow.answer, proposed, 'a newer pending proposal must leave the approved answer intact');
+    const rejectedRevision = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/items/${encodeURIComponent(thirdPending.data.revision)}/review`, 'POST', {
+      version: 1,
+      state: 'rejected',
+      rationale: 'Keep the currently approved wording.',
+    }, ownerCookie);
+    assert.equal(rejectedRevision.response.status, 200);
+    assert.equal(rejectedRevision.data.status, 'rejected');
+    const afterRejectedRevision = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
+    const unchangedRequirement = afterRejectedRevision.data.rows.find((item) => item.id === row.id);
+    assert.equal(unchangedRequirement.answer, proposed);
+    assert.equal(unchangedRequirement.refinement_revision, undefined);
   });
 
   await t.test('matches the React invitation-code contract and binds codes to invitees', async () => {
     const invitation = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/team/invite`, 'POST', {
       handle: editorHandle,
-      role: 'Reviewer',
+      role: 'Editor',
     }, ownerCookie);
     assert.equal(invitation.response.status, 200);
     assert.ok(invitation.data.invitation);
@@ -98,9 +271,20 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const nowMember = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, editorCookie);
     assert.equal(nowMember.response.status, 200);
 
+    const reviewerSignup = await request('/api/v1/account/signup', 'POST', { handle: reviewerHandle, password });
+    assert.equal(reviewerSignup.response.status, 201);
+    reviewerCookie = reviewerSignup.cookie;
+    const reviewerInvitation = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/team/invite`, 'POST', {
+      handle: reviewerHandle,
+      role: 'Reviewer',
+    }, ownerCookie);
+    assert.equal(reviewerInvitation.response.status, 200);
+    const reviewerAccepted = await request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, reviewerSignup.cookie);
+    assert.equal(reviewerAccepted.response.status, 200);
+
     const third = await request('/api/v1/account/signup', 'POST', { handle: thirdHandle, password });
     assert.equal(third.response.status, 201);
-    const reused = await request('/api/v1/account/join', 'POST', { invitation: invitation.data.invitation }, third.cookie);
+    const reused = await request('/api/v1/account/join', 'POST', { invitation: reviewerInvitation.data.invitation }, third.cookie);
     assert.equal(reused.response.status, 404);
   });
 
@@ -108,8 +292,9 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const meta = await request('/api/v1/meta');
     assert.equal(meta.response.status, 200);
     assert.ok(Array.isArray(meta.data.finding_kinds));
+    const currentProject = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
     const analysis = await request(`/api/v1/projects/${encodeURIComponent(token)}/analysis`, 'POST', {
-      revision: created.data.revision + 1,
+      revision: currentProject.data.revision,
       mode: 'deterministic',
     }, ownerCookie);
     assert.equal(analysis.response.status, 200);
@@ -117,10 +302,29 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const latest = await request(`/api/v1/projects/${encodeURIComponent(token)}/analysis/latest`, 'GET', undefined, ownerCookie);
     assert.equal(latest.response.status, 200);
     assert.equal(latest.data.run.id, analysis.data.run.id);
+
+    const finding = analysis.data.findings[0];
+    assert.ok(finding, 'the deterministic analysis fixture should produce a reviewable finding');
+    const findingPath = `/api/v1/projects/${encodeURIComponent(token)}/findings/${encodeURIComponent(finding.id)}`;
+    const editorBlocked = await request(findingPath, 'POST', { revision: currentProject.data.revision, action: 'accept' }, editorCookie);
+    assert.equal(editorBlocked.response.status, 403);
+    const reviewerAccepted = await request(findingPath, 'POST', { revision: currentProject.data.revision, action: 'accept' }, reviewerCookie);
+    assert.equal(reviewerAccepted.response.status, 200);
+    const concurrentFindingReviews = await Promise.all([
+      request(findingPath, 'POST', { revision: currentProject.data.revision, action: 'resolve', note: 'Resolution A.' }, reviewerCookie),
+      request(findingPath, 'POST', { revision: currentProject.data.revision, action: 'resolve', note: 'Resolution B.' }, reviewerCookie),
+    ]);
+    assert.deepEqual(concurrentFindingReviews.map((result) => result.response.status).sort(), [200, 409]);
+    const reviewerUploadBlocked = await upload(`/api/v1/projects/${encodeURIComponent(token)}/sources?filename=not-allowed.txt`, 'not allowed', reviewerCookie);
+    assert.equal(reviewerUploadBlocked.response.status, 403);
+    const reviewerAssistantBlocked = await request(`/api/projects/${encodeURIComponent(token)}/assistant`, 'POST', { message: 'read-only role' }, reviewerCookie);
+    assert.equal(reviewerAssistantBlocked.response.status, 403);
   });
 
   await t.test('stores server-extracted text and validates untrusted browser extraction provenance', async () => {
     const root = `/api/v1/projects/${encodeURIComponent(token)}/sources`;
+    const currentProject = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
+    const requirementId = currentProject.data.allRows[0].id;
     const plain = await upload(`${root}?filename=brief.txt`, 'First requirement.\nSecond requirement.', ownerCookie);
     assert.equal(plain.response.status, 201);
     assert.equal(plain.data.version.extraction.meta.provenance, 'server_verified');
@@ -147,10 +351,119 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     assert.equal(segments.response.status, 200);
     assert.equal(segments.data.segments[0].text, text);
 
+    const verified = await request(`${root}/${docx.data.source.id}/evidence`, 'POST', {
+      version_id: docx.data.version.id,
+      extraction_id: extraction.data.extraction.id,
+      segment_id: segments.data.segments[0].id,
+      quote: text,
+    }, ownerCookie);
+    assert.equal(verified.response.status, 200);
+    const citation = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/citations`, 'POST', {
+      ...verified.data.evidence,
+      requirement: requirementId,
+      title: 'Verified source citation',
+    }, ownerCookie);
+    assert.equal(citation.response.status, 200);
+    const forgedCitation = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/citations`, 'POST', {
+      ...verified.data.evidence,
+      quote: 'Not from this source',
+      requirement: requirementId,
+    }, ownerCookie);
+    assert.equal(forgedCitation.response.status, 422);
+
     const invalid = await request(extractionPath, 'POST', {
       text,
       segments: [{ kind: 'paragraph', text, start: 2, end: text.length + 1, locator: {} }],
     }, ownerCookie);
     assert.equal(invalid.response.status, 422);
+
+    const versionUploads = await Promise.all([
+      upload(`${root}?filename=version-a.txt&version_of=${encodeURIComponent(docx.data.source.id)}`, 'Concurrent source version A.', ownerCookie),
+      upload(`${root}?filename=version-b.txt&version_of=${encodeURIComponent(docx.data.source.id)}`, 'Concurrent source version B.', ownerCookie),
+    ]);
+    const uploadStatuses = versionUploads.map((result) => result.response.status).sort();
+    assert.ok(JSON.stringify(uploadStatuses) === JSON.stringify([201, 201]) || JSON.stringify(uploadStatuses) === JSON.stringify([201, 409]));
+    const sourceHistory = await request(`${root}/${docx.data.source.id}`, 'GET', undefined, ownerCookie);
+    assert.equal(sourceHistory.response.status, 200);
+    assert.equal(sourceHistory.data.source.version_count, 1 + uploadStatuses.filter((status) => status === 201).length);
+    assert.deepEqual(sourceHistory.data.versions.map((version) => version.version).sort((a, b) => a - b),
+      Array.from({ length: sourceHistory.data.source.version_count }, (_, index) => index + 1));
+  });
+
+  await t.test('keeps source versions, extraction text, and drift inside their project', async () => {
+    const otherSignup = await request('/api/v1/account/signup', 'POST', { handle: otherOwnerHandle, password });
+    assert.equal(otherSignup.response.status, 201);
+    const otherProject = await request('/api/projects', 'POST', {
+      name: 'Second isolated regression project',
+      project_type: 'Website',
+      source: 'A separate project with private source material.',
+    }, otherSignup.cookie);
+    assert.equal(otherProject.response.status, 200);
+    const foreignToken = otherProject.data.token;
+    const foreignMemberCannotReadOwnProjectAsOther = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, otherSignup.cookie);
+    assert.equal(foreignMemberCannotReadOwnProjectAsOther.response.status, 404);
+    const ownerCannotReadForeignProject = await request(`/api/projects/${encodeURIComponent(foreignToken)}`, 'GET', undefined, ownerCookie);
+    assert.equal(ownerCannotReadForeignProject.response.status, 404);
+    const foreignRoot = `/api/v1/projects/${encodeURIComponent(foreignToken)}/sources`;
+    const foreignUpload = await upload(`${foreignRoot}?filename=private.txt`, 'Private source text belongs to another project.', otherSignup.cookie);
+    assert.equal(foreignUpload.response.status, 201);
+    const sourceId = foreignUpload.data.source.id;
+    const versionId = foreignUpload.data.version.id;
+    const extractionId = foreignUpload.data.version.extraction.id;
+    const foreignArtifact = await request(`/api/v1/projects/${encodeURIComponent(foreignToken)}/studio/artifacts`, 'POST', {
+      kind: 'Requirements specification',
+      title: 'Private artifact',
+      requirements: [otherProject.data.rows[0].id],
+    }, otherSignup.cookie);
+    assert.equal(foreignArtifact.response.status, 200);
+    const artifactRoot = `/api/v1/projects/${encodeURIComponent(foreignToken)}/studio/items/${encodeURIComponent(foreignArtifact.data.id)}`;
+    const artifactSubmitted = await request(`${artifactRoot}/review`, 'POST', {
+      version: 1, state: 'submitted', rationale: 'Ready for review.',
+    }, otherSignup.cookie);
+    assert.equal(artifactSubmitted.response.status, 200);
+    const artifactApproved = await request(`${artifactRoot}/review`, 'POST', {
+      version: 2, state: 'approved', rationale: 'Approved for this project.',
+    }, otherSignup.cookie);
+    assert.equal(artifactApproved.response.status, 200);
+    const editedArtifact = await request(artifactRoot, 'PUT', {
+      version: 3, text: 'A revised document awaiting approval.',
+    }, otherSignup.cookie);
+    assert.equal(editedArtifact.response.status, 200);
+    assert.equal(editedArtifact.data.status, 'draft', 'editing an approved artifact must require a new review');
+    const artifactVersions = await request(`${artifactRoot}/versions`, 'GET', undefined, otherSignup.cookie);
+    assert.equal(artifactVersions.response.status, 200);
+    assert.equal(artifactVersions.data.find((version) => version.version === 3).status, 'approved');
+    assert.equal(artifactVersions.data.find((version) => version.version === 4).status, 'draft');
+    const artifactResubmitted = await request(`${artifactRoot}/review`, 'POST', {
+      version: 4, state: 'submitted', rationale: 'Review the new draft.',
+    }, otherSignup.cookie);
+    assert.equal(artifactResubmitted.response.status, 200);
+    const artifactReapproved = await request(`${artifactRoot}/review`, 'POST', {
+      version: 5, state: 'approved', rationale: 'The revised version is approved.',
+    }, otherSignup.cookie);
+    assert.equal(artifactReapproved.response.status, 200);
+    const regeneratedArtifact = await request(`${artifactRoot}/regenerate`, 'POST', {
+      version: 6, rationale: 'Regenerate from the latest requirement state.',
+    }, otherSignup.cookie);
+    assert.equal(regeneratedArtifact.response.status, 200);
+    assert.equal(regeneratedArtifact.data.status, 'draft');
+    assert.equal(regeneratedArtifact.data.version, 7);
+    const ownRoot = `/api/v1/projects/${encodeURIComponent(token)}/sources`;
+
+    const foreignPaths = [
+      `${ownRoot}/${sourceId}/versions/${versionId}/text`,
+      `${ownRoot}/${sourceId}/versions/${versionId}/segments`,
+      `${ownRoot}/${sourceId}/versions/${versionId}/extractions`,
+      `${ownRoot}/${sourceId}/versions/${versionId}/extractions/${extractionId}/segments`,
+      `${ownRoot}/${sourceId}/versions/${versionId}/extractions/${extractionId}/text`,
+      `/api/v1/projects/${encodeURIComponent(token)}/studio/drift/${sourceId}`,
+      `/api/v1/projects/${encodeURIComponent(token)}/studio/items/${foreignArtifact.data.id}/versions`,
+      `/api/v1/projects/${encodeURIComponent(token)}/studio/items/${foreignArtifact.data.id}/diff/1/1`,
+      `/api/v1/projects/${encodeURIComponent(token)}/studio/items/${foreignArtifact.data.id}/export/json`,
+    ];
+    for (const path of foreignPaths) {
+      const result = await request(path, 'GET', undefined, ownerCookie);
+      assert.equal(result.response.status, 404, `${path} must not disclose another project's source data`);
+    }
   });
 });

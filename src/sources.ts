@@ -2,10 +2,12 @@
 // Mirrors Siddharth/app/routers/sources_v1.py + Siddharth/app/services/sources.py.
 
 import { AppHono, Env, MAX_UPLOAD_BYTES, PROJECT_QUOTA_BYTES, SourceFormat } from './types';
-import { HttpError, loadProject } from './services';
-import { putDocument, getDocument, documentExists, StorageError } from './storage';
+import { D1PreparedStatement } from '@cloudflare/workers-types';
+import { HttpError, loadProject, requireCap } from './services';
+import { atomicMutation, MutationPreconditionError } from './mutations';
+import { putDocument, getDocument, documentExists, deleteDocument, StorageError } from './storage';
 import { uid, nowIso } from './crypto';
-import { safeJson } from './util';
+import { safeJson, jsonObject } from './util';
 
 export const SOURCE_FORMATS: SourceFormat[] = [
   { ext: 'txt', family: 'text', extractor: 'worker-text', version: '1.0.0-cf' },
@@ -232,6 +234,7 @@ async function buildVersionView(db: D1Database, v: any): Promise<Record<string, 
 export function registerSourceRoutes(app: AppHono): void {
   // POST /api/v1/projects/:token/sources
   app.post('/api/v1/projects/:token/sources', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'source.upload');
     const env = c.env;
     const token = c.req.param('token');
     const item = await loadProject(env.DB, token);
@@ -307,8 +310,12 @@ export function registerSourceRoutes(app: AppHono): void {
       }
     }
 
+    let createdDocumentKey = '';
+    let sourceMetadataCommitted = false;
     try {
-      const { key } = await putDocument(env.DB, token, data, sha256, ext);
+      const stored = await putDocument(env.DB, token, data, sha256, ext);
+      const { key } = stored;
+      if (stored.created) createdDocumentKey = key;
       const now = nowIso();
       let sourceId = versionOf;
       let versionNum = 1;
@@ -320,26 +327,34 @@ export function registerSourceRoutes(app: AppHono): void {
         versionNum = (maxRow?.max_ver ?? 0) + 1;
       } else {
         sourceId = `src_${uid().slice(0, 16)}`;
-        await env.DB.prepare(`INSERT INTO sources VALUES(?,?,?,0,NULL,?,?)`).bind(sourceId, token, label, now, now).run();
       }
 
       const versionId = `ver_${uid().slice(0, 16)}`;
-      await env.DB.prepare(
-        `INSERT INTO source_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,?)`
-      ).bind(
-        versionId, sourceId, token, versionNum, filename, ext,
-        'application/octet-stream', data.byteLength, sha256, key, 'uploaded', now
-      ).run();
-      await env.DB.prepare(
-        `UPDATE sources SET current_version_id=?, updated=? WHERE id=?`
-      ).bind(versionId, now, sourceId).run();
-
-      await env.DB.prepare(
-        `INSERT INTO source_events(project,source,version,label,detail,at) VALUES(?,?,?,?,?,?)`
-      ).bind(token, sourceId, versionId, versionOf ? 'version_uploaded' : 'source_created', JSON.stringify({ filename, version: versionNum }), now).run();
-      await env.DB.prepare(
-        `INSERT INTO events(project,label,at,before,after) VALUES(?,?,?,?,?)`
-      ).bind(token, versionOf ? `Source updated: ${label}` : 'Source uploaded', now, '', filename).run();
+      const statements = [] as D1PreparedStatement[];
+      if (!versionOf) {
+        statements.push(env.DB.prepare(`INSERT INTO sources VALUES(?,?,?,0,NULL,?,?)`).bind(sourceId, token, label, now, now));
+      }
+      statements.push(
+        env.DB.prepare(`INSERT INTO source_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,?)`).bind(
+          versionId, sourceId, token, versionNum, filename, ext,
+          'application/octet-stream', data.byteLength, sha256, key, 'uploaded', now
+        ),
+        env.DB.prepare(`UPDATE sources SET current_version_id=?, updated=? WHERE id=? AND project=? AND removed=0`)
+          .bind(versionId, now, sourceId, token),
+        env.DB.prepare(`INSERT INTO source_events(project,source,version,label,detail,at) VALUES(?,?,?,?,?,?)`)
+          .bind(token, sourceId, versionId, versionOf ? 'version_uploaded' : 'source_created', JSON.stringify({ filename, version: versionNum }), now),
+        env.DB.prepare(`INSERT INTO events(project,label,at,before,after) VALUES(?,?,?,?,?)`)
+          .bind(token, versionOf ? `Source updated: ${label}` : 'Source uploaded', now, '', filename),
+      );
+      const predicate = versionOf
+        ? `SELECT 1 FROM sources WHERE id=? AND project=? AND removed=0
+           AND ?=(SELECT COALESCE(MAX(version),0)+1 FROM source_versions WHERE source=?)`
+        : `SELECT 1 FROM projects WHERE token=? AND NOT EXISTS (SELECT 1 FROM sources WHERE id=?)`;
+      const predicateValues = versionOf
+        ? [sourceId, token, versionNum, sourceId]
+        : [token, sourceId];
+      await atomicMutation(env.DB, predicate, predicateValues, statements);
+      sourceMetadataCommitted = true;
 
       let extractionView: Record<string, unknown> | null = null;
       let versionStatus = 'uploaded';
@@ -384,8 +399,14 @@ export function registerSourceRoutes(app: AppHono): void {
         message,
       }, 201);
     } catch (exc) {
+      if (createdDocumentKey && !sourceMetadataCommitted) {
+        try { await deleteDocument(env.DB, createdDocumentKey); } catch { /* Preserve the original failure. */ }
+      }
       if (exc instanceof StorageError) {
         return c.json({ code: exc.code, message: exc.message, detail: exc.message }, exc.code === 'too_large' ? 413 : exc.code === 'quota_exceeded' ? 507 : 500);
+      }
+      if (exc instanceof MutationPreconditionError) {
+        return c.json({ code: 'stale_source', message: 'The source changed. Reload and try again.', detail: 'The source changed. Reload and try again.' }, 409);
       }
       throw exc;
     }
@@ -395,6 +416,7 @@ export function registerSourceRoutes(app: AppHono): void {
   // Accepts browser-worker extraction results as UNTRUSTED data, validates structure & bounds,
   // and records explicit client_extracted provenance.
   app.post('/api/v1/projects/:token/sources/:source_id/versions/:version_id/extraction', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'source.upload');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');
@@ -410,14 +432,14 @@ export function registerSourceRoutes(app: AppHono): void {
     ).bind(versionId, sourceId, token).first<any>();
     if (!ver) throw new HttpError(404, 'Version not found.', 'not_found');
 
-    const body = await c.req.json<{
+    const body = await jsonObject<{
       text?: unknown;
       segments?: unknown;
       warnings?: unknown;
       meta?: unknown;
       extractor?: unknown;
       extractor_version?: unknown;
-    }>();
+    }>(c.req);
 
     if (typeof body.text !== 'string') {
       throw new HttpError(422, 'Extracted text must be a string.', 'invalid_extraction', 'text');
@@ -630,6 +652,8 @@ export function registerSourceRoutes(app: AppHono): void {
   // GET /api/v1/projects/:token/sources/:source_id/versions/:version_id/segments
   app.get('/api/v1/projects/:token/sources/:source_id/versions/:version_id/segments', async (c) => {
     const env = c.env;
+    const token = c.req.param('token');
+    const sourceId = c.req.param('source_id');
     const versionId = c.req.param('version_id');
     const kind = c.req.query('kind') || null;
     const limit = Math.min(200, Math.max(1, parseInt(c.req.query('limit') ?? '100', 10) || 100));
@@ -639,8 +663,20 @@ export function registerSourceRoutes(app: AppHono): void {
     const sheet = c.req.query('sheet') || null;
 
     const extraction = await env.DB.prepare(
-      `SELECT id FROM source_extractions WHERE version=? AND status IN ('ok','warning') ORDER BY created DESC, rowid DESC LIMIT 1`
-    ).bind(versionId).first<{ id: string }>();
+      `SELECT x.id FROM source_extractions x
+       JOIN source_versions v ON v.id=x.version
+       JOIN sources s ON s.id=v.source
+       WHERE v.id=? AND v.source=? AND v.project=? AND s.project=?
+         AND x.status IN ('ok','warning')
+       ORDER BY x.created DESC, x.rowid DESC LIMIT 1`
+    ).bind(versionId, sourceId, token, token).first<{ id: string }>();
+    if (!extraction) {
+      const version = await env.DB.prepare(
+        `SELECT 1 FROM source_versions v JOIN sources s ON s.id=v.source
+         WHERE v.id=? AND v.source=? AND v.project=? AND s.project=?`
+      ).bind(versionId, sourceId, token, token).first();
+      if (!version) throw new HttpError(404, 'Version not found.');
+    }
     if (!extraction) throw new HttpError(409, 'This version has not been extracted successfully.', 'no_extraction');
 
     const clause = ['extraction=?'];
@@ -680,10 +716,21 @@ export function registerSourceRoutes(app: AppHono): void {
   // GET /api/v1/projects/:token/sources/:source_id/versions/:version_id/extractions
   app.get('/api/v1/projects/:token/sources/:source_id/versions/:version_id/extractions', async (c) => {
     const env = c.env;
+    const token = c.req.param('token');
+    const sourceId = c.req.param('source_id');
     const versionId = c.req.param('version_id');
     const extractions = await env.DB.prepare(
-      `SELECT * FROM source_extractions WHERE version=? ORDER BY created DESC, rowid DESC`
-    ).bind(versionId).all<any>();
+      `SELECT x.* FROM source_extractions x
+       JOIN source_versions v ON v.id=x.version
+       JOIN sources s ON s.id=v.source
+       WHERE v.id=? AND v.source=? AND v.project=? AND s.project=?
+       ORDER BY x.created DESC, x.rowid DESC`
+    ).bind(versionId, sourceId, token, token).all<any>();
+    const version = await env.DB.prepare(
+      `SELECT 1 FROM source_versions v JOIN sources s ON s.id=v.source
+       WHERE v.id=? AND v.source=? AND v.project=? AND s.project=?`
+    ).bind(versionId, sourceId, token, token).first();
+    if (!version) throw new HttpError(404, 'Version not found.');
     const attempts = (extractions.results ?? []).map((e) => ({
       id: e.id,
       version: e.version,
@@ -732,12 +779,19 @@ export function registerSourceRoutes(app: AppHono): void {
   // GET /api/v1/projects/:token/sources/:source_id/versions/:version_id/extractions/:extraction_id/segments
   app.get('/api/v1/projects/:token/sources/:source_id/versions/:version_id/extractions/:extraction_id/segments', async (c) => {
     const env = c.env;
+    const token = c.req.param('token');
+    const sourceId = c.req.param('source_id');
     const versionId = c.req.param('version_id');
     const extractionId = c.req.param('extraction_id');
     const kind = c.req.query('kind') || null;
     const limit = Math.min(200, Math.max(1, parseInt(c.req.query('limit') ?? '100', 10) || 100));
     const offset = Math.max(0, parseInt(c.req.query('offset') ?? '0', 10) || 0);
-    const extraction = await env.DB.prepare(`SELECT * FROM source_extractions WHERE id=? AND version=?`).bind(extractionId, versionId).first();
+    const extraction = await env.DB.prepare(
+      `SELECT x.* FROM source_extractions x
+       JOIN source_versions v ON v.id=x.version
+       JOIN sources s ON s.id=v.source
+       WHERE x.id=? AND v.id=? AND v.source=? AND v.project=? AND s.project=?`
+    ).bind(extractionId, versionId, sourceId, token, token).first();
     if (!extraction) throw new HttpError(404, 'Extraction not found.');
     const clause = ['extraction=?'];
     const params: any[] = [extractionId];
@@ -766,11 +820,16 @@ export function registerSourceRoutes(app: AppHono): void {
   // GET /api/v1/projects/:token/sources/:source_id/versions/:version_id/extractions/:extraction_id/text
   app.get('/api/v1/projects/:token/sources/:source_id/versions/:version_id/extractions/:extraction_id/text', async (c) => {
     const env = c.env;
+    const token = c.req.param('token');
+    const sourceId = c.req.param('source_id');
     const versionId = c.req.param('version_id');
     const extractionId = c.req.param('extraction_id');
     const extraction = await env.DB.prepare(
-      `SELECT * FROM source_extractions WHERE id=? AND version=?`
-    ).bind(extractionId, versionId).first<any>();
+      `SELECT x.* FROM source_extractions x
+       JOIN source_versions v ON v.id=x.version
+       JOIN sources s ON s.id=v.source
+       WHERE x.id=? AND v.id=? AND v.source=? AND v.project=? AND s.project=?`
+    ).bind(extractionId, versionId, sourceId, token, token).first<any>();
     if (!extraction) throw new HttpError(404, 'Extraction not found.');
     return c.json({
       extraction: extractionId,
@@ -785,10 +844,24 @@ export function registerSourceRoutes(app: AppHono): void {
   // GET /api/v1/projects/:token/sources/:source_id/versions/:version_id/text
   app.get('/api/v1/projects/:token/sources/:source_id/versions/:version_id/text', async (c) => {
     const env = c.env;
+    const token = c.req.param('token');
+    const sourceId = c.req.param('source_id');
     const versionId = c.req.param('version_id');
     const extraction = await env.DB.prepare(
-      `SELECT * FROM source_extractions WHERE version=? AND status IN ('ok','warning') ORDER BY created DESC, rowid DESC LIMIT 1`
-    ).bind(versionId).first<any>();
+      `SELECT x.* FROM source_extractions x
+       JOIN source_versions v ON v.id=x.version
+       JOIN sources s ON s.id=v.source
+       WHERE v.id=? AND v.source=? AND v.project=? AND s.project=?
+         AND x.status IN ('ok','warning')
+       ORDER BY x.created DESC, x.rowid DESC LIMIT 1`
+    ).bind(versionId, sourceId, token, token).first<any>();
+    if (!extraction) {
+      const version = await env.DB.prepare(
+        `SELECT 1 FROM source_versions v JOIN sources s ON s.id=v.source
+         WHERE v.id=? AND v.source=? AND v.project=? AND s.project=?`
+      ).bind(versionId, sourceId, token, token).first();
+      if (!version) throw new HttpError(404, 'Version not found.');
+    }
     if (!extraction) throw new HttpError(409, 'This version has not been extracted successfully.', 'no_extraction');
     return c.json({
       extraction: extraction.id,
@@ -802,6 +875,7 @@ export function registerSourceRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/sources/:source_id/versions/:version_id/retry
   app.post('/api/v1/projects/:token/sources/:source_id/versions/:version_id/retry', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'source.upload');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');
@@ -846,10 +920,11 @@ export function registerSourceRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/sources/:source_id/remove
   app.post('/api/v1/projects/:token/sources/:source_id/remove', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'source.archive');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');
-    const body = await c.req.json<{ revision: number }>();
+    const body = await jsonObject<{ revision: number }>(c.req);
     const item = await loadProject(env.DB, token);
     if (body.revision !== item.revision) {
       throw new HttpError(409, 'This project changed since you loaded it. Reload before removing a source.', 'stale_revision');
@@ -867,17 +942,24 @@ export function registerSourceRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/sources/:source_id/evidence
   app.post('/api/v1/projects/:token/sources/:source_id/evidence', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'citation.create');
     const env = c.env;
     const token = c.req.param('token');
     const sourceId = c.req.param('source_id');
-    const body = await c.req.json<{
+    const body = await jsonObject<{
       version_id: string;
       quote: string;
       start?: number;
       end?: number;
       segment_id?: string;
       extraction_id?: string;
-    }>();
+    }>(c.req);
+
+    if (typeof body.version_id !== 'string' || body.version_id.length > 80 ||
+        (body.extraction_id !== undefined && (typeof body.extraction_id !== 'string' || body.extraction_id.length > 80)) ||
+        (body.segment_id !== undefined && (typeof body.segment_id !== 'string' || body.segment_id.length > 80))) {
+      throw new HttpError(422, 'Choose a valid source version and extraction.');
+    }
 
     const src = await env.DB.prepare(`SELECT * FROM sources WHERE id=? AND project=?`).bind(sourceId, token).first<any>();
     if (!src) throw new HttpError(404, 'Source not found.');
@@ -893,8 +975,9 @@ export function registerSourceRoutes(app: AppHono): void {
     if (!extraction) throw new HttpError(409, 'This version has no usable extraction to cite.', 'no_extraction');
 
     const text = extraction.text as string;
-    const quote = (body.quote || '').trim();
-    if (!quote) throw new HttpError(422, 'Enter a quote from the source.', 'quote');
+    if (typeof body.quote !== 'string') throw new HttpError(422, 'Enter a quote from the source.', 'quote');
+    const quote = body.quote.trim();
+    if (!quote || quote.length > 10000) throw new HttpError(422, 'Enter a quote of up to 10,000 characters.', 'quote');
 
     let start = body.start;
     let end = body.end;
@@ -909,6 +992,9 @@ export function registerSourceRoutes(app: AppHono): void {
         start = (segRow.start as number) + idx;
         end = start + quote.length;
       }
+      if (start !== undefined && (start < Number(segRow.start) || end! > Number(segRow.end))) {
+        throw new HttpError(422, 'The quoted text falls outside the selected segment.', 'segment_mismatch', 'quote');
+      }
     } else if (start === undefined || end === undefined) {
       const idx = text.indexOf(quote);
       if (idx === -1) throw new HttpError(422, 'The quoted text was not found in this extraction.', 'quote', 'quote');
@@ -916,7 +1002,7 @@ export function registerSourceRoutes(app: AppHono): void {
       end = idx + quote.length;
     }
 
-    if (start < 0 || end > text.length || start >= end || text.slice(start, end) !== body.quote && text.slice(start, end) !== quote) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > text.length || start >= end || text.slice(start, end) !== quote) {
       throw new HttpError(422, 'The quoted text does not match the extraction at the given offsets.', 'quote', 'quote');
     }
 

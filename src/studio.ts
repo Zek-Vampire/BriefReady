@@ -2,16 +2,18 @@
 // Mirrors Siddharth/app/routers/workbench.py.
 
 import { AppHono, Entry, Row } from './types';
+import { D1PreparedStatement } from '@cloudflare/workers-types';
 import {
-  HttpError, loadProject, saveProject, roleOf,
+  HttpError, loadProject, saveProject, roleOf, requireCap,
   artifactGenerate, assessCompleteness, assessReadiness,
   refinementProposal, traceabilityMatrix, interpretations,
   contradictionDetect, duplicatesDetect, unresolvedPlaceholders,
 } from './services';
-import { approveRow, syncRowStatus } from './work';
+import { approveRow, buildPendingRevisionSettlement } from './work';
 import { buildOpenApiSpec, renderCsv, renderDocx, renderPdf } from './export';
+import { atomicMutation } from './mutations';
 import { sha256Hex, randomToken, uid, nowUnix, nowIso } from './crypto';
-import { safeJson } from './util';
+import { safeJson, jsonObject } from './util';
 
 const NOTE_KINDS = new Set([
   'Objective', 'Stakeholder', 'Meeting', 'Decision', 'Risk',
@@ -242,10 +244,11 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/notes
   app.post('/api/v1/projects/:token/studio/notes', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<Record<string, any>>();
+    const body = await jsonObject<Record<string, any>>(c.req);
     const kind = String(body.kind || '');
     if (!NOTE_KINDS.has(kind)) throw new HttpError(422, 'Choose a valid record kind.', 'kind');
     const title = String(body.title || '').trim();
@@ -303,10 +306,11 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/comments
   app.post('/api/v1/projects/:token/studio/comments', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'comment.create');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{ title?: string; detail?: string; target?: string; parent?: string }>();
+    const body = await jsonObject<{ title?: string; detail?: string; target?: string; parent?: string }>(c.req);
     const title = String(body.title || '').trim();
     const detail = String(body.detail || '').trim();
     const target = String(body.target || '').trim();
@@ -334,13 +338,14 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/change-requests
   app.post('/api/v1/projects/:token/studio/change-requests', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'requirement.submit');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{
+    const body = await jsonObject<{
       title?: string; detail?: string; target?: string; requirements?: string[];
       schedule_impact?: string; cost_impact?: string; risks?: string; approvals?: string;
-    }>();
+    }>(c.req);
     const title = String(body.title || '').trim();
     const detail = String(body.detail || '').trim();
     if (!title || !detail) throw new HttpError(422, 'Provide change request title and detail.');
@@ -370,14 +375,15 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/estimates
   app.post('/api/v1/projects/:token/studio/estimates', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{
+    const body = await jsonObject<{
       title: string; requirement: string; low: number; likely: number; high: number;
       rate: number; currency: string; assumption: string; priority?: string;
       assignee?: string; reach?: number; impact?: number; confidence?: number;
-    }>();
+    }>(c.req);
     if (!/^[A-Z]{3}$/.test(body.currency || '')) throw new HttpError(422, 'Use a 3-letter currency code (e.g. USD).', 'currency');
     if (body.low > body.likely || body.likely > body.high || body.low < 0) {
       throw new HttpError(422, 'Ensure 0 <= low <= likely <= high.');
@@ -428,10 +434,11 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/scenarios
   app.post('/api/v1/projects/:token/studio/scenarios', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<any>();
+    const body = await jsonObject<any>(c.req);
     if (!Array.isArray(body.estimates) || !body.estimates.length) {
       throw new HttpError(422, 'Select at least one estimate.');
     }
@@ -480,9 +487,10 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/scenarios/compare
   app.post('/api/v1/projects/:token/studio/scenarios/compare', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.read');
     const env = c.env;
     const token = c.req.param('token');
-    const body = await c.req.json<{ left: string; right: string }>();
+    const body = await jsonObject<{ left: string; right: string }>(c.req);
     const leftResult = await env.DB.prepare(`SELECT body FROM work_items WHERE id=? AND project=? AND kind='Scenario'`).bind(body.left, token).first<{ body: string }>();
     const rightResult = await env.DB.prepare(`SELECT body FROM work_items WHERE id=? AND project=? AND kind='Scenario'`).bind(body.right, token).first<{ body: string }>();
     if (!leftResult || !rightResult) throw new HttpError(404, 'One or both scenarios not found.');
@@ -515,10 +523,11 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/artifacts
   app.post('/api/v1/projects/:token/studio/artifacts', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'artifact.create');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{ kind: string; title: string; requirements?: string[]; ids?: string[]; notes?: string }>();
+    const body = await jsonObject<{ kind: string; title: string; requirements?: string[]; ids?: string[]; notes?: string }>(c.req);
     const reqIds = body.requirements ?? body.ids ?? [];
     const item = await loadProject(env.DB, token);
     const rowsById = new Map(((item.rows ?? []) as Row[]).map((r) => [r.id, r]));
@@ -552,36 +561,50 @@ export function registerStudioRoutes(app: AppHono): void {
     const token = c.req.param('token');
     const key = c.req.param('key');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{ version: number; text?: string; body?: Record<string, unknown> }>();
+    const body = await jsonObject<{ version: number; text?: string; body?: Record<string, unknown> }>(c.req);
 
     const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
     if (!existing) throw new HttpError(404, 'Record unavailable.');
     if (!REVISABLE_KINDS.has(existing.kind)) throw new HttpError(422, `${existing.kind} records cannot be revised directly.`);
-
-    const nextBody = safeJson(existing.body, {}) as Record<string, any>;
-    if (typeof body.text === 'string') {
-      if (!body.text.trim() || body.text.length > 64000) throw new HttpError(422, 'Provide text between 1 and 64,000 characters.');
-      if (existing.kind === 'Artifact') nextBody.text = body.text;
-      else nextBody.detail = body.text;
-    } else if (body.body && typeof body.body === 'object') {
-      Object.assign(nextBody, body.body);
-    } else {
-      throw new HttpError(422, 'Provide revised text.');
-    }
+    requireCap((c.get('role' as never) as string) || 'Owner', existing.kind === 'Artifact' ? 'artifact.edit' : 'project.update');
 
     const expectedVersion = Number(body.version);
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion !== Number(existing.version)) {
+      throw new HttpError(409, 'Record changed. Reload before saving.');
+    }
+    const editableStates = existing.kind === 'Artifact'
+      ? ['draft', 'changes_requested', 'approved']
+      : ['draft', 'changes_requested'];
+    if (!editableStates.includes(existing.status)) {
+      throw new HttpError(409, 'Submit a new revision after review has started.');
+    }
+    if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 64000) {
+      throw new HttpError(422, 'Provide text between 1 and 64,000 characters.');
+    }
+    const nextBody = safeJson(existing.body, {}) as Record<string, any>;
+    if (existing.kind === 'Artifact') nextBody.text = body.text;
+    else nextBody.detail = body.text;
+
+    // Editing an approved artifact creates a draft version. Its previous
+    // approved content remains in work_versions for audit and rollback.
+    const nextStatus = existing.status === 'approved' ? 'draft' : existing.status;
     const now = nowIso();
     const actorId = user?.id ?? null;
-    const res = await env.DB.prepare(
-      `UPDATE work_items SET body=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=?`
-    ).bind(JSON.stringify(nextBody), actorId, now, key, token, expectedVersion).run();
-    const changes = (res.meta as { changes?: number } | undefined)?.changes;
-    if (!changes) throw new HttpError(409, 'Record changed. Reload before saving.');
-
-    await env.DB.batch([
-      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(nextBody), existing.status, actorId, now),
-      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Revised ${existing.kind}`, key, now),
-    ]);
+    try {
+      await atomicMutation(env.DB,
+        `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?`,
+        [key, token, expectedVersion, existing.status],
+        [
+          env.DB.prepare(`UPDATE work_items SET body=?, status=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=? AND status=?`)
+            .bind(JSON.stringify(nextBody), nextStatus, actorId, now, key, token, expectedVersion, existing.status),
+          env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(nextBody), nextStatus, actorId, now),
+          env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Revised ${existing.kind}`, key, now),
+        ]
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === 'MutationPreconditionError') throw new HttpError(409, 'Record changed. Reload before saving.');
+      throw error;
+    }
     const updated = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
     return c.json(unpackWorkItem(updated, user?.handle ?? null, false));
   });
@@ -593,13 +616,23 @@ export function registerStudioRoutes(app: AppHono): void {
     const key = c.req.param('key');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
     const role = (c.get('role' as never) as string) || 'Owner';
-    const body = await c.req.json<{ version: number; state: string; rationale?: string; replaces?: string }>();
+    const body = await jsonObject<{ version: number; state: string; rationale?: string; replaces?: string }>(c.req);
 
     const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
     if (!existing) throw new HttpError(404, 'Record unavailable.');
 
     const oldStatus = String(existing.status);
     const nextState = String(body.state || '');
+    const capability = existing.kind === 'Comment'
+      ? 'comment.resolve'
+      : existing.kind === 'Comparison'
+      ? 'finding.review'
+      : existing.kind === 'Requirement revision'
+      ? nextState === 'approved' ? 'requirement.approve' : nextState === 'rejected' ? 'requirement.reject' : 'requirement.submit'
+      : existing.kind === 'Artifact'
+      ? ['approved', 'rejected', 'superseded'].includes(nextState) ? 'artifact.approve' : 'artifact.edit'
+      : ['approved', 'rejected', 'superseded'].includes(nextState) ? 'register.review' : 'project.update';
+    requireCap(role, capability);
     const rationale = String(body.rationale || '').trim();
     if (!rationale || rationale.length > 2000) throw new HttpError(422, 'Provide a review rationale.');
 
@@ -627,21 +660,52 @@ export function registerStudioRoutes(app: AppHono): void {
     const now = nowIso();
     const actorId = user?.id ?? null;
     const expectedVersion = Number(body.version);
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion !== Number(existing.version)) {
+      throw new HttpError(409, 'Record changed. Reload before reviewing.');
+    }
 
-    // Handle Requirement revision approval/rejection
+    // A requirement and its pending revision are settled together. The
+    // baseline answer stays intact while pending and rejection only clears the
+    // pointer; approval applies the proposed answer and marks the exact version.
     if (existing.kind === 'Requirement revision' && (nextState === 'approved' || nextState === 'rejected')) {
       const proj = await loadProject(env.DB, token);
       const row = ((proj.rows ?? []) as Row[]).find((r) => r.id === oldBody.requirement);
-      if (!row) throw new HttpError(409, 'Target requirement no longer exists.');
-      if (nextState === 'approved') {
-        approveRow(row, String(oldBody.proposed || oldBody.text || ''), row.owner || '', 'Requirement revision', role);
-        row.approved_revision = key;
-        delete row.refinement_revision;
-      } else {
-        delete row.refinement_revision;
+      if (!row || row.refinement_revision !== key) {
+        throw new HttpError(409, 'This revision is no longer the pending revision for its requirement.');
       }
-      await saveProject(env.DB, proj, `Requirement revision ${nextState}`, row.answer || '', String(oldBody.proposed || ''));
-    } else if (nextState === 'approved') {
+      const proposed = String(oldBody.proposed || oldBody.text || '').trim();
+      if (nextState === 'approved') {
+        approveRow(row, proposed, row.owner || '', 'Requirement revision', role);
+        row.approved_revision = key;
+      }
+      delete row.refinement_revision;
+
+      const settlement = await buildPendingRevisionSettlement(
+        env.DB, token, String(oldBody.requirement), key, actorId || 'local', rationale,
+        nextState as 'approved' | 'rejected', proposed
+      );
+      if (Number(settlement.preconditionValues[2]) !== expectedVersion) {
+        throw new HttpError(409, 'This revision changed. Reload before reviewing.');
+      }
+      const extraStatements: D1PreparedStatement[] = [
+        ...settlement.statements,
+        env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`)
+          .bind(token, actorId, `Requirement revision ${nextState}`, key, now),
+      ];
+      if (existing.actor && existing.actor !== actorId) {
+        extraStatements.push(env.DB.prepare(
+          `INSERT INTO notices(project,recipient,message,target,is_read,at) VALUES(?,?,?,?,0,?)`
+        ).bind(token, existing.actor, `Requirement revision "${oldBody.title || key}" marked ${nextState}.`, key, now));
+      }
+      await saveProject(env.DB, proj, `Requirement revision ${nextState}`, row.answer || '', proposed, undefined, {
+        preconditions: [{ sql: settlement.preconditionSql, values: settlement.preconditionValues }],
+        statements: extraStatements,
+      });
+      const updatedRevision = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
+      return c.json(unpackWorkItem(updatedRevision, user?.handle ?? null, false));
+    }
+
+    if (nextState === 'approved') {
       const proj = await loadProject(env.DB, token);
       const rowsById = new Map(((proj.rows ?? []) as Row[]).map((r) => [r.id, r]));
       if (await isItemStale(env.DB, token, { body: oldBody }, rowsById)) {
@@ -649,42 +713,57 @@ export function registerStudioRoutes(app: AppHono): void {
       }
     }
 
-    // Handle replaces
+    const statements: D1PreparedStatement[] = [];
+    const extraPreconditions: Array<{ sql: string; values: Array<string | number | null> }> = [];
+    // Handle replaces in the same transaction as the replacement approval.
     const replaces = String(body.replaces || '').trim();
     if (replaces) {
       if (replaces === key) throw new HttpError(422, 'A record cannot replace itself.');
       const repRow = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(replaces, token).first<any>();
       if (!repRow) throw new HttpError(404, 'Replaced record not found.');
       if (repRow.kind !== existing.kind) throw new HttpError(422, 'Replacement must have the same kind.');
-      if (repRow.status === 'approved' && nextState === 'approved') {
+      if (repRow.status !== 'approved' || nextState !== 'approved') {
+        throw new HttpError(409, 'Only an approved record can be superseded by an approved replacement.');
+      }
+      {
         const repBody = safeJson(repRow.body, {}) as Record<string, any>;
         repBody.superseded_by = key;
         const repNextVer = Number(repRow.version) + 1;
-        await env.DB.batch([
-          env.DB.prepare(`UPDATE work_items SET status='superseded', version=?, body=?, actor=?, at=? WHERE id=? AND project=?`)
-            .bind(repNextVer, JSON.stringify(repBody), actorId, now, replaces, token),
+        extraPreconditions.push({
+          sql: `SELECT 1 FROM work_items WHERE id=? AND project=? AND kind=? AND version=? AND status='approved'`,
+          values: [replaces, token, existing.kind, Number(repRow.version)],
+        });
+        statements.push(
+          env.DB.prepare(`UPDATE work_items SET status='superseded', version=?, body=?, actor=?, at=? WHERE id=? AND project=? AND version=? AND status='approved'`)
+            .bind(repNextVer, JSON.stringify(repBody), actorId, now, replaces, token, Number(repRow.version)),
           env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`)
             .bind(replaces, repNextVer, JSON.stringify(repBody), 'superseded', actorId, now),
-        ]);
+        );
       }
     }
 
     const updatedBody = { ...oldBody, review_rationale: rationale, reviewed_by: user?.handle ?? 'local', reviewed_at: now };
-    const updRes = await env.DB.prepare(
-      `UPDATE work_items SET status=?, body=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=?`
-    ).bind(nextState, JSON.stringify(updatedBody), actorId, now, key, token, expectedVersion).run();
-    const changes = (updRes.meta as { changes?: number } | undefined)?.changes;
-    if (!changes) throw new HttpError(409, 'Record changed. Reload before reviewing.');
-
-    await env.DB.batch([
+    statements.push(
+      env.DB.prepare(`UPDATE work_items SET status=?, body=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=? AND status=?`)
+        .bind(nextState, JSON.stringify(updatedBody), actorId, now, key, token, expectedVersion, oldStatus),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(updatedBody), nextState, actorId, now),
       env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `${existing.kind} ${nextState}`, key, now),
-    ]);
-
+    );
     if (existing.actor && existing.actor !== actorId) {
-      await env.DB.prepare(
+      statements.push(env.DB.prepare(
         `INSERT INTO notices(project,recipient,message,target,is_read,at) VALUES(?,?,?,?,0,?)`
-      ).bind(token, existing.actor, `${existing.kind} "${oldBody.title || key}" marked ${nextState}.`, key, now).run();
+      ).bind(token, existing.actor, `${existing.kind} "${oldBody.title || key}" marked ${nextState}.`, key, now));
+    }
+    const predicate = `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?` +
+      extraPreconditions.map((guard) => ` AND EXISTS (${guard.sql})`).join('');
+    const values: Array<string | number | null> = [key, token, expectedVersion, oldStatus, ...extraPreconditions.flatMap((guard) => guard.values)];
+    try {
+      await atomicMutation(env.DB, predicate, values, statements);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'MutationPreconditionError') {
+        throw new HttpError(409, 'Record changed. Reload before reviewing.');
+      }
+      throw error;
     }
 
     const updated = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
@@ -693,15 +772,23 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/items/:key/regenerate
   app.post('/api/v1/projects/:token/studio/items/:key/regenerate', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'artifact.edit');
     const env = c.env;
     const token = c.req.param('token');
     const key = c.req.param('key');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{ version: number; rationale: string }>();
+    const body = await jsonObject<{ version: number; rationale: string }>(c.req);
     if (!body.rationale?.trim()) throw new HttpError(422, 'Provide a regeneration rationale.');
 
     const existing = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=? AND kind='Artifact'`).bind(key, token).first<any>();
     if (!existing) throw new HttpError(404, 'Artifact not found.');
+    const expectedVersion = Number(body.version);
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion !== Number(existing.version)) {
+      throw new HttpError(409, 'Artifact changed. Reload before regenerating.');
+    }
+    if (!['draft', 'changes_requested', 'approved'].includes(existing.status)) {
+      throw new HttpError(409, 'Submit a new artifact revision after review has started.');
+    }
     const artifact = safeJson(existing.body, {}) as Record<string, any>;
     const proj = await loadProject(env.DB, token);
     const rowsById = new Map(((proj.rows ?? []) as Row[]).map((r) => [r.id, r]));
@@ -716,25 +803,31 @@ export function registerStudioRoutes(app: AppHono): void {
     regenerated.regeneration_rationale = body.rationale.trim();
     await groundDocument(env.DB, token, regenerated, reqIds, rowsById);
 
-    const expectedVersion = Number(body.version);
     const now = nowIso();
     const actorId = user?.id ?? null;
-    const res = await env.DB.prepare(
-      `UPDATE work_items SET body=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=?`
-    ).bind(JSON.stringify(regenerated), actorId, now, key, token, expectedVersion).run();
-    const changes = (res.meta as { changes?: number } | undefined)?.changes;
-    if (!changes) throw new HttpError(409, 'Artifact changed. Reload before regenerating.');
-
-    await env.DB.batch([
-      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(regenerated), existing.status, actorId, now),
-      env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Regenerated ${kind}`, key, now),
-    ]);
+    const nextStatus = existing.status === 'approved' ? 'draft' : existing.status;
+    try {
+      await atomicMutation(env.DB,
+        `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?`,
+        [key, token, expectedVersion, existing.status],
+        [
+          env.DB.prepare(`UPDATE work_items SET body=?, status=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=? AND status=?`)
+            .bind(JSON.stringify(regenerated), nextStatus, actorId, now, key, token, expectedVersion, existing.status),
+          env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(regenerated), nextStatus, actorId, now),
+          env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Regenerated ${kind}`, key, now),
+        ]
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === 'MutationPreconditionError') throw new HttpError(409, 'Artifact changed. Reload before regenerating.');
+      throw error;
+    }
     const updated = await env.DB.prepare(`SELECT * FROM work_items WHERE id=? AND project=?`).bind(key, token).first<any>();
     return c.json(unpackWorkItem(updated, user?.handle ?? null, false));
   });
 
   // POST /api/v1/projects/:token/studio/compare
   app.post('/api/v1/projects/:token/studio/compare', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
@@ -844,11 +937,16 @@ export function registerStudioRoutes(app: AppHono): void {
   // GET /api/v1/projects/:token/studio/drift/:source
   app.get('/api/v1/projects/:token/studio/drift/:source', async (c) => {
     const env = c.env;
+    const token = c.req.param('token');
     const source = c.req.param('source');
+    const owned = await env.DB.prepare(
+      `SELECT 1 FROM sources WHERE id=? AND project=?`
+    ).bind(source, token).first();
+    if (!owned) throw new HttpError(404, 'Source not found.');
     const versions = await env.DB.prepare(
       `SELECT v.id, v.version, (SELECT text FROM source_extractions WHERE version=v.id AND status IN ('ok','warning') ORDER BY created DESC, rowid DESC LIMIT 1) AS text
-       FROM source_versions v WHERE v.source=? ORDER BY v.version DESC LIMIT 2`
-    ).bind(source).all<any>();
+       FROM source_versions v WHERE v.source=? AND v.project=? ORDER BY v.version DESC LIMIT 2`
+    ).bind(source, token).all<any>();
     if ((versions.results?.length ?? 0) < 2) return c.json({});
     const old = versions.results![1];
     const newer = versions.results![0];
@@ -868,9 +966,10 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // Team routes
   app.post('/api/v1/projects/:token/studio/team/invite', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'membership.manage');
     const env = c.env;
     const token = c.req.param('token');
-    const body = await c.req.json<{ handle: string; role: string }>();
+    const body = await jsonObject<{ handle: string; role: string }>(c.req);
     const invited = await env.DB.prepare(`SELECT id FROM users WHERE handle=?`).bind((body.handle || '').toLowerCase()).first<{ id: string }>();
     if (!invited) throw new HttpError(404, 'User not found.');
     if (!['Editor', 'Reviewer', 'Viewer'].includes(body.role)) throw new HttpError(422, 'Choose Editor, Reviewer or Viewer.');
@@ -886,6 +985,7 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.delete('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'membership.manage');
     const env = c.env;
     const token = c.req.param('token');
     const targetUid = c.req.param('uid');
@@ -898,10 +998,11 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.put('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'membership.manage');
     const env = c.env;
     const token = c.req.param('token');
     const targetUid = c.req.param('uid');
-    const body = await c.req.json<{ role: string }>();
+    const body = await jsonObject<{ role: string }>(c.req);
     const role = (c.get('role' as never) as string) || '';
     if (role !== 'Owner') throw new HttpError(403, 'Only owners can change roles.');
     if (!['Editor', 'Reviewer', 'Viewer'].includes(body.role)) throw new HttpError(422, 'Choose Editor, Reviewer or Viewer.');
@@ -912,6 +1013,7 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.post('/api/v1/projects/:token/studio/notifications/:key/read', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.read');
     const env = c.env;
     const token = c.req.param('token');
     const key = c.req.param('key');
@@ -991,33 +1093,86 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.post('/api/v1/projects/:token/studio/citations', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'citation.create');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<Record<string, any>>();
+    const body = await jsonObject<Record<string, any>>(c.req);
+    const sourceId = typeof body.source === 'string' ? body.source : '';
+    const versionId = typeof body.version === 'string' ? body.version : '';
+    const extractionId = typeof body.extraction === 'string' ? body.extraction : '';
+    const segmentId = typeof body.segment === 'string' ? body.segment : null;
+    const requirementId = typeof body.requirement === 'string' ? body.requirement : '';
+    const quote = typeof body.quote === 'string' ? body.quote : '';
+    const start = body.start;
+    const end = body.end;
+    if (!sourceId || sourceId.length > 80 || !versionId || versionId.length > 80 ||
+        !extractionId || extractionId.length > 80 || (segmentId && segmentId.length > 80) ||
+        !requirementId || requirementId.length > 128 || !quote || quote.length > 10000 ||
+        !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end - start !== quote.length) {
+      throw new HttpError(422, 'Choose a verified source quote and a project requirement.');
+    }
+    const project = await loadProject(env.DB, token);
+    if (!((project.rows ?? []) as Row[]).some((row) => row.id === requirementId)) {
+      throw new HttpError(404, 'Requirement not found in this project.');
+    }
+    const evidenceRow = await env.DB.prepare(
+      `SELECT s.id AS source, s.label, v.id AS version, v.version AS version_number,
+         v.filename, e.id AS extraction, e.text, g.id AS segment, g.kind AS segment_kind,
+         g.start AS segment_start, g.end AS segment_end, g.locator
+       FROM sources s
+       JOIN source_versions v ON v.id=? AND v.source=s.id AND v.project=s.project
+       JOIN source_extractions e ON e.id=? AND e.version=v.id AND e.status IN ('ok','warning')
+       LEFT JOIN source_segments g ON g.id=? AND g.extraction=e.id
+       WHERE s.id=? AND s.project=? AND s.removed=0`
+    ).bind(versionId, extractionId, segmentId, sourceId, token).first<any>();
+    if (!evidenceRow) throw new HttpError(404, 'Verified source evidence is unavailable.');
+    if (segmentId && !evidenceRow.segment) throw new HttpError(404, 'The selected source segment is unavailable.');
+    if (end > evidenceRow.text.length || evidenceRow.text.slice(start, end) !== quote) {
+      throw new HttpError(422, 'The quoted text no longer matches the selected extraction.', 'quote_mismatch');
+    }
+    if (segmentId && (start < Number(evidenceRow.segment_start) || end > Number(evidenceRow.segment_end))) {
+      throw new HttpError(422, 'The quote falls outside the selected source segment.', 'segment_mismatch');
+    }
+    if (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 160)) {
+      throw new HttpError(422, 'Citation title must be 160 characters or fewer.');
+    }
     const key = uid();
     const now = nowIso();
     const actorId = user?.id ?? null;
     const evidenceEntry = {
-      source: body.source,
-      version: body.version,
-      extraction: body.extraction ?? body.extraction_id ?? null,
-      segment: body.segment ?? body.segment_id ?? null,
-      quote: body.quote,
-      start: body.start,
-      end: body.end,
-      locator: body.locator ?? {},
+      source: evidenceRow.source,
+      version: evidenceRow.version,
+      extraction: evidenceRow.extraction,
+      segment: evidenceRow.segment,
+      kind: evidenceRow.segment_kind,
+      quote,
+      start,
+      end,
+      locator: safeJson(evidenceRow.locator, {}),
+      label: evidenceRow.label,
+      filename: evidenceRow.filename,
+      version_number: evidenceRow.version_number,
     };
     const payload = {
-      title: body.title || `Citation: ${String(body.quote || '').slice(0, 60)}`,
-      requirement: body.requirement,
+      title: (body.title as string | undefined)?.trim() || `Citation: ${quote.slice(0, 60)}`,
+      requirement: requirementId,
       evidence: [evidenceEntry],
       ...evidenceEntry,
     };
-    await env.DB.batch([
-      env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Citation', 1, 'linked', JSON.stringify(payload), actorId, now),
-      env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'linked', actorId, now),
-    ]);
+    await atomicMutation(env.DB,
+      `SELECT 1 FROM sources s
+       JOIN source_versions v ON v.id=? AND v.source=s.id AND v.project=s.project
+       JOIN source_extractions e ON e.id=? AND e.version=v.id AND e.status IN ('ok','warning')
+       LEFT JOIN source_segments g ON g.id=? AND g.extraction=e.id
+       JOIN entities r ON r.project=s.project AND r.kind='rows' AND r.id=?
+       WHERE s.id=? AND s.project=? AND s.removed=0 AND (? IS NULL OR g.id=?)`,
+      [versionId, extractionId, segmentId, requirementId, sourceId, token, segmentId, segmentId],
+      [
+        env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Citation', 1, 'linked', JSON.stringify(payload), actorId, now),
+        env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'linked', actorId, now),
+      ]
+    );
     return c.json({ id: key, project: token, kind: 'Citation', version: 1, status: 'linked', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
   });
 
@@ -1043,7 +1198,8 @@ export function registerStudioRoutes(app: AppHono): void {
   });
 
   app.post('/api/v1/projects/:token/studio/refinements', async (c) => {
-    const body = await c.req.json<{ requirement: string; text?: string }>();
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.read');
+    const body = await jsonObject<{ requirement: string; text?: string }>(c.req);
     const item = await loadProject(c.env.DB, c.req.param('token'));
     const row = ((item.rows ?? []) as Row[]).find((r) => r.id === body.requirement);
     if (!row) throw new HttpError(404, 'Requirement not found.');
@@ -1052,13 +1208,14 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/requirements/:key/refinements/apply
   app.post('/api/v1/projects/:token/studio/requirements/:key/refinements/apply', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'requirement.submit');
     const env = c.env;
     const token = c.req.param('token');
     const key = c.req.param('key');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{ text?: string; proposed?: string; changes?: unknown[]; revision?: number }>();
+    const body = await jsonObject<{ text?: string; proposed?: string; changes?: unknown[]; revision?: number }>(c.req);
     const proposedText = String(body.text ?? body.proposed ?? '').trim();
-    if (!proposedText || proposedText.length > 64000) throw new HttpError(422, 'Provide refined wording.');
+    if (!proposedText || proposedText.length > 1000) throw new HttpError(422, 'Provide refined wording of up to 1,000 characters.');
 
     const item = await loadProject(env.DB, token);
     const row = ((item.rows ?? []) as Row[]).find((r) => r.id === key);
@@ -1069,30 +1226,81 @@ export function registerStudioRoutes(app: AppHono): void {
     const previous = row.answer || '';
     if (previous === proposedText) throw new HttpError(409, 'Wording is unchanged.');
 
+    // Keep the approved/current requirement untouched while its revision is
+    // pending. The proposed wording lives on the revision record until a
+    // reviewer approves it.
+    let previousState: Record<string, unknown> = {
+      answer: row.answer ?? '',
+      status: row.status ?? 'missing',
+      lifecycle: row.lifecycle ?? 'Unreviewed',
+      phase: row.phase ?? 'Unscheduled',
+      owner: row.owner ?? '',
+      origin: row.origin ?? '',
+      decisionOrigin: row.decisionOrigin ?? '',
+      intent: row.intent ?? '',
+    };
+
     const revId = uid();
     const now = nowIso();
     const actorId = user?.id ?? null;
+    const statements: D1PreparedStatement[] = [];
+    const preconditions: Array<{ sql: string; values: Array<string | number | null> }> = [];
+    const previousRevisionId = String(row.refinement_revision || '');
+    if (previousRevisionId) {
+      const previousRevision = await env.DB.prepare(
+        `SELECT version, status, body FROM work_items
+         WHERE id=? AND project=? AND kind='Requirement revision'`
+      ).bind(previousRevisionId, token).first<{ version: number; status: string; body: string }>();
+      if (!previousRevision || !['submitted', 'under_review'].includes(previousRevision.status)) {
+        throw new HttpError(409, 'The existing pending revision is unavailable. Reload before applying another refinement.');
+      }
+      const oldBody = safeJson(previousRevision.body, null) as Record<string, any> | null;
+      if (!oldBody || oldBody.requirement !== key || typeof oldBody.proposed !== 'string') {
+        throw new HttpError(409, 'The existing pending revision no longer matches this requirement.');
+      }
+      if (oldBody.previous_state && typeof oldBody.previous_state === 'object') {
+        previousState = oldBody.previous_state as Record<string, unknown>;
+      }
+      const nextVersion = Number(previousRevision.version) + 1;
+      const supersededBody = {
+        ...oldBody,
+        superseded_by: revId,
+        review_rationale: 'Superseded by a newer pending revision.',
+        reviewed_by: actorId,
+        reviewed_at: now,
+      };
+      preconditions.push({
+        sql: `SELECT 1 FROM work_items WHERE id=? AND project=? AND kind='Requirement revision'
+          AND version=? AND status=? AND json_extract(body,'$.requirement')=? AND json_extract(body,'$.proposed')=?`,
+        values: [previousRevisionId, token, Number(previousRevision.version), previousRevision.status, key, oldBody.proposed],
+      });
+      statements.push(
+        env.DB.prepare(`UPDATE work_items SET status='superseded', version=?, body=?, actor=?, at=?
+          WHERE id=? AND project=? AND kind='Requirement revision' AND version=? AND status=?`)
+          .bind(nextVersion, JSON.stringify(supersededBody), actorId, now, previousRevisionId, token, Number(previousRevision.version), previousRevision.status),
+        env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`)
+          .bind(previousRevisionId, nextVersion, JSON.stringify(supersededBody), 'superseded', actorId, now)
+      );
+    }
     const revBody = {
       title: `Refinement for ${row.title}`,
       requirement: key,
       previous,
+      previous_state: previousState,
       proposed: proposedText,
       changes: body.changes ?? [],
     };
 
-    row.answer = proposedText;
     row.refinement_revision = revId;
-    if (row.lifecycle === 'Confirmed') {
-      row.lifecycle = 'Unreviewed';
-      row.decisionOrigin = 'Edited after approval';
-    }
-    syncRowStatus(row);
 
-    await env.DB.batch([
+    statements.push(
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(revId, token, 'Requirement revision', 1, 'submitted', JSON.stringify(revBody), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(revId, 1, JSON.stringify(revBody), 'submitted', actorId, now),
-    ]);
-    await saveProject(env.DB, item, `Refinement applied to ${row.title}`, previous, proposedText);
+    );
+    await saveProject(env.DB, item, `Refinement applied to ${row.title}`, previous, proposedText, undefined, {
+      preconditions,
+      statements,
+    });
 
     return c.json({
       revision: revId,
@@ -1111,11 +1319,18 @@ export function registerStudioRoutes(app: AppHono): void {
   // GET /api/v1/projects/:token/studio/items/:key/diff/:before/:after
   app.get('/api/v1/projects/:token/studio/items/:key/diff/:before/:after', async (c) => {
     const env = c.env;
+    const token = c.req.param('token');
     const key = c.req.param('key');
     const before = c.req.param('before');
     const after = c.req.param('after');
-    const vBefore = await env.DB.prepare(`SELECT body FROM work_versions WHERE item=? AND version=?`).bind(key, Number(before)).first<{ body: string }>();
-    const vAfter = await env.DB.prepare(`SELECT body FROM work_versions WHERE item=? AND version=?`).bind(key, Number(after)).first<{ body: string }>();
+    const vBefore = await env.DB.prepare(
+      `SELECT v.body FROM work_versions v JOIN work_items i ON i.id=v.item
+       WHERE v.item=? AND v.version=? AND i.project=?`
+    ).bind(key, Number(before), token).first<{ body: string }>();
+    const vAfter = await env.DB.prepare(
+      `SELECT v.body FROM work_versions v JOIN work_items i ON i.id=v.item
+       WHERE v.item=? AND v.version=? AND i.project=?`
+    ).bind(key, Number(after), token).first<{ body: string }>();
     if (!vBefore || !vAfter) throw new HttpError(404, 'Version not found.');
     const bLines = JSON.stringify(safeJson(vBefore.body, {}), null, 2).split('\n');
     const aLines = JSON.stringify(safeJson(vAfter.body, {}), null, 2).split('\n');
@@ -1162,10 +1377,11 @@ export function registerStudioRoutes(app: AppHono): void {
 
   // POST /api/v1/projects/:token/studio/precedence
   app.post('/api/v1/projects/:token/studio/precedence', async (c) => {
+    requireCap((c.get('role' as never) as string) || 'Owner', 'project.update');
     const env = c.env;
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
-    const body = await c.req.json<{ sources?: string[]; order?: string[]; note?: string }>();
+    const body = await jsonObject<{ sources?: string[]; order?: string[]; note?: string }>(c.req);
     const order = body.sources ?? body.order ?? [];
     if (!Array.isArray(order) || order.length === 0) throw new HttpError(422, 'Select at least one source.');
 

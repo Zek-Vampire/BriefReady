@@ -1,7 +1,7 @@
 // Legacy workspace projection, decision approval, and /work/{action} commands.
 // Mirrors Siddharth/api.py (workspace, approve) and Siddharth/review.py (command, history, version).
 
-import { D1Database } from '@cloudflare/workers-types';
+import { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { Env, Entry, PHASES, Ref, Row, STATES } from './types';
 import {
   HttpError, GroqProviderError,
@@ -199,30 +199,64 @@ function recordEntry(kind: string, title: string, extra: Record<string, unknown>
   } as Entry;
 }
 
-export async function settlePendingRevision(
+export interface PendingRevisionSettlement {
+  preconditionSql: string;
+  preconditionValues: Array<string | number>;
+  statements: D1PreparedStatement[];
+}
+
+export async function buildPendingRevisionSettlement(
   db: D1Database,
   token: string,
+  requirementId: string,
   revisionId: string,
   actorId: string,
-  rationale: string
-): Promise<void> {
-  if (!revisionId) return;
+  rationale: string,
+  outcome: 'approved' | 'rejected',
+  approvedText = ''
+): Promise<PendingRevisionSettlement> {
+  if (!revisionId) throw new HttpError(409, 'The pending requirement revision is unavailable.');
   const row = await db.prepare(
     `SELECT id, version, status, body FROM work_items WHERE id = ? AND project = ? AND kind = 'Requirement revision'`
   ).bind(revisionId, token).first<{ id: string; version: number; status: string; body: string }>();
-  if (!row || row.status === 'approved') return;
+  if (!row || !['submitted', 'under_review'].includes(row.status)) {
+    throw new HttpError(409, 'This requirement revision is no longer pending review.');
+  }
   const stamp = nowIso();
   const nextVer = Number(row.version) + 1;
-  const body = safeJson(row.body, {}) as Record<string, unknown>;
-  body.rationale = rationale;
-  await db.batch([
-    db.prepare(
-      `UPDATE work_items SET status = 'approved', version = ?, body = ?, actor = ?, at = ? WHERE id = ? AND project = ?`
-    ).bind(nextVer, JSON.stringify(body), actorId, stamp, revisionId, token),
-    db.prepare(
-      `INSERT INTO work_versions VALUES(?,?,?,?,?,?)`
-    ).bind(revisionId, nextVer, JSON.stringify(body), 'approved', actorId, stamp),
-  ]);
+  const body = safeJson(row.body, null) as Record<string, unknown> | null;
+  if (!body || body.requirement !== requirementId) {
+    throw new HttpError(409, 'This revision does not belong to the selected requirement.');
+  }
+  const proposed = typeof body.proposed === 'string' ? body.proposed.trim() : '';
+  if (!proposed || (outcome === 'approved' && proposed !== approvedText.trim())) {
+    throw new HttpError(409, 'The pending revision wording no longer matches the requirement.');
+  }
+  if (outcome === 'approved' && unresolvedPlaceholders(proposed).length > 0) {
+    throw new HttpError(422, 'Replace unresolved placeholders before approving this revision.');
+  }
+  const updatedBody = {
+    ...body,
+    review_rationale: rationale,
+    reviewed_by: actorId,
+    reviewed_at: stamp,
+  };
+  const predicateSql = `SELECT 1 FROM work_items
+    WHERE id=? AND project=? AND kind='Requirement revision' AND version=? AND status=?
+      AND json_extract(body,'$.requirement')=? AND json_extract(body,'$.proposed')=?`;
+  const predicateValues = [revisionId, token, Number(row.version), row.status, requirementId, body.proposed as string];
+  return {
+    preconditionSql: predicateSql,
+    preconditionValues: predicateValues,
+    statements: [
+      db.prepare(
+        `UPDATE work_items SET status=?, version=?, body=?, actor=?, at=?
+         WHERE id=? AND project=? AND kind='Requirement revision' AND version=? AND status=?`
+      ).bind(outcome, nextVer, JSON.stringify(updatedBody), actorId, stamp, revisionId, token, Number(row.version), row.status),
+      db.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`)
+        .bind(revisionId, nextVer, JSON.stringify(updatedBody), outcome, actorId, stamp),
+    ],
+  };
 }
 
 export async function workCommand(
@@ -234,8 +268,10 @@ export async function workCommand(
   role: string,
   userId: string
 ): Promise<Record<string, unknown>> {
-  if (role === 'Reviewer' && action !== 'review') {
-    throw new HttpError(403, 'Reviewers may review submitted records, not edit them.');
+  if (action === 'review') {
+    requireCap(role, body.key ? 'register.review' : 'project.update');
+  } else if (action !== 'requirement') {
+    requireCap(role, 'project.update');
   }
 
   const item = await loadProject(db, token);
@@ -479,6 +515,7 @@ export async function workCommand(
       }
       if ('state' in f) {
         must(REVIEW_STATES.has(f.state), 'Choose a review state.');
+        if (f.state === 'Confirmed') requireCap(role, 'register.review');
       }
 
       if (r.kind === 'Response' && f.state === 'Confirmed') {
