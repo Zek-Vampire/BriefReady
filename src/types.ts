@@ -75,7 +75,12 @@ export interface Project {
   draft: string | null;
   transcript: {
     user: string;
-    assistant: { reply: string; recommendations: Proposal[] };
+    assistant: {
+      reply: string;
+      recommendations: Proposal[];
+      exploratory_categories?: string[];
+      exploratory_stage?: string;
+    };
   }[];
 }
 

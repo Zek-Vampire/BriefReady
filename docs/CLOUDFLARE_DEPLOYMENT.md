@@ -1,6 +1,6 @@
 # BriefReady — Cloudflare Deployment
 
-**Date:** 2026-12-09
+**Date:** 2026-12-12
 **Target:** Cloudflare Workers Free tier
 **Database:** D1 (`briefready-db`, `812518f0-7ab5-44d6-9dd2-a8339d93e28a`, binding `DB`)
 **Frontend:** Already deployed to Cloudflare Workers (served via Workers Static Assets from `Godson/dist`)
@@ -17,7 +17,7 @@ Cloudflare Workers (Free)
     ├── GROQ_API_KEY             (server-side only, optional)
     ├── GROQ_MODEL               (optional, default openai/gpt-oss-20b)
     ├── BRIEFREADY_MODE          (team | personal, default team)
-    └── BRIEFREADY_HTTPS         (1 = Secure cookie flag)
+    └── BRIEFREADY_HTTPS         (legacy API HSTS toggle; cookie security follows request scheme)
 ```
 
 ## Files Created/Modified
@@ -100,7 +100,7 @@ The Python application is preserved locally at `Siddharth/` for local developmen
 | `GROQ_API_KEY` | No | unset | Groq API key for semantic analysis (server-side only) |
 | `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Groq model override |
 | `BRIEFREADY_MODE` | No | `team` | `team` or `personal` |
-| `BRIEFREADY_HTTPS` | No | unset | Set to `1` to mark session cookies `Secure` |
+| `BRIEFREADY_HTTPS` | No | unset | Legacy toggle for API HSTS; session cookies receive `Secure` on HTTPS requests automatically |
 
 ## Local Development
 

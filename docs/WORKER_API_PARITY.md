@@ -1,6 +1,6 @@
 # BriefReady Cloudflare API parity matrix
 
-This matrix was generated from FastAPI route declarations and `src/index.ts` route registrations on 2026-12-09. “Present” means the Worker has a matching method and route pattern; it does **not** mean behavioral parity. Contract authority for each row is the original Python handler and its Pydantic request model, where present. The local Worker smoke suite covers authentication, project isolation, revision conflicts, invitation codes, analysis persistence, text extraction, and browser-extraction provenance; most other route families still lack regression coverage. See the implementation caveats below before treating every route as feature complete.
+This matrix was generated from FastAPI route declarations and `src/index.ts` route registrations on 2026-12-12. “Present” means the Worker has a matching method and route pattern; it does **not** mean behavioral parity. Contract authority for each row is the original Python handler and its Pydantic request model, where present. The local Worker smoke suite covers authentication, project isolation, revision conflicts, invitation codes, analysis persistence, text extraction, and browser-extraction provenance; most other route families still lack regression coverage. See the implementation caveats below before treating every route as feature complete.
 
 | Method | API path | Request contract (Python handler signature) | Response contract authority | Auth / authorization | Worker route | Regression test |
 |---|---|---|---|---|---|---|

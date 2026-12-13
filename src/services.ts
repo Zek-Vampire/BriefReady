@@ -193,21 +193,22 @@ export async function saveProject(
   const token = item.token;
   const rev = item.revision;
 
+  // Keep the project revision, entity collections and audit entry in one D1
+  // transaction. The `changes()` guard lets a stale revision fail closed: if
+  // the compare-and-swap update affects no project row, every following write
+  // becomes a no-op and the batch can be rejected without partial persistence.
+  const stmts: D1PreparedStatement[] = [];
   if (rev === 0) {
-    await db.prepare(
+    stmts.push(db.prepare(
       `INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)`
     ).bind(
       token, item.name, item.project_type, item.source, item.use_groq ? 1 : 0,
       item.draft, 1, stamp
-    ).run();
+    ));
   } else {
-    const result = await db.prepare(
+    stmts.push(db.prepare(
       `UPDATE projects SET draft = ?, revision = revision + 1, updated = ? WHERE token = ? AND revision = ?`
-    ).bind(item.draft, stamp, token, rev).run();
-    const changes = (result.meta as { changes?: number } | undefined)?.changes;
-    if (!changes) {
-      throw new HttpError(409, 'This project changed. Reload it before saving your edits.');
-    }
+    ).bind(item.draft, stamp, token, rev));
   }
 
   for (const kind of ['rows', 'records', 'transcript'] as const) {
@@ -217,7 +218,6 @@ export async function saveProject(
     ).bind(token, kind).all<{ id: string; body: string }>();
     for (const r of allRows(existing)) current[r.id] = r.body;
 
-    const stmts: D1PreparedStatement[] = [];
     const entities = (item as any)[kind] as Array<{ id?: string } & Record<string, unknown>>;
     for (let idx = 0; idx < entities.length; idx++) {
       const entity = entities[idx];
@@ -225,7 +225,9 @@ export async function saveProject(
       const encoded = JSON.stringify(entity);
       if (current[key] !== encoded) {
         stmts.push(db.prepare(
-          `INSERT INTO entities VALUES(?,?,?,?) ON CONFLICT(project,kind,id) DO UPDATE SET body = excluded.body`
+          `INSERT INTO entities(project,kind,id,body)
+           SELECT ?,?,?,? WHERE changes() > 0
+           ON CONFLICT(project,kind,id) DO UPDATE SET body = excluded.body`
         ).bind(token, kind, key, encoded));
       }
       // Every entity present in the new collection is retained, whether it
@@ -235,27 +237,27 @@ export async function saveProject(
     }
     for (const key of Object.keys(current)) {
       stmts.push(db.prepare(
-        `DELETE FROM entities WHERE project = ? AND kind = ? AND id = ?`
+        `DELETE FROM entities WHERE project = ? AND kind = ? AND id = ? AND changes() > 0`
       ).bind(token, kind, key));
     }
-
-    if (stmts.length > 0) {
-      await db.batch(stmts);
-    }
   }
 
-  const tailStmts: D1PreparedStatement[] = [
-    db.prepare(
-      `INSERT INTO events(project, label, at, before, after) VALUES(?,?,?,?,?)`
-    ).bind(token, label, stamp, before, after),
-  ];
+  stmts.push(db.prepare(
+    `INSERT INTO events(project, label, at, before, after)
+     SELECT ?,?,?,?,? WHERE changes() > 0`
+  ).bind(token, label, stamp, before, after));
   if (snapshot) {
-    tailStmts.push(
-      db.prepare(`INSERT INTO snapshots(project, label, at, body) VALUES(?,?,?,?)`)
-        .bind(token, snapshot[0], stamp, snapshot[1])
-    );
+    stmts.push(db.prepare(
+      `INSERT INTO snapshots(project, label, at, body)
+       SELECT ?,?,?,? WHERE changes() > 0`
+    ).bind(token, snapshot[0], stamp, snapshot[1]));
   }
-  await db.batch(tailStmts);
+
+  const results = await db.batch(stmts);
+  const changes = (results[0]?.meta as { changes?: number } | undefined)?.changes;
+  if (changes !== 1) {
+    throw new HttpError(409, 'This project changed. Reload it before saving your edits.');
+  }
 
   item.revision = rev + 1;
   item.updated = stamp;

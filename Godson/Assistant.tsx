@@ -21,6 +21,15 @@ interface Props {
   approve: (r: Recommendation) => void;
   reject: (r: Recommendation) => void;
 }
+
+function renderAssistantReply(reply: string) {
+  return reply.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
+    part.startsWith("**") && part.endsWith("**")
+      ? <strong key={index}>{part.slice(2, -2)}</strong>
+      : part,
+  );
+}
+
 export function Assistant({
   project,
   turns,
@@ -66,7 +75,7 @@ export function Assistant({
               <b>
                 <MessageSquare size={15} /> BriefReady assistant
               </b>
-              <p>{turn.reply}</p>
+              <p>{renderAssistantReply(turn.reply)}</p>
               {turn.recommendations.map((rec, j) => {
                 // Recommendations are stored with the turn. Approving a parent
                 // decision can make child decisions inactive, but those rows
