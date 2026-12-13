@@ -1,0 +1,1 @@
+ALTER TABLE workspace_backup_runs ADD COLUMN page_no INTEGER NOT NULL DEFAULT 0;

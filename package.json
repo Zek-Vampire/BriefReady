@@ -7,13 +7,19 @@
     "build": "tsc --noEmit",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy --dry-run",
-    "test:worker": "node --test --test-concurrency=1 tests/worker-smoke.test.mjs tests/mutations.test.mjs tests/intelligence-core.test.mjs"
+    "test:worker": "node --test --test-concurrency=1 tests/worker-smoke.test.mjs tests/mutations.test.mjs tests/intelligence-core.test.mjs",
+    "test:phase7:browser": "node tests/phase7-browser.mjs",
+    "test:phase7:restore": "python3 -B -m unittest discover -s tests -p 'test_restore*.py'",
+    "test:phase7:semantic": "node --test tests/semantic-lifecycle.test.mjs",
+    "test:phase7:upgrade": "node --test tests/migration-upgrade-smoke.test.mjs"
   },
   "dependencies": {
     "hono": "^4.6.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250109.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261207.1",
     "typescript": "^5.7.0",
     "wrangler": "^4.0.0"
   }

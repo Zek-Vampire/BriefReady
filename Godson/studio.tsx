@@ -340,7 +340,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
           {!projectView ? (
             <>
               {page === "library" ? (
-                <ProjectLibrary projects={projects} signedIn={!!user} samples={examples}
+                <ProjectLibrary projects={projects} signedIn={!!user} userId={user?.id??null} samples={examples}
                   open={id=>go("analysis",id)} join={id=>go("workbench",id)}
                   start={(sample,organization)=>{if(sample)setSource(sample);setCreateInOrganization(organization||"");go("new")}}/>
               ) : (

@@ -14,9 +14,10 @@ import {
   TRANSITIONS, ACTION_STATUS, NOTE_REQUIRED,
   MAX_UPLOAD_BYTES, PROJECT_QUOTA_BYTES, ENGINE_VERSION,
 } from './types';
-import { putDocument, getDocument, documentSize, StorageError } from './storage';
+import { getDocument, documentSize, StorageError } from './storage';
 import { atomicMutation, MutationPreconditionError } from './mutations';
 import { resolveDocumentEvidence } from './evidence';
+import { auditStatement } from './audit';
 
 // ============================================================================
 // Auth helpers
@@ -107,13 +108,14 @@ export class GroqProviderError extends Error {
 
 export async function loadProject(db: D1Database, token: string): Promise<Project & Record<string, any>> {
   const result = await db.prepare('SELECT * FROM projects WHERE token = ?').bind(token).all<{
-    token: string; name: string; type: string; source: string; ai: number; draft: string; revision: number; updated: string;
+    token: string; name: string; type: string; source: string; ai: number; draft: string; revision: number; updated: string; organization_id: string | null;
   }>();
   const p = firstRow(result);
   if (!p) throw new HttpError(404, 'Project not found. Open it from your library.');
 
   const item: any = {
     token: p.token,
+    organization_id: p.organization_id ?? null,
     name: p.name,
     project_type: p.type,
     source: p.source,
@@ -224,9 +226,8 @@ export async function saveProject(
     `INSERT INTO events(project, label, at, before, after)
      VALUES(?,?,?,?,?)`
   ).bind(token, label, stamp, before, after));
-  stmts.push(db.prepare(`INSERT INTO audit_events(id,organization_id,project,actor,action,resource_type,resource_id,outcome,request_id,detail,at)
-    VALUES(?,?,?,?,?,'project',?,'success',?,?,?)`).bind(uid(),item.organization_id ?? null,token,options?.actor ?? null,
-      rev===0?'project.created':'project.updated',token,uid(),JSON.stringify({revision:rev+1}),stamp));
+  stmts.push(auditStatement(db,{organizationId:String(item.organization_id??''),projectId:token,actorId:options?.actor??null},
+    rev===0?'project.created':'project.updated',{type:'project',id:token},{revision:rev+1},uid(),stamp));
   if (snapshot) {
     stmts.push(db.prepare(
       `INSERT INTO snapshots(project, label, at, body)

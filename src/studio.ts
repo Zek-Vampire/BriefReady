@@ -2,7 +2,7 @@
 // Mirrors Siddharth/app/routers/workbench.py.
 
 import { AppHono, Entry, Row } from './types';
-import { D1PreparedStatement } from '@cloudflare/workers-types';
+import { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import {
   HttpError, loadProject, saveProject, roleOf, requireCap,
   artifactGenerate, assessCompleteness, assessReadiness,
@@ -11,10 +11,18 @@ import {
 } from './services';
 import { prepareRequirementApproval, buildPendingRevisionSettlement } from './work';
 import { buildOpenApiSpec, renderCsv, renderDocx, renderPdf } from './export';
-import { atomicMutation } from './mutations';
+import { atomicMutation, MutationPreconditionError } from './mutations';
 import { authorizationGuard } from './mutation-auth';
+import { auditStatement } from './audit';
 import { sha256Hex, randomToken, uid, nowUnix, nowIso } from './crypto';
 import { safeJson, jsonObject } from './util';
+
+async function workAudit(db:D1Database, projectId:string, actorId:string|null, id:string, version:number) {
+  const organizationId=await db.prepare('SELECT organization_id FROM projects WHERE token=?').bind(projectId).first<string>('organization_id');
+  if(!organizationId) throw new HttpError(404,'Project unavailable.');
+  return auditStatement(db,{organizationId,projectId,actorId},version===1?'work.created':'work.updated',
+    {type:'work_item',id},{version});
+}
 
 const NOTE_KINDS = new Set([
   'Objective', 'Stakeholder', 'Meeting', 'Decision', 'Risk',
@@ -335,11 +343,13 @@ export function registerStudioRoutes(app: AppHono): void {
     const key = uid();
     const now = nowIso();
     const actorId = user?.id ?? null;
-    await env.DB.batch([
+    const createGuard=authorizationGuard(token,c.get('mutationActor' as never) as any,'project.update');
+    await atomicMutation(env.DB,createGuard.sql,createGuard.values,[
+      await workAudit(env.DB,token,actorId,key,1),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, kind, 1, 'draft', JSON.stringify(payload), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'draft', actorId, now),
       env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Created ${kind}: ${title}`, key, now),
-    ]);
+    ],[{sql:'SELECT 1 FROM projects WHERE token=? AND revision=?',values:[token,proj.revision]}]);
     return c.json({ id: key, project: token, kind, version: 1, status: 'draft', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
   });
 
@@ -367,11 +377,13 @@ export function registerStudioRoutes(app: AppHono): void {
     const now = nowIso();
     const actorId = user?.id ?? null;
     const payload = { title, detail, target, parent, author: user?.handle ?? 'local' };
-    await env.DB.batch([
+    const createGuard=authorizationGuard(token,c.get('mutationActor' as never) as any,'comment.create');
+    await atomicMutation(env.DB,createGuard.sql,createGuard.values,[
+      await workAudit(env.DB,token,actorId,key,1),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Comment', 1, 'posted', JSON.stringify(payload), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'posted', actorId, now),
       env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Commented: ${title}`, key, now),
-    ]);
+    ],parent?[{sql:"SELECT 1 FROM work_items WHERE id=? AND project=? AND kind='Comment' AND status<>'resolved'",values:[parent,token]}]:[]);
     return c.json({ id: key, project: token, kind: 'Comment', version: 1, status: 'posted', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
   });
 
@@ -404,7 +416,9 @@ export function registerStudioRoutes(app: AppHono): void {
       approvals: body.approvals ?? '',
       impact,
     };
-    await env.DB.batch([
+    const createGuard=authorizationGuard(token,c.get('mutationActor' as never) as any,'requirement.submit');
+    await atomicMutation(env.DB,createGuard.sql,createGuard.values,[
+      await workAudit(env.DB,token,actorId,key,1),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Change request', 1, 'submitted', JSON.stringify(payload), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'submitted', actorId, now),
       env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Submitted change request: ${title}`, key, now),
@@ -463,11 +477,13 @@ export function registerStudioRoutes(app: AppHono): void {
     const key = uid();
     const now = nowIso();
     const actorId = user?.id ?? null;
-    await env.DB.batch([
+    const createGuard=authorizationGuard(token,c.get('mutationActor' as never) as any,'project.update');
+    await atomicMutation(env.DB,createGuard.sql,createGuard.values,[
+      await workAudit(env.DB,token,actorId,key,1),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Estimate', 1, 'draft', JSON.stringify(payload), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'draft', actorId, now),
       env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Created Estimate: ${body.title}`, key, now),
-    ]);
+    ],[{sql:'SELECT 1 FROM projects WHERE token=? AND revision=?',values:[token,proj.revision]}]);
     return c.json({ id: key, project: token, kind: 'Estimate', version: 1, status: 'draft', body: payload, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
   });
 
@@ -516,11 +532,13 @@ export function registerStudioRoutes(app: AppHono): void {
     const key = uid();
     const now = nowIso();
     const actorId = user?.id ?? null;
-    await env.DB.batch([
+    const createGuard=authorizationGuard(token,c.get('mutationActor' as never) as any,'project.update');
+    await atomicMutation(env.DB,createGuard.sql,createGuard.values,[
+      await workAudit(env.DB,token,actorId,key,1),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Scenario', 1, 'draft', JSON.stringify(result), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(result), 'draft', actorId, now),
       env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Created Scenario: ${body.title}`, key, now),
-    ]);
+    ],[{sql:'SELECT 1 FROM projects WHERE token=? AND revision=?',values:[token,item.revision]}]);
     return c.json({ id: key, project: token, kind: 'Scenario', version: 1, status: 'draft', body: result, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
   });
 
@@ -586,11 +604,13 @@ export function registerStudioRoutes(app: AppHono): void {
     const key = uid();
     const now = nowIso();
     const actorId = user?.id ?? null;
-    await env.DB.batch([
+    const createGuard=authorizationGuard(token,c.get('mutationActor' as never) as any,'artifact.create');
+    await atomicMutation(env.DB,createGuard.sql,createGuard.values,[
+      auditStatement(env.DB,{organizationId:item.organization_id!,projectId:token,actorId},'artifact.created',{type:'artifact',id:key},{kind:body.kind,version:1}),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Artifact', 1, 'draft', JSON.stringify(generated), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(generated), 'draft', actorId, now),
       env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(token, actorId, `Generated ${body.kind}: ${body.title}`, key, now),
-    ]);
+    ],[{sql:'SELECT 1 FROM projects WHERE token=? AND revision=?',values:[token,item.revision]}]);
     return c.json({ id: key, project: token, kind: 'Artifact', version: 1, status: 'draft', body: generated, actor: actorId, author: user?.handle ?? null, at: now, stale: false });
   });
 
@@ -635,6 +655,7 @@ export function registerStudioRoutes(app: AppHono): void {
         `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=? AND EXISTS (${mutationAuth.sql})`,
         [key, token, expectedVersion, existing.status, ...mutationAuth.values],
         [
+          ...(existing.kind==='Artifact'?[auditStatement(env.DB,{organizationId:await env.DB.prepare('SELECT organization_id FROM projects WHERE token=?').bind(token).first<string>('organization_id')??'',projectId:token,actorId},'artifact.updated',{type:'artifact',id:key},{version:expectedVersion+1})]:[await workAudit(env.DB,token,actorId,key,expectedVersion+1)]),
           env.DB.prepare(`UPDATE work_items SET body=?, status=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=? AND status=?`)
             .bind(JSON.stringify(nextBody), nextStatus, actorId, now, key, token, expectedVersion, existing.status),
           env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(nextBody), nextStatus, actorId, now),
@@ -746,6 +767,7 @@ export function registerStudioRoutes(app: AppHono): void {
         ).bind(token, existing.actor, `Requirement revision "${oldBody.title || key}" marked ${nextState}.`, key, now));
       }
       await saveProject(env.DB, proj, `Requirement revision ${nextState}`, row.answer || '', proposed, undefined, {
+        actor: c.get('mutationActor').userId,
         preconditions: [
           authorizationGuard(token, c.get('mutationActor' as never) as any, nextState === 'approved' ? 'requirement.approve' : 'requirement.reject'),
           { sql: settlement.preconditionSql, values: settlement.preconditionValues },
@@ -857,6 +879,8 @@ export function registerStudioRoutes(app: AppHono): void {
         `INSERT INTO notices(project,recipient,message,target,is_read,at) VALUES(?,?,?,?,0,?)`
       ).bind(token, existing.actor, `${existing.kind} "${oldBody.title || key}" marked ${nextState}.`, key, now));
     }
+    if(existing.kind==='Artifact')statements.push(auditStatement(env.DB,{organizationId:await env.DB.prepare('SELECT organization_id FROM projects WHERE token=?').bind(token).first<string>('organization_id')??'',projectId:token,actorId},nextState==='approved'?'artifact.approved':'artifact.updated',{type:'artifact',id:key},{version:expectedVersion+1}));
+    else statements.push(await workAudit(env.DB,token,actorId,key,expectedVersion+1));
     const predicate = `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=?`;
     const values: Array<string | number | null> = [key, token, expectedVersion, oldStatus];
     try {
@@ -914,6 +938,7 @@ export function registerStudioRoutes(app: AppHono): void {
         `SELECT 1 FROM work_items WHERE id=? AND project=? AND version=? AND status=? AND EXISTS (${mutationAuth.sql})`,
         [key, token, expectedVersion, existing.status, ...mutationAuth.values],
         [
+          ...(existing.kind==='Artifact'?[auditStatement(env.DB,{organizationId:await env.DB.prepare('SELECT organization_id FROM projects WHERE token=?').bind(token).first<string>('organization_id')??'',projectId:token,actorId},'artifact.updated',{type:'artifact',id:key},{version:expectedVersion+1})]:[await workAudit(env.DB,token,actorId,key,expectedVersion+1)]),
           env.DB.prepare(`UPDATE work_items SET body=?, status=?, actor=?, at=?, version=version+1 WHERE id=? AND project=? AND version=? AND status=?`)
             .bind(JSON.stringify(regenerated), nextStatus, actorId, now, key, token, expectedVersion, existing.status),
           env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, expectedVersion + 1, JSON.stringify(regenerated), nextStatus, actorId, now),
@@ -935,6 +960,9 @@ export function registerStudioRoutes(app: AppHono): void {
     const token = c.req.param('token');
     const user = c.get('user' as never) as { id: string; handle: string } | null;
 
+    const basis=await env.DB.prepare('SELECT organization_id,evidence_generation,revision FROM projects WHERE token=?')
+      .bind(token).first<{organization_id:string;evidence_generation:number;revision:number}>();
+    if(!basis)throw new HttpError(404,'Project unavailable.');
     const segs = await env.DB.prepare(
       `SELECT s.id AS source, v.id AS version, g.id AS segment, g.text, g.start, g.locator
        FROM sources s
@@ -1033,7 +1061,15 @@ export function registerStudioRoutes(app: AppHono): void {
       if (capped) break;
     }
 
-    if (stmts.length > 0) await env.DB.batch(stmts);
+    if (stmts.length > 0) {
+      const guard=authorizationGuard(token,c.get('mutationActor' as never) as any,'project.update');
+      stmts.push(auditStatement(env.DB,{organizationId:basis.organization_id,projectId:token,actorId},
+        'work.compared',{type:'project',id:token},{count:created}));
+      await atomicMutation(env.DB,guard.sql,guard.values,stmts,[{
+        sql:'SELECT 1 FROM projects WHERE token=? AND evidence_generation=? AND revision=?',
+        values:[token,basis.evidence_generation,basis.revision],
+      }]);
+    }
     return c.json({ created, capped, checked });
   });
 
@@ -1073,45 +1109,56 @@ export function registerStudioRoutes(app: AppHono): void {
     const env = c.env;
     const token = c.req.param('token');
     const body = await jsonObject<{ handle: string; role: string }>(c.req);
-    const invited = await env.DB.prepare(`SELECT id FROM users WHERE handle=?`).bind((body.handle || '').toLowerCase()).first<{ id: string }>();
-    if (!invited) throw new HttpError(404, 'User not found.');
-    if (!['Editor', 'Reviewer', 'Viewer'].includes(body.role)) throw new HttpError(422, 'Choose Editor, Reviewer or Viewer.');
+    const handle=String(body.handle||'').trim().toLowerCase();
+    if(!/^[a-z0-9_.-]{3,48}$/.test(handle)||!['Editor','Reviewer','Viewer'].includes(body.role))throw new HttpError(422,'Provide a valid handle and project role.');
+    const invited = await env.DB.prepare(`SELECT id FROM users WHERE handle=?`).bind(handle).first<{ id: string }>();
+    if (!invited) throw new HttpError(404, 'Invitation unavailable.');
     if (await roleOf(env.DB, token, invited.id)) throw new HttpError(409, 'User is already a member.');
-    const raw = randomToken(30);
-    const digest = await sha256Hex(raw);
-    const expires = nowUnix() + 86400;
-    await env.DB.batch([
-      env.DB.prepare(`DELETE FROM invitations WHERE project=? AND invited=?`).bind(token, invited.id),
-      env.DB.prepare(`INSERT INTO invitations VALUES(?,?,?,?,?)`).bind(digest, token, invited.id, body.role, expires),
-    ]);
+    const actor=c.get('user' as never) as {id:string}|null;
+    const mutationActor=c.get('mutationActor' as never) as any;
+    const project=await env.DB.prepare(`SELECT p.organization_id FROM projects p JOIN organizations o ON o.id=p.organization_id WHERE p.token=? AND o.archived_at IS NULL AND o.kind<>'quarantine'`).bind(token).first<any>();
+    if(!project)throw new HttpError(404,'Project unavailable.');
+    const raw = randomToken(30); const digest = await sha256Hex(raw); const expires = nowUnix() + 86400; const at=nowIso();
+    try{
+      await atomicMutation(env.DB,`SELECT 1 FROM projects p JOIN organizations o ON o.id=p.organization_id WHERE p.token=? AND o.archived_at IS NULL AND o.kind<>'quarantine'`,[token],[
+        env.DB.prepare(`DELETE FROM invitations WHERE project=? AND invited=?`).bind(token, invited.id),
+        env.DB.prepare(`INSERT INTO invitations(digest,project,invited,role,expires,created_by) VALUES(?,?,?,?,?,?)`).bind(digest,token,invited.id,body.role,expires,actor?.id??null),
+        auditStatement(env.DB,{organizationId:project.organization_id,projectId:token,actorId:actor?.id??null},'project.invitation_created',{type:'invitation',id:invited.id},{role:body.role},uid(),at),
+      ],[authorizationGuard(token,mutationActor,'membership.manage')]);
+    }catch(error){if(error instanceof MutationPreconditionError)return c.json({detail:'Project access changed. Reload and try again.'},409);throw error;}
     return c.json({ invitation: raw, expires_in_hours: 24 });
   });
 
   app.delete('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
     requireCap((c.get('role' as never) as string) ?? '', 'membership.manage');
-    const env = c.env;
-    const token = c.req.param('token');
-    const targetUid = c.req.param('uid');
-    const role = (c.get('role' as never) as string) || '';
-    if (role !== 'Owner') throw new HttpError(403, 'Only owners can remove members.');
+    const env = c.env; const token = c.req.param('token'); const targetUid = c.req.param('uid');
+    const role=(c.get('role' as never) as string)??''; if(role!=='Owner')throw new HttpError(403,'Only owners can remove project members.');
     const targetRole = await roleOf(env.DB, token, targetUid);
     if (!targetRole || targetRole === 'Owner') throw new HttpError(409, 'Cannot remove the project owner or missing member.');
-    await env.DB.prepare(`DELETE FROM members WHERE project=? AND user_id=?`).bind(token, targetUid).run();
+    const actor=c.get('user' as never) as {id:string}|null; const context=c.get('mutationActor' as never) as any;
+    try{await atomicMutation(env.DB,`SELECT 1 FROM members WHERE project=? AND user_id=? AND role=?`,[token,targetUid,targetRole],[
+      env.DB.prepare(`DELETE FROM invitations WHERE project=? AND (invited=? OR created_by=?)`).bind(token,targetUid,targetUid),
+      env.DB.prepare(`DELETE FROM members WHERE project=? AND user_id=? AND role=?`).bind(token,targetUid,targetRole),
+      auditStatement(env.DB,{organizationId:String((await env.DB.prepare(`SELECT organization_id FROM projects WHERE token=?`).bind(token).first<any>())?.organization_id??''),projectId:token,actorId:actor?.id??null},'project.member_removed',{type:'member',id:targetUid}),
+    ],[authorizationGuard(token,context,'membership.manage')]);}
+    catch(error){if(error instanceof MutationPreconditionError)return c.json({detail:'Project access or membership changed. Reload and try again.'},409);throw error;}
     return c.json({ revoked: true });
   });
 
   app.put('/api/v1/projects/:token/studio/team/members/:uid', async (c) => {
     requireCap((c.get('role' as never) as string) ?? '', 'membership.manage');
-    const env = c.env;
-    const token = c.req.param('token');
-    const targetUid = c.req.param('uid');
-    const body = await jsonObject<{ role: string }>(c.req);
-    const role = (c.get('role' as never) as string) || '';
-    if (role !== 'Owner') throw new HttpError(403, 'Only owners can change roles.');
+    const env = c.env; const token = c.req.param('token'); const targetUid = c.req.param('uid');
+    const body = await jsonObject<{ role: string }>(c.req); const role = (c.get('role' as never) as string) ?? '';
+    if (role !== 'Owner') throw new HttpError(403, 'Only owners can change member roles.');
     if (!['Editor', 'Reviewer', 'Viewer'].includes(body.role)) throw new HttpError(422, 'Choose Editor, Reviewer or Viewer.');
     const targetRole = await roleOf(env.DB, token, targetUid);
     if (!targetRole || targetRole === 'Owner') throw new HttpError(409, 'Cannot change the owner role or missing member.');
-    await env.DB.prepare(`UPDATE members SET role=? WHERE project=? AND user_id=?`).bind(body.role, token, targetUid).run();
+    const actor=c.get('user' as never) as {id:string}|null; const context=c.get('mutationActor' as never) as any;
+    try{await atomicMutation(env.DB,`SELECT 1 FROM members WHERE project=? AND user_id=? AND role=?`,[token,targetUid,targetRole],[
+      env.DB.prepare(`UPDATE members SET role=? WHERE project=? AND user_id=? AND role=?`).bind(body.role,token,targetUid,targetRole),
+      auditStatement(env.DB,{organizationId:String((await env.DB.prepare(`SELECT organization_id FROM projects WHERE token=?`).bind(token).first<any>())?.organization_id??''),projectId:token,actorId:actor?.id??null},'project.member_role_changed',{type:'member',id:targetUid},{from:targetRole,to:body.role}),
+    ],[authorizationGuard(token,context,'membership.manage')]);}
+    catch(error){if(error instanceof MutationPreconditionError)return c.json({detail:'Project access or membership changed. Reload and try again.'},409);throw error;}
     return c.json({ role: body.role });
   });
 
@@ -1121,8 +1168,16 @@ export function registerStudioRoutes(app: AppHono): void {
     const token = c.req.param('token');
     const key = c.req.param('key');
     const user = c.get('user' as never) as { id: string } | null;
-    if (user) {
-      await env.DB.prepare(`UPDATE notices SET is_read=1 WHERE id=? AND project=? AND recipient=?`).bind(key, token, user.id).run();
+    if (!user) throw new HttpError(404,'Notification unavailable.');
+    try {
+      await atomicMutation(env.DB,'SELECT 1 FROM notices WHERE id=? AND project=? AND recipient=?',
+        [key,token,user.id],[
+          env.DB.prepare('UPDATE notices SET is_read=1 WHERE id=? AND project=? AND recipient=? AND is_read=0')
+            .bind(key,token,user.id)
+        ],[authorizationGuard(token,c.get('mutationActor'),'project.read')]);
+    } catch(error) {
+      if(error instanceof MutationPreconditionError)throw new HttpError(404,'Notification unavailable.');
+      throw error;
     }
     return c.json({ read: true });
   });
@@ -1143,49 +1198,60 @@ export function registerStudioRoutes(app: AppHono): void {
     const text = `${d.text || `# ${d.title || key}`}\n\nRevision ${unpacked.version} · ${unpacked.status} · ${unpacked.at}\n` +
       srcVers.map(([sid, ver]: [string, string]) => `Source ${sid} · version ${ver}`).join('\n');
 
+    const download = async (response: Response) => {
+      const actor=c.get('mutationActor');
+      const organizationId=await env.DB.prepare('SELECT organization_id FROM projects WHERE token=?').bind(token).first<string>('organization_id');
+      if(!organizationId)throw new HttpError(404,'Artifact unavailable.');
+      await atomicMutation(env.DB,'SELECT 1 FROM work_items WHERE id=? AND project=? AND version=?',
+        [key,token,row.version],[
+          auditStatement(env.DB,{organizationId,projectId:token,actorId:actor.userId},
+            'artifact.exported',{type:'artifact',id:key},{format:fmt,version:row.version})
+        ],[authorizationGuard(token,actor,'project.read')]);
+      return response;
+    };
     const filename = `briefready-${key}-v${unpacked.version}.${fmt}`;
     if (fmt === 'pdf') {
       const pdfBytes = renderPdf(text);
-      return new Response(pdfBytes, {
+      return download(new Response(pdfBytes, {
         status: 200,
         headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${filename}"` },
-      });
+      }));
     }
     if (fmt === 'docx') {
       const docxBytes = renderDocx(text);
-      return new Response(docxBytes, {
+      return download(new Response(docxBytes, {
         status: 200,
         headers: {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           'Content-Disposition': `attachment; filename="${filename}"`,
         },
-      });
+      }));
     }
     if (fmt === 'openapi') {
       if (!d.openapi) throw new HttpError(422, 'OpenAPI export is only available for API design artifacts.');
-      return new Response(JSON.stringify(d.openapi, null, 2), {
+      return download(new Response(JSON.stringify(d.openapi, null, 2), {
         status: 200,
         headers: { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${filename}.json"` },
-      });
+      }));
     }
     if (fmt === 'json') {
-      return new Response(JSON.stringify(unpacked, null, 2), {
+      return download(new Response(JSON.stringify(unpacked, null, 2), {
         status: 200,
         headers: { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${filename}"` },
-      });
+      }));
     }
     if (fmt === 'csv') {
       const reqPairs: Array<[string, string]> = Array.isArray(d.basis?.requirements) ? d.basis.requirements : [];
-      return new Response(renderCsv(reqPairs), {
+      return download(new Response(renderCsv(reqPairs), {
         status: 200,
         headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"` },
-      });
+      }));
     }
     if (fmt === 'md' || fmt === 'markdown') {
-      return new Response(text, {
+      return download(new Response(text, {
         status: 200,
         headers: { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"` },
-      });
+      }));
     }
     throw new HttpError(422, `Unsupported export format '${fmt}'.`);
   });
@@ -1274,6 +1340,7 @@ export function registerStudioRoutes(app: AppHono): void {
          AND EXISTS (${citationAuth.sql})`,
       [versionId, extractionId, segmentId, requirementId, sourceId, token, segmentId, segmentId, ...citationAuth.values],
       [
+        await workAudit(env.DB,token,actorId,key,1),
         env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Citation', 1, 'linked', JSON.stringify(payload), actorId, now),
         env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'linked', actorId, now),
       ]
@@ -1399,10 +1466,12 @@ export function registerStudioRoutes(app: AppHono): void {
     row.refinement_revision = revId;
 
     statements.push(
+      await workAudit(env.DB,token,actorId,revId,1),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(revId, token, 'Requirement revision', 1, 'submitted', JSON.stringify(revBody), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(revId, 1, JSON.stringify(revBody), 'submitted', actorId, now),
     );
     await saveProject(env.DB, item, `Refinement applied to ${row.title}`, previous, proposedText, undefined, {
+      actor: c.get('mutationActor').userId,
       preconditions,
       statements,
     });
@@ -1490,7 +1559,7 @@ export function registerStudioRoutes(app: AppHono): void {
     const order = body.sources ?? body.order ?? [];
     if (!Array.isArray(order) || order.length === 0) throw new HttpError(422, 'Select at least one source.');
 
-    const srcRows = await env.DB.prepare(`SELECT id FROM sources WHERE project=?`).bind(token).all<{ id: string }>();
+    const srcRows = await env.DB.prepare(`SELECT id FROM sources WHERE project=? AND removed=0`).bind(token).all<{ id: string }>();
     const validIds = new Set((srcRows.results ?? []).map((r) => r.id));
     for (const s of order) {
       if (!validIds.has(s)) throw new HttpError(422, `Unknown source '${s}'.`);
@@ -1503,20 +1572,27 @@ export function registerStudioRoutes(app: AppHono): void {
     const now = nowIso();
     const actorId = user?.id ?? null;
 
+    const guard=authorizationGuard(token,c.get('mutationActor' as never) as any,'project.update');
+    const liveSources={sql:`SELECT 1 WHERE NOT EXISTS (
+      SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (
+        SELECT 1 FROM sources s WHERE s.project=? AND s.id=j.value AND s.removed=0))`,
+      values:[JSON.stringify(order),token]};
     if (existing) {
       const nextVer = Number(existing.version) + 1;
-      await env.DB.batch([
+      await atomicMutation(env.DB,'SELECT 1 FROM work_items WHERE project=? AND id=? AND version=?',[token,existing.id,existing.version],[
+        await workAudit(env.DB,token,actorId,existing.id,nextVer),
         env.DB.prepare(`UPDATE work_items SET body=?, status='set', version=?, actor=?, at=? WHERE id=?`).bind(JSON.stringify(payload), nextVer, actorId, now, existing.id),
         env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(existing.id, nextVer, JSON.stringify(payload), 'set', actorId, now),
-      ]);
+      ],[guard,liveSources]);
       return c.json({ id: existing.id, project: token, kind: 'Source precedence', version: nextVer, status: 'set', body: payload, actor: actorId, at: now });
     }
 
     const key = uid();
-    await env.DB.batch([
+    await atomicMutation(env.DB,`SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM work_items WHERE project=? AND kind='Source precedence')`,[token],[
+      await workAudit(env.DB,token,actorId,key,1),
       env.DB.prepare(`INSERT INTO work_items VALUES(?,?,?,?,?,?,?,?)`).bind(key, token, 'Source precedence', 1, 'set', JSON.stringify(payload), actorId, now),
       env.DB.prepare(`INSERT INTO work_versions VALUES(?,?,?,?,?,?)`).bind(key, 1, JSON.stringify(payload), 'set', actorId, now),
-    ]);
+    ],[guard,liveSources]);
     return c.json({ id: key, project: token, kind: 'Source precedence', version: 1, status: 'set', body: payload, actor: actorId, at: now });
   });
 }

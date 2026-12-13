@@ -1,3 +1,5 @@
+import { apiRequest, apiUploadRequest } from "../Godson/api";
+
 export interface Ref {
   source: string;
   quote: string;
@@ -573,70 +575,13 @@ export function apiUpload(
   onProgress?: (percent: number) => void,
 ) {
   const query = new URLSearchParams({ filename: file.name, ...params });
-  return new Promise<any>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/api/v1${path}?${query.toString()}`);
-    xhr.setRequestHeader("Content-Type", "application/octet-stream");
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && onProgress)
-        onProgress(Math.round((event.loaded / event.total) * 100));
-    };
-    xhr.onload = () => {
-      let body: any = {};
-      try {
-        body = JSON.parse(xhr.responseText);
-      } catch {
-        body = {};
-      }
-      if (xhr.status >= 200 && xhr.status < 300) return resolve(body);
-      reject(
-        Error(
-          typeof body.message === "string"
-            ? body.message
-            : typeof body.detail === "string"
-              ? body.detail
-              : `Upload failed (${xhr.status}).`,
-        ),
-      );
-    };
-    xhr.onerror = () =>
-      reject(Error("Upload failed. Check that the server is running and retry."));
-    xhr.send(file);
-  });
+  return apiUploadRequest(`/api/v1${path}?${query.toString()}`, file, onProgress);
 }
 
 export async function apiV1(path: string, method = "GET", data?: unknown) {
-  const res = await fetch("/api/v1" + path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  if (!res.ok) {
-    const e = await res.json().catch(() => ({}));
-    throw Error(
-      typeof e.message === "string"
-        ? e.message
-        : typeof e.detail === "string"
-          ? e.detail
-          : "Could not load intelligence. Check your input and retry.",
-    );
-  }
-  return res.json();
+  return apiRequest("/api/v1" + path, method, data);
 }
 
 export async function api(path: string, method = "GET", data?: unknown) {
-  const res = await fetch("/api/projects" + path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  if (!res.ok) {
-    const e = await res.json().catch(() => ({}));
-    throw Error(
-      typeof e.detail === "string"
-        ? e.detail
-        : "Could not save. Check your input and retry.",
-    );
-  }
-  return res.json();
+  return apiRequest("/api/projects" + path, method, data);
 }

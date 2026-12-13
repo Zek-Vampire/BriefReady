@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { randomUUID, createHash } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const base = process.env.BRIEFREADY_TEST_URL || 'http://127.0.0.1:8788';
 const baseUrl = new URL(base);
@@ -15,6 +17,7 @@ const reviewerHandle = `reviewer${suffix}`.slice(0, 48);
 const editorHandle = `editor${suffix}`.slice(0, 48);
 const thirdHandle = `third${suffix}`.slice(0, 48);
 const orgMemberHandle = `orgmember${suffix}`.slice(0, 48);
+const staleInviteHandle = `staleinvite${suffix}`.slice(0, 48);
 const password = 'Local-Test-Password-2026!';
 const localD1Persist = process.env.BRIEFREADY_TEST_D1_PERSIST || '/tmp/briefready-audit-local-d1-v5';
 if (!localD1Persist.startsWith('/tmp/briefready-audit-local-d1-')) {
@@ -33,6 +36,18 @@ function executeLocalD1(command) {
     stdio: 'ignore',
     env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
   });
+}
+
+function executeLocalD1At(persist,command) {
+  execFileSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','execute','briefready-db','--local','--persist-to',persist,'--command',command],{
+    cwd:process.cwd(),stdio:'ignore',env:{...process.env,XDG_CONFIG_HOME:'/tmp/briefready-wrangler-config',WRANGLER_SEND_METRICS:'false'},
+  });
+}
+
+function queryLocalD1At(persist, query, ...params) {
+  const databasePath = join(persist, 'v3/d1/miniflare-D1DatabaseObject');
+  const python = "import glob,json,os,sqlite3,sys; db=[p for p in glob.glob(sys.argv[1]+'/*.sqlite') if os.path.basename(p)!='metadata.sqlite']; assert len(db)==1; c=sqlite3.connect(db[0]); c.row_factory=sqlite3.Row; print(json.dumps([dict(r) for r in c.execute(sys.argv[2],sys.argv[3:])]))";
+  return JSON.parse(execFileSync('python3', ['-c', python, databasePath, query, ...params], { cwd: process.cwd(), encoding: 'utf8' }));
 }
 
 async function request(path, method = 'GET', body, cookie, origin = base) {
@@ -132,14 +147,188 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     assert.equal(joined.response.status,200);
     const beforeProjectGrant = await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,invitedAccount.cookie);
     assert.equal(beforeProjectGrant.response.status,404,'org membership alone must not grant project access');
+    const originalDocument=Buffer.from('å'.repeat(524300),'utf8');
+    const sourceUpload=await upload(`/api/v1/projects/${encodeURIComponent(orgProject.data.token)}/sources?filename=unicode-multichunk.pdf`,originalDocument,ownerCookie);
+    assert.equal(sourceUpload.response.status,201,JSON.stringify(sourceUpload.data));
+
+    const startedBackup=await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/backups`,'POST',{password},ownerCookie);
+    assert.equal(startedBackup.response.status,201);
+    const secondSession=await request('/api/v1/account/signin','POST',{handle:ownerHandle,password});
+    assert.equal(secondSession.response.status,200);
+    const backupPath=`/api/v1/organizations/${org.data.id}/backups/${startedBackup.data.id}`;
+    assert.equal((await request(backupPath,'GET',undefined,secondSession.cookie)).response.status,404);
+    assert.equal((await request(backupPath+'/cancel','POST',{},secondSession.cookie)).response.status,404);
+    let backupCursor=startedBackup.data.cursor;
+    const backupEntries=[];const backupPageData=[];const archivePages=[];let backupBytes=0;let backupRows=0;const backupTables=[];
+    for(let page=0;backupCursor&&page<100;page++){
+      const response=await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/backups/${encodeURIComponent(startedBackup.data.id)}/entries?cursor=${encodeURIComponent(backupCursor)}`,'GET',undefined,ownerCookie);
+      assert.equal(response.response.status,200,JSON.stringify(response.data));
+      if(page===0){
+        const repeated=await request(backupPath+'/entries?cursor='+encodeURIComponent(backupCursor),'GET',undefined,ownerCookie);
+        assert.equal(repeated.response.status,200);
+        assert.deepEqual(repeated.data,response.data,'a lost page response can be recovered without advancing twice');
+      }
+      const bytes=Buffer.from(response.data.data,'base64');
+      assert.equal(bytes.byteLength,response.data.bytes);
+      assert.equal(createHash('sha256').update(bytes).digest('hex'),response.data.sha256);
+      if(bytes.length){
+        archivePages.push({type:'entry',path:response.data.path,bytes:response.data.bytes,sha256:response.data.sha256,count:response.data.count,data:response.data.data});
+        const lines=bytes.toString('utf8').trimEnd().split('\n');
+        assert.equal(lines.length,response.data.count);
+        for(const line of lines){const record=JSON.parse(line);backupTables.push(record.table);backupRows++;backupPageData.push(record);}
+        backupEntries.push({path:response.data.path,bytes:response.data.bytes,sha256:response.data.sha256,count:response.data.count});
+        backupBytes+=response.data.bytes;
+      }
+      backupCursor=response.data.next_cursor;
+      if(response.data.complete)break;
+    }
+    assert.equal(backupCursor,null,'the bounded export must reach a terminal page');
+    assert.ok(backupTables.includes('projects'));
+    assert.ok(backupTables.includes('entities'));
+    assert.ok(backupTables.includes('document_store'));
+    assert.ok(backupTables.includes('document_chunks'));
+    const documentMeta=backupPageData.find(record=>record.table==='document_store')?.row;
+    assert.ok(documentMeta,'the archive must include original document metadata');
+    const encodedChunks=backupPageData.filter(record=>record.table==='document_chunks'&&record.row.key===documentMeta.key).map(record=>record.row).sort((a,b)=>a.chunk_index-b.chunk_index||a.offset-b.offset);
+    const reconstructedChunks=[];
+    for(const chunkIndex of [...new Set(encodedChunks.map(chunk=>chunk.chunk_index))].sort((a,b)=>a-b)){
+      const fragments=encodedChunks.filter(chunk=>chunk.chunk_index===chunkIndex);let expectedOffset=1;
+      for(const fragment of fragments){assert.equal(fragment.offset,expectedOffset);expectedOffset+=fragment.data_fragment.length;}
+      assert.equal(expectedOffset-1,fragments[0].total_chars);
+      reconstructedChunks.push(Buffer.from(fragments.map(fragment=>fragment.data_fragment).join(''),'base64'));
+    }
+    const restoredDocument=Buffer.concat(reconstructedChunks);
+    assert.equal(restoredDocument.byteLength,documentMeta.size);
+    assert.equal(createHash('sha256').update(restoredDocument).digest('hex'),documentMeta.sha256);
+    assert.deepEqual(restoredDocument,originalDocument,'multi-chunk Unicode document bytes must round-trip exactly');
+    const finalizedBackup=await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/backups/${encodeURIComponent(startedBackup.data.id)}/finalize`,'POST',{
+      manifest:{format:'briefready.workspace.v1',organizationId:org.data.id,generation:startedBackup.data.generation,entries:backupEntries,totalBytes:backupBytes},
+    },ownerCookie);
+    assert.equal(finalizedBackup.response.status,200,JSON.stringify(finalizedBackup.data));
+    assert.equal(finalizedBackup.data.state,'complete');
+    assert.equal(finalizedBackup.data.manifest.entryCount,backupRows);
+
+    const archivePath=join(localD1Persist,`workspace-${randomUUID()}.jsonl`);
+    writeFileSync(archivePath,[JSON.stringify({type:'manifest',manifest:finalizedBackup.data.manifest}),...archivePages.map(page=>JSON.stringify(page))].join('\n')+'\n');
+    const restorePersist=`/tmp/briefready-audit-local-d1-restore-${randomUUID().replaceAll('-','')}`;
+    execFileSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','migrations','apply','briefready-db','--local','--persist-to',restorePersist],{
+      cwd:process.cwd(),stdio:'ignore',env:{...process.env,XDG_CONFIG_HOME:'/tmp/briefready-wrangler-config',WRANGLER_SEND_METRICS:'false'},
+    });
+    executeLocalD1At(restorePersist,`INSERT INTO users(id,handle,password_hash,created) VALUES('restore_owner','restoreowner','local-fixture','2026-01-01T00:00:00Z'),('restore_member','restoremember','local-fixture','2026-01-01T00:00:00Z')`);
+    const identityMapPath=join(localD1Persist,`identity-map-${randomUUID()}.json`);
+    writeFileSync(identityMapPath,JSON.stringify({[ownerSignup.data.id]:'restoreowner',[invitedAccount.data.id]:'restoremember'}));
+    const restoreStart=performance.now();
+    const restoreOutput=execFileSync('python3',['scripts/restore_workspace.py','--archive',archivePath,'--persist-to',restorePersist,'--owner-handle','restoreowner','--identity-map',identityMapPath,'--confirm','CREATE-NEW-WORKSPACE'],{cwd:process.cwd(),encoding:'utf8'});
+    const restored=JSON.parse(restoreOutput.trim());
+    assert.equal(restored.state,'staged');
+    const activationAttempt=handle=>spawnSync('python3',['scripts/activate_workspace_restore.py','--persist-to',restorePersist,'--owner-handle',handle,'--organization-id',restored.organization_id,'--confirm','ACTIVATE-RESTORE'],{encoding:'utf8'});
+    assert.equal(activationAttempt('restoremember').status,2);
+    const actions=()=>queryLocalD1At(restorePersist,"SELECT action FROM audit_events WHERE organization_id=? AND action LIKE 'restore.%' ORDER BY action",restored.organization_id);
+    assert.deepEqual(actions(),[{action:'restore.staged'}]);
+    assert.equal(restored.project_count,1);
+    assert.ok(queryLocalD1At(restorePersist,'SELECT id FROM organizations WHERE id=? AND archived_at IS NOT NULL',restored.organization_id).length===1,'restored workspace must remain inaccessible before activation');
+    const activationOutput=execFileSync('python3',['scripts/activate_workspace_restore.py','--persist-to',restorePersist,'--owner-handle','restoreowner','--organization-id',restored.organization_id,'--confirm','ACTIVATE-RESTORE'],{cwd:process.cwd(),encoding:'utf8'});
+    assert.equal(JSON.parse(activationOutput.trim()).state,'active');
+    t.diagnostic(`Local restore ${backupBytes} bytes, ${backupRows} records, ${Math.round(performance.now()-restoreStart)} ms through activation`);
+    assert.equal(activationAttempt('restoreowner').status,2);
+    assert.deepEqual(actions(),[{action:'restore.activated'},{action:'restore.staged'}]);
+    assert.equal(queryLocalD1At(restorePersist,'SELECT id FROM organizations WHERE id=? AND archived_at IS NULL',restored.organization_id).length,1);
+    const restoredProject=queryLocalD1At(restorePersist,'SELECT p.organization_id,p.ai,e.body FROM projects p JOIN entities e ON e.project=p.token AND e.kind=\'rows\' WHERE p.token=?',orgProject.data.token);
+    assert.ok(restoredProject.length>0,'the restored project should retain its decisions');
+    assert.ok(restoredProject.every(row=>row.organization_id===restored.organization_id));
+    assert.ok(restoredProject.every(row=>row.ai===0),'restored workspaces must not inherit provider-enabled execution');
+    const sourceDecisions=backupPageData.filter(record=>record.table==='entities'&&record.row.kind==='rows').map(record=>record.row.body).sort();
+    assert.deepEqual(restoredProject.map(row=>row.body).sort(),sourceDecisions,'all approved and proposed decisions must be retained exactly');
+    assert.deepEqual(queryLocalD1At(restorePersist,'SELECT role FROM organization_members WHERE organization_id=? AND user_id=\'restore_owner\'',restored.organization_id),[{role:'Owner'}]);
+    assert.equal(queryLocalD1At(restorePersist,'SELECT id FROM workspace_restore_identity_intents WHERE organization_id=? AND source_kind=\'organization_member\' AND source_user_id=?',restored.organization_id,invitedAccount.data.id).length,1);
+    assert.equal(queryLocalD1At(restorePersist,'SELECT project FROM members WHERE project=? AND user_id=\'restore_member\'',orgProject.data.token).length,0,'unmapped project access must remain an intent, not a grant');
+    const corruptArchivePath=join(localD1Persist,`corrupt-workspace-${randomUUID()}.jsonl`);
+    const corruptedPages=[...archivePages];
+    corruptedPages[0]={...corruptedPages[0],data:`${corruptedPages[0].data.slice(0,-1)}${corruptedPages[0].data.endsWith('A')?'B':'A'}`};
+    writeFileSync(corruptArchivePath,[JSON.stringify({type:'manifest',manifest:finalizedBackup.data.manifest}),...corruptedPages.map(page=>JSON.stringify(page))].join('\n')+'\n');
+    const rejectedRestore=spawnSync('python3',['scripts/restore_workspace.py','--archive',corruptArchivePath,'--persist-to',restorePersist,'--owner-handle','restoreowner','--identity-map',identityMapPath,'--confirm','CREATE-NEW-WORKSPACE'],{cwd:process.cwd(),encoding:'utf8'});
+    assert.equal(rejectedRestore.status,2,'a corrupted archive must fail before any restore writes');
+    assert.match(rejectedRestore.stderr,/checksum|byte count|base64/i);
+    assert.equal(queryLocalD1At(restorePersist,'SELECT count(*) AS count FROM organizations WHERE kind=\'team\'')[0].count,1,'rejected archives must leave the destination unchanged');
+    const duplicatePathArchivePath=join(localD1Persist,`duplicate-path-${randomUUID()}.jsonl`);
+    const duplicatePathPages=[...archivePages];
+    duplicatePathPages[duplicatePathPages.length-1]=duplicatePathPages[0];
+    writeFileSync(duplicatePathArchivePath,[JSON.stringify({type:'manifest',manifest:finalizedBackup.data.manifest}),...duplicatePathPages.map(page=>JSON.stringify(page))].join('\n')+'\n');
+    const rejectedDuplicatePath=spawnSync('python3',['scripts/restore_workspace.py','--archive',duplicatePathArchivePath,'--persist-to',restorePersist,'--owner-handle','restoreowner','--identity-map',identityMapPath,'--confirm','CREATE-NEW-WORKSPACE'],{cwd:process.cwd(),encoding:'utf8'});
+    assert.equal(rejectedDuplicatePath.status,2,'duplicate archive paths must be rejected before restore writes');
+    assert.match(rejectedDuplicatePath.stderr,/duplicate entry path/i);
+    assert.equal(queryLocalD1At(restorePersist,'SELECT count(*) AS count FROM organizations WHERE kind=\'team\'')[0].count,1);
+
+    const projectInvite = await request(`/api/v1/projects/${encodeURIComponent(orgProject.data.token)}/studio/team/invite`,'POST',{handle:orgMemberHandle,role:'Editor'},ownerCookie);
+    assert.equal(projectInvite.response.status,200);
+    const acceptedProjectInvite = await request('/api/v1/account/join','POST',{invitation:projectInvite.data.invitation},invitedAccount.cookie);
+    assert.equal(acceptedProjectInvite.response.status,200);
+    const grantedProjectRead = await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,invitedAccount.cookie);
+    assert.equal(grantedProjectRead.response.status,200);
+
+    const staleSignup = await request('/api/v1/account/signup','POST',{handle:staleInviteHandle,password});
+    assert.equal(staleSignup.response.status,201);
+    const staleOrgInvite = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/invitations`,'POST',{handle:staleInviteHandle,role:'Member'},ownerCookie);
+    assert.equal(staleOrgInvite.response.status,201);
+    assert.equal((await request('/api/v1/account/join-organization','POST',{invitation:staleOrgInvite.data.invitation},staleSignup.cookie)).response.status,200);
+    const staleProjectInvite = await request(`/api/v1/projects/${encodeURIComponent(orgProject.data.token)}/studio/team/invite`,'POST',{handle:staleInviteHandle,role:'Viewer'},ownerCookie);
+    assert.equal(staleProjectInvite.response.status,200);
+    const staleMemberRemoved = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(staleSignup.data.id)}`,'DELETE',{},ownerCookie);
+    assert.equal(staleMemberRemoved.response.status,200);
+    const staleInviteAcceptance = await request('/api/v1/account/join','POST',{invitation:staleProjectInvite.data.invitation},staleSignup.cookie);
+    assert.equal(staleInviteAcceptance.response.status,404,'removing an organization member revokes pending project invitations');
+    const staleOrgReinvite = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/invitations`,'POST',{handle:staleInviteHandle,role:'Member'},ownerCookie);
+    assert.equal(staleOrgReinvite.response.status,201);
+    assert.equal((await request('/api/v1/account/join-organization','POST',{invitation:staleOrgReinvite.data.invitation},staleSignup.cookie)).response.status,200);
+    assert.equal((await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,staleSignup.cookie)).response.status,404,'rejoining an organization never restores old project grants');
+
+    const memberRemoved = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(invitedAccount.data.id)}`,'DELETE',{},ownerCookie);
+    assert.equal(memberRemoved.response.status,200);
+    assert.equal((await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,invitedAccount.cookie)).response.status,404,'organization removal revokes existing project membership');
+    const rejoinInvitation = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/invitations`,'POST',{handle:orgMemberHandle,role:'Member'},ownerCookie);
+    assert.equal(rejoinInvitation.response.status,201);
+    assert.equal((await request('/api/v1/account/join-organization','POST',{invitation:rejoinInvitation.data.invitation},invitedAccount.cookie)).response.status,200);
+    assert.equal((await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,invitedAccount.cookie)).response.status,404,'rejoining does not recreate revoked project membership');
+    const freshProjectInvite = await request(`/api/v1/projects/${encodeURIComponent(orgProject.data.token)}/studio/team/invite`,'POST',{handle:orgMemberHandle,role:'Editor'},ownerCookie);
+    assert.equal(freshProjectInvite.response.status,200);
+    assert.equal((await request('/api/v1/account/join','POST',{invitation:freshProjectInvite.data.invitation},invitedAccount.cookie)).response.status,200);
+
     const promoted = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(invitedAccount.data.id)}`,'PATCH',{role:'Owner'},ownerCookie);
     assert.equal(promoted.response.status,200);
-    const removed = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(ownerSignup.data.id)}`,'DELETE',undefined,ownerCookie);
+    const removed = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(ownerSignup.data.id)}`,'DELETE',{replacement_owner:invitedAccount.data.id},ownerCookie);
     assert.equal(removed.response.status,200);
-    const lastOwner = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(invitedAccount.data.id)}`,'DELETE',undefined,invitedAccount.cookie);
+    const lastOwner = await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/members/${encodeURIComponent(invitedAccount.data.id)}`,'DELETE',{},invitedAccount.cookie);
     assert.equal(lastOwner.response.status,409,'the final organization owner cannot remove themselves');
     const priorOwnerRead = await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,ownerCookie);
     assert.equal(priorOwnerRead.response.status,404,'revoked org membership blocks existing project grants');
+    const replacementRead = await request(`/api/projects/${encodeURIComponent(orgProject.data.token)}`,'GET',undefined,invitedAccount.cookie);
+    assert.equal(replacementRead.response.status,200,'removal can atomically transfer a sole project owner grant to the named replacement');
+
+    const staleBackup=await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/backups`,'POST',{password},invitedAccount.cookie);
+    assert.equal(staleBackup.response.status,201);
+    const interveningProject=await request('/api/projects','POST',{name:'Backup generation race',source:'A separate project created during the export.',organization_id:org.data.id},invitedAccount.cookie);
+    assert.equal(interveningProject.response.status,200);
+    const stalePage=await request(`/api/v1/organizations/${encodeURIComponent(org.data.id)}/backups/${encodeURIComponent(staleBackup.data.id)}/entries?cursor=${encodeURIComponent(staleBackup.data.cursor)}`,'GET',undefined,invitedAccount.cookie);
+    assert.equal(stalePage.response.status,409,'generation changes must invalidate an in-progress backup');
+  });
+
+  await t.test('allows signed-out recovery without revealing whether a code was valid', async () => {
+    const recoveryHandle=`recovery${suffix}`.slice(0,48);
+    const recoverySignup=await request('/api/v1/account/signup','POST',{handle:recoveryHandle,password});
+    assert.equal(recoverySignup.response.status,201);
+    const issued=await request('/api/v1/account/recovery/codes','POST',{password},recoverySignup.cookie);
+    assert.equal(issued.response.status,201);
+    const newPassword='New-Recovery-Password-2026!';
+    const invalid=await request('/api/v1/account/recovery/reset','POST',{handle:recoveryHandle,code:'0'.repeat(32),new_password:newPassword});
+    assert.equal(invalid.response.status,200);
+    const valid=await request('/api/v1/account/recovery/reset','POST',{handle:recoveryHandle,code:issued.data.codes[0].toUpperCase(),new_password:newPassword});
+    assert.equal(valid.response.status,200);
+    assert.deepEqual(valid.data,invalid.data,'valid and invalid recovery attempts have identical public responses');
+    const staleCookie=await fetch(base+'/api/v1/account/recovery/reset',{method:'POST',headers:{'Content-Type':'application/json',Origin:base,Cookie:'br_session=expired-session-token'},body:JSON.stringify({handle:recoveryHandle,code:issued.data.codes[0],new_password:newPassword})});
+    assert.equal(staleCookie.status,200,'recovery ignores an expired cookie and does not require session CSRF');
+    assert.deepEqual(await staleCookie.json(),valid.data);
+    const recoveredSignin=await request('/api/v1/account/signin','POST',{handle:recoveryHandle,password:newPassword});
+    assert.equal(recoveredSignin.response.status,200);
   });
 
   const created = await request('/api/projects', 'POST', {
@@ -447,6 +636,10 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
   });
 
   await t.test('matches the React invitation-code contract and binds codes to invitees', async () => {
+    const editorOrgInvite=await request(`/api/v1/organizations/${encodeURIComponent(`personal:${ownerSignup.data.id}`)}/invitations`,'POST',{handle:editorHandle,role:'Member'},ownerCookie);
+    assert.equal(editorOrgInvite.response.status,201);
+    const editorOrgJoined=await request('/api/v1/account/join-organization','POST',{invitation:editorOrgInvite.data.invitation},editorCookie);
+    assert.equal(editorOrgJoined.response.status,200);
     const invitation = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/team/invite`, 'POST', {
       handle: editorHandle,
       role: 'Editor',
@@ -464,6 +657,9 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const reviewerSignup = await request('/api/v1/account/signup', 'POST', { handle: reviewerHandle, password });
     assert.equal(reviewerSignup.response.status, 201);
     reviewerCookie = reviewerSignup.cookie;
+    const reviewerOrgInvite=await request(`/api/v1/organizations/${encodeURIComponent(`personal:${ownerSignup.data.id}`)}/invitations`,'POST',{handle:reviewerHandle,role:'Member'},ownerCookie);
+    assert.equal(reviewerOrgInvite.response.status,201);
+    assert.equal((await request('/api/v1/account/join-organization','POST',{invitation:reviewerOrgInvite.data.invitation},reviewerSignup.cookie)).response.status,200);
     const reviewerInvitation = await request(`/api/v1/projects/${encodeURIComponent(token)}/studio/team/invite`, 'POST', {
       handle: reviewerHandle,
       role: 'Reviewer',

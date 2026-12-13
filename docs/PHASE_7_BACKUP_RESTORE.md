@@ -1,18 +1,42 @@
-# Phase 7 backup and restore gate
+# Phase 7 local backup and recovery
 
-## Status: BLOCKED
+## Export
 
-The requested backup/restore workflow has not been implemented. There is no application export API, archive format implementation, checksum-verifying importer, staged restore, restore isolation test, or measured sample RPO/RTO. Do not treat a D1 export as a complete organization backup, and do not claim a verified restore.
+The library Owner re-enters the password. The Worker requires current ownership of every included project, session binding and a stable workspace generation. Entries use signed keyset cursors, SHA-256 and a schema 16 manifest. The preceding data cursor can be replayed while current without advancing twice. The library verifies page bytes and manifest before download. An interrupted browser download can require a fresh export after cancellation or expiry.
 
-## Required design before implementation
+Each page holds at most 40 records and 96 KiB decoded. The exporter splits pages on record boundaries. A single oversized ordinary record is rejected. Document fragments use up to 32,768 base64 characters. The workspace cap is 8 MiB decoded, 20,000 records and 100 projects. The importer caps input at 16 MiB. Hashes detect corruption. Authenticate the backup source and retain a trusted checksum separately.
 
-An eventual organization backup must require an Owner, recent reauthentication and CSRF. It must bind one consistent organization generation across project pages and abort if the source changes. The manifest must record the actual schema version, entry path, byte count, SHA-256, count, organization ID and snapshot basis. It must cover the authorized organization/project records, versions, sources and bytes, semantic records, and audit history while excluding credentials, session/invitation digests, recovery codes, CSRF/provider secrets and active leases. Embeddings may be excluded only if marked regenerable.
+The registries in src/backups.ts and scripts/restore_workspace.py include organization and project data, role intent, entities, events, snapshots, sources, extractions, segments, document bytes, work history, notices, repairs, analysis, findings, semantic history and permitted audits. Credentials, active sessions, invitations, recovery codes, security and rate-limit state, provider secrets, staging bookkeeping and regenerable semantic caches are excluded. AI is disabled on import.
 
-Archive input must have strict total, per-entry, count and decompression limits; reject traversal, duplicate paths, foreign tenant references, bad hashes and schema mismatch. Restore first targets a new isolated local D1, validates all hashes/counts/references before writes, maps identities without importing credentials, and leaves imported projects inaccessible until an explicit guarded activation. Failed imports must leave existing workspaces unchanged.
+## React operator console
 
-## Acceptance needed
+1. Prepare a separate disposable destination under /tmp/briefready-audit-local-d1-* with migrations through 0016. Use the destination Worker at 127.0.0.1 to sign in as the intended personal workspace Owner in a dedicated browser profile. Stop that Worker while retaining the session.
+2. Start the console from the repository root with the operator-selected archive. Open its printed loopback URL in the same profile.
 
-- Successful export/import round-trip with manifest hash and relational counts.
-- Corrupt archive, missing entry, duplicate ID, foreign tenant, permission revocation and partial restore failures leave destination unchanged and staged data inaccessible.
-- Run only against a disposable local database. Operator D1 backup/restore with official Cloudflare tooling is a separate process and requires explicit authorization.
-- Record measured sample RPO/RTO without presenting them as an SLA.
+```sh
+python3 -B scripts/local_restore.py --archive "$archive" --persist-to "$destination" --owner-handle "$owner"
+```
+
+3. Verify the checksum and counts. Confirm staging and enter the owner password. The console creates fresh domain identifiers and grants only the destination owner. Archives with notice recipients need the CLI identity map.
+4. Refresh to recover the staged job, review its destination ID and verify the manifest. Confirm activation with the password again. Access, session, generation, actor, staged state, project count, grants and foreign keys are checked under lock. Replay cannot activate twice. Stop the console before restarting the Worker.
+
+The console is opt-in, expires in 15 minutes and never runs on the hosted Worker. The library explains this boundary. The operator selects paths at startup. The browser cannot send database paths, SQL or arbitrary archives.
+
+## Offline CLI
+
+Use the same stopped disposable destination. Supply a private JSON map from historical IDs to reviewed existing destination handles. Empty maps leave historical membership intents inert. Use --new-ids to rewrite project, document, source, work and analysis references. Omitting it preserves collision-free identifiers for compatibility and rejects collisions.
+
+```sh
+python3 -B scripts/restore_workspace.py --archive "$archive" --persist-to "$destination" --owner-handle "$owner" --identity-map "$mapping" --new-ids --confirm CREATE-NEW-WORKSPACE
+python3 -B scripts/activate_workspace_restore.py --persist-to "$destination" --owner-handle "$owner" --organization-id "$staged_id" --confirm ACTIVATE-RESTORE
+```
+
+The CLI is trusted local operator access. Keep both directories private. Staging uses one SQLite transaction with bounded inserts, document reconstruction, per-table reconciliation, imported audit provenance and foreign-key validation. Interrupted writes roll back. An interrupted activation leaves staging archived. Reopen the console with the same archive and owner to check status before acting. To abandon a staged import, keep it archived and retire the separate disposable destination. There is no live row purge or partial-import cursor. Never disable append-only triggers.
+
+## Measured recovery drills
+
+The local Worker restored 62 records and 1,418,923 decoded bytes through activation in 327 ms on a prepared database, including a rejected wrong-owner attempt. The Chrome test exercised 23 records and 10,693 decoded bytes with text extraction and an artifact. Snapshot to simulated loss was 14.456 seconds and recovery through activation checks was 1.534 seconds. It verified role loss, refresh, replay rejection, revoked session, source and artifact linkage, AI disabled and foreign keys. Both drills exclude destination provisioning and establish no production SLA.
+
+## Whole-database recovery
+
+This is a separate operator incident procedure. Freeze writes, preserve the current database and migration list, establish the approved recovery point and identify every affected tenant. Verify the selected full backup in an isolated environment. Reconcile tenant counts, quarantined owners, source hashes, grants, schema and foreign keys. Plan invalidation of restored authentication state and retain rollback evidence before any separately approved production cutover. A tenant JSONL archive cannot restore accounts, secrets or hosting configuration.

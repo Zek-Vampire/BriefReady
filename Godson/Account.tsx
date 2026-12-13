@@ -2,48 +2,22 @@ import { Layers3, ArrowRight } from "lucide-react";
 import { Wireframe } from "./Wireframe";
 import React, { useEffect, useState } from "react";
 import { Field } from "./Controls";
+import { apiRequest } from "./api";
 export type User = { id: string; handle: string };
-let sessionCsrfToken: string | null = null;
 export async function request(path: string, method = "GET", body?: unknown) {
-  const unsafe = !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
-  const publicCredentials = /^\/api\/v1\/account\/(signup|signin)$/.test(path);
-  let csrfHeader: Record<string, string> = {};
-  if (unsafe && !publicCredentials) {
-    if (!sessionCsrfToken) {
-      const tokenResponse = await fetch("/api/v1/account/csrf", { credentials: "same-origin", cache: "no-store" });
-      const tokenData = await tokenResponse.json().catch(() => ({}));
-      if (!tokenResponse.ok || typeof tokenData.token !== "string") throw Error("Your session security token is unavailable. Sign in again.");
-      sessionCsrfToken = tokenData.token;
-    }
-    csrfHeader = { "X-CSRF-Token": sessionCsrfToken! };
-  }
-  const r = await fetch(path, {
-    method,
-    headers:
-      body === undefined ? csrfHeader : { "Content-Type": "application/json", ...csrfHeader },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok)
-    throw Error(
-      typeof data.detail === "string"
-        ? data.detail
-        : data.error?.message ||
-            "The request could not be completed. Check the fields and try again.",
-    );
-  if (/^\/api\/v1\/account\/(signup|signin|signout)$/.test(path)) sessionCsrfToken = null;
-  return data;
+  return apiRequest(path, method, body);
 }
 function AccountSecurity({user}:{user:User}){
-  const [sessions,setSessions]=useState<any[]>([]),[codes,setCodes]=useState<string[]>([]),[error,setError]=useState("");
+  const [sessions,setSessions]=useState<any[]>([]),[codes,setCodes]=useState<string[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   async function loadSessions(){try{setSessions((await request("/api/v1/account/sessions")).sessions||[]);setError("")}catch(e){setError(String(e))}}
-  async function issueCodes(){const password=window.prompt("Re-enter your password to issue one-time recovery codes.");if(!password)return;try{const result=await request("/api/v1/account/recovery/codes","POST",{password});setCodes(result.codes||[]);setError("")}catch(e){setError(String(e))}}
+  async function issueCodes(e:React.FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;const password=String(new FormData(form).get("password")||"");setBusy(true);try{const result=await request("/api/v1/account/recovery/codes","POST",{password});setCodes(result.codes||[]);setError("");form.reset()}catch(e){setError(String(e))}finally{setBusy(false)}}
+  async function changePassword(e:React.FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;const values=Object.fromEntries(new FormData(form));setBusy(true);try{await request("/api/v1/account/password","POST",values);setError("Password changed. Other sessions were revoked.");form.reset();await loadSessions()}catch(e){setError(String(e))}finally{setBusy(false)}}
   function downloadCodes(){const blob=new Blob([`BriefReady recovery codes for ${user.handle}\n\n${codes.join("\n")}\n\nEach code works once. Store this file offline and delete it after saving securely.`],{type:"text/plain"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="briefready-recovery-codes.txt";a.click();URL.revokeObjectURL(url)}
   return <details className="account-security" onToggle={e=>{if((e.currentTarget as HTMLDetailsElement).open)void loadSessions()}}><summary>Security settings</summary>
     <div><h3>Active sessions</h3><button onClick={()=>void loadSessions()}>Refresh sessions</button><button onClick={async()=>{try{await request("/api/v1/account/sessions/revoke-others","POST",{});await loadSessions()}catch(e){setError(String(e))}}}>Sign out other sessions</button>
       <ul>{sessions.map(session=><li key={session.id}><span>{session.current?"This device":"Other device"} · last active {new Date(session.last_seen).toLocaleString()}</span>{!session.current&&<button onClick={async()=>{try{await request(`/api/v1/account/sessions/${encodeURIComponent(session.id)}`,"DELETE");await loadSessions()}catch(e){setError(String(e))}}}>Revoke</button>}</li>)}</ul>
-      <h3>Recovery codes</h3><p>Codes are shown once. Save them offline; anyone holding a code can reset your password.</p><button onClick={()=>void issueCodes()}>Issue new recovery codes</button>{codes.length>0&&<><pre>{codes.join("\n")}</pre><button onClick={downloadCodes}>Download codes</button><button onClick={()=>setCodes([])}>Hide codes</button></>}
-      <h3>Password</h3><button onClick={async()=>{const current=window.prompt("Current password");if(!current)return;const next=window.prompt("New password (12–128 characters)");if(!next)return;try{await request("/api/v1/account/password","POST",{current_password:current,new_password:next});setError("Password changed; other sessions were revoked.");await loadSessions()}catch(e){setError(String(e))}}}>Change password</button>
+      <h3>Recovery codes</h3><p>Codes are shown once. Save them offline; anyone holding a code can reset your password.</p><form onSubmit={issueCodes}><Field label="Current password"><input required name="password" type="password" minLength={12} maxLength={128} autoComplete="current-password"/></Field><button disabled={busy}>Issue new recovery codes</button></form>{codes.length>0&&<><pre>{codes.join("\n")}</pre><button onClick={downloadCodes}>Download codes</button><button onClick={()=>setCodes([])}>Hide codes</button></>}
+      <h3>Password</h3><form onSubmit={changePassword}><Field label="Current password"><input required name="current_password" type="password" minLength={12} maxLength={128} autoComplete="current-password"/></Field><Field label="New password (12–128 characters)"><input required name="new_password" type="password" minLength={12} maxLength={128} autoComplete="new-password"/></Field><button disabled={busy}>Change password</button></form>
       {error&&<p role="alert">{error}</p>}
     </div>
   </details>;
@@ -192,7 +166,7 @@ export function Invitation({ open }: { open: (t: string) => void }) {
   );
 }
 
-export function OrganizationInvitation({ joined }: { joined: () => void }) {
+export function OrganizationInvitation({ joined }: { joined: (organizationId: string) => void }) {
   const [code, set] = useState(""),
     [err, fail] = useState("");
   return (
@@ -203,8 +177,8 @@ export function OrganizationInvitation({ joined }: { joined: () => void }) {
       </Field>
       <button disabled={!code.trim()} onClick={async () => {
         try {
-          await request("/api/v1/account/join-organization", "POST", { invitation: code.trim() });
-          set(""); fail(""); joined();
+          const result=await request("/api/v1/account/join-organization", "POST", { invitation: code.trim() });
+          set(""); fail(""); joined(result.organization_id);
         } catch (e) { fail(String(e)); }
       }}>Accept organization invitation</button>
       {err && <p role="alert">{err}</p>}

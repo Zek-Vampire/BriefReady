@@ -1,3 +1,4 @@
+import { auditStatement } from './audit';
 // Multi-source document management and cloud-compatible extraction routes.
 // Mirrors Siddharth/app/routers/sources_v1.py + Siddharth/app/services/sources.py.
 
@@ -5,10 +6,10 @@ import { AppHono, Env, MAX_UPLOAD_BYTES, PROJECT_QUOTA_BYTES, SourceFormat } fro
 import { D1PreparedStatement } from '@cloudflare/workers-types';
 import { HttpError, loadProject, requireCap } from './services';
 import { atomicMutation, MutationPreconditionError } from './mutations';
-import { putDocument, getDocument, documentExists, StorageError } from './storage';
+import { prepareDocument, getDocument, documentExists, StorageError } from './storage';
 import { uid, nowIso } from './crypto';
 import { safeJson, jsonObject } from './util';
-import { authorizationGuard } from './mutation-auth';
+import { authorizationGuard, MutationActor } from './mutation-auth';
 
 export const SOURCE_FORMATS: SourceFormat[] = [
   { ext: 'txt', family: 'text', extractor: 'worker-text', version: '1.0.0-cf' },
@@ -128,7 +129,7 @@ function extractTextOrCsv(
   };
 }
 
-async function persistExtraction(
+function prepareExtraction(
   db: D1Database,
   token: string,
   sourceId: string,
@@ -142,7 +143,7 @@ async function persistExtraction(
     warnings: string[];
     meta: Record<string, unknown>;
   }
-): Promise<Record<string, unknown>> {
+) {
   const extractionId = `ext_${uid().slice(0, 16)}`;
   const now = nowIso();
   const stmts = [
@@ -187,9 +188,7 @@ async function persistExtraction(
       )
     );
   }
-  await db.batch(stmts);
-
-  return {
+  return {stmts,view:{
     id: extractionId,
     status: result.status,
     extractor: result.extractor,
@@ -198,7 +197,17 @@ async function persistExtraction(
     warnings: result.warnings,
     meta: result.meta,
     created: now,
-  };
+  }};
+}
+
+async function commitExtraction(db:D1Database, actor:MutationActor, token:string, source:string, version:string,
+  status:string, action:'source.extracted'|'source.retry', statements:D1PreparedStatement[]) {
+  const organizationId=await db.prepare('SELECT organization_id FROM projects WHERE token=?').bind(token).first<string>('organization_id');
+  if(!organizationId) throw new HttpError(404,'Project unavailable.');
+  statements.push(auditStatement(db,{organizationId,projectId:token,actorId:actor.userId},action,{type:'source',id:source},{version}));
+  await atomicMutation(db,`SELECT 1 FROM sources s JOIN source_versions v ON v.project=s.project AND v.source=s.id
+    WHERE s.project=? AND s.id=? AND s.removed=0 AND v.id=? AND v.status=?`,[token,source,version,status],statements,
+    [authorizationGuard(token,actor,'source.upload')]);
 }
 
 async function buildVersionView(db: D1Database, v: any): Promise<Record<string, unknown>> {
@@ -312,7 +321,7 @@ export function registerSourceRoutes(app: AppHono): void {
     }
 
     try {
-      const stored = await putDocument(env.DB, token, data, sha256, ext);
+      const stored = await prepareDocument(env.DB, token, data, sha256, ext);
       const { key } = stored;
       const now = nowIso();
       let sourceId = versionOf;
@@ -328,7 +337,11 @@ export function registerSourceRoutes(app: AppHono): void {
       }
 
       const versionId = `ver_${uid().slice(0, 16)}`;
-      const statements = [] as D1PreparedStatement[];
+      const statements = stored.statements;
+      const org=await env.DB.prepare('SELECT organization_id FROM projects WHERE token=?').bind(token).first<string>('organization_id');
+      if(!org)throw new HttpError(404,'Project unavailable.');
+      statements.push(auditStatement(env.DB,{organizationId:org,projectId:token,actorId:c.get('user')?.id??null},
+        versionOf?'source.version_created':'source.created',{type:'source',id:sourceId},{source_id:sourceId,version:versionNum}));
       if (!versionOf) {
         statements.push(env.DB.prepare(`INSERT INTO sources VALUES(?,?,?,0,NULL,?,?)`).bind(sourceId, token, label, now, now));
       }
@@ -351,17 +364,27 @@ export function registerSourceRoutes(app: AppHono): void {
       const predicateValues = versionOf
         ? [sourceId, token, versionNum, sourceId]
         : [token, sourceId];
+      const extraction=SERVER_EXTRACTABLE.has(ext)
+        ? prepareExtraction(env.DB,token,sourceId,versionId,extractTextOrCsv(data,ext)) : null;
+      if(extraction) statements.push(...extraction.stmts);
       const mutationAuth = authorizationGuard(token, c.get('mutationActor' as never) as any, 'source.upload');
-      await atomicMutation(env.DB, `SELECT 1 WHERE EXISTS (${predicate}) AND EXISTS (${mutationAuth.sql})`,
-        [...predicateValues, ...mutationAuth.values], statements);
+      const quota={sql:`SELECT 1 WHERE EXISTS(SELECT 1 FROM document_store WHERE key=? AND project=? AND sha256=? AND size=?)
+        OR (SELECT COALESCE(SUM(size),0) FROM document_store WHERE project=?)+?<=?`,
+        values:[key,token,sha256,data.byteLength,token,data.byteLength,PROJECT_QUOTA_BYTES]};
+      try {
+        await atomicMutation(env.DB,predicate,predicateValues,statements,[mutationAuth,quota]);
+      } catch(error) {
+        if(error instanceof MutationPreconditionError && !await env.DB.prepare(quota.sql).bind(...quota.values).first())
+          throw new StorageError('quota_exceeded','Project storage quota would be exceeded.');
+        throw error;
+      }
 
       let extractionView: Record<string, unknown> | null = null;
       let versionStatus = 'uploaded';
       let message = `${filename} uploaded.`;
 
-      if (SERVER_EXTRACTABLE.has(ext)) {
-        const extracted = extractTextOrCsv(data, ext);
-        extractionView = await persistExtraction(env.DB, token, sourceId, versionId, extracted);
+      if (extraction) {
+        extractionView = extraction.view;
         versionStatus = 'extracted';
         message = `${filename} uploaded and extracted.`;
       } else {
@@ -504,7 +527,7 @@ export function registerSourceRoutes(app: AppHono): void {
       ? 'warning'
       : 'ok';
 
-    const extractionView = await persistExtraction(env.DB, token, sourceId, versionId, {
+    const {view:extractionView,stmts} = prepareExtraction(env.DB, token, sourceId, versionId, {
       status,
       extractor: typeof body.extractor === 'string' && body.extractor.slice(0, 64) ? body.extractor.slice(0, 64) : 'browser-worker',
       extractor_version: typeof body.extractor_version === 'string' && body.extractor_version.slice(0, 32) ? body.extractor_version.slice(0, 32) : 'client-1.0',
@@ -513,6 +536,7 @@ export function registerSourceRoutes(app: AppHono): void {
       warnings,
       meta: safeMeta,
     });
+    await commitExtraction(env.DB,c.get('mutationActor'),token,sourceId,versionId,ver.status,'source.extracted',stmts);
 
     const updatedVer = await env.DB.prepare(`SELECT * FROM source_versions WHERE id=?`).bind(versionId).first<any>();
     return c.json({
@@ -894,16 +918,16 @@ export function registerSourceRoutes(app: AppHono): void {
     if (sha256 !== version.sha256) throw new HttpError(500, 'Checksum mismatch.', 'checksum_mismatch');
 
     const now = nowIso();
-    await env.DB.prepare(
+    const retry = [env.DB.prepare(
       `INSERT INTO source_events(project,source,version,label,detail,at) VALUES(?,?,?,?,?,?)`
-    ).bind(token, sourceId, versionId, 'extraction_retried', JSON.stringify({ ext: version.ext }), now).run();
-
+    ).bind(token,sourceId,versionId,'extraction_retried',JSON.stringify({ext:version.ext}),now)];
     if (SERVER_EXTRACTABLE.has(String(version.ext).toLowerCase())) {
       const extracted = extractTextOrCsv(data, String(version.ext).toLowerCase());
-      await persistExtraction(env.DB, token, sourceId, versionId, extracted);
+      retry.push(...prepareExtraction(env.DB, token, sourceId, versionId, extracted).stmts);
     } else {
-      await env.DB.prepare(`UPDATE source_versions SET status='uploaded' WHERE id=?`).bind(versionId).run();
+      retry.push(env.DB.prepare(`UPDATE source_versions SET status='uploaded' WHERE id=?`).bind(versionId));
     }
+    await commitExtraction(env.DB,c.get('mutationActor'),token,sourceId,versionId,version.status,'source.retry',retry);
 
     const src = await env.DB.prepare(`SELECT * FROM sources WHERE id=?`).bind(sourceId).first<any>();
     const updatedVer = await env.DB.prepare(`SELECT * FROM source_versions WHERE id=?`).bind(versionId).first<any>();
@@ -930,9 +954,11 @@ export function registerSourceRoutes(app: AppHono): void {
     const now = nowIso();
     const archiveAuth = authorizationGuard(token, c.get('mutationActor' as never) as any, 'source.archive');
     await atomicMutation(env.DB,
-      `SELECT 1 FROM sources WHERE id=? AND project=? AND removed=0 AND EXISTS (${archiveAuth.sql})`,
-      [sourceId, token, ...archiveAuth.values],
+      `SELECT 1 FROM sources WHERE id=? AND project=? AND removed=0 AND EXISTS (${archiveAuth.sql})
+       AND EXISTS(SELECT 1 FROM projects WHERE token=? AND revision=?)`,
+      [sourceId, token, ...archiveAuth.values,token,body.revision],
       [
+        auditStatement(env.DB,{organizationId:item.organization_id!,projectId:token,actorId:c.get('user')?.id??null},'source.archived',{type:'source',id:sourceId},{source_id:sourceId}),
         env.DB.prepare(`UPDATE sources SET removed=1, updated=? WHERE id=? AND project=? AND removed=0`).bind(now, sourceId, token),
         env.DB.prepare(`INSERT INTO source_events(project,source,label,detail,at) VALUES(?,?,?,?,?)`).bind(token, sourceId, 'source_removed', JSON.stringify({ label: row.label }), now),
         env.DB.prepare(`INSERT INTO events(project,label,at,before,after) VALUES(?,?,?,?,?)`).bind(token, `Source removed: ${row.label}`, now, '', row.label),

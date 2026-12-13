@@ -20,10 +20,12 @@ import {
 import { workspaceProjection, prepareRequirementApproval, workCommand } from './work';
 import { registerSourceRoutes } from './sources';
 import { registerStudioRoutes } from './studio';
+import { registerBackupRoutes } from './backups';
 import { sha256Hex, hashPassword, verifyPassword, burnPasswordHash, randomToken, uid, nowUnix, nowIso } from './crypto';
 import { safeJson, firstRow, jsonObject, RequestBodyError } from './util';
 import { atomicMutation, MutationPreconditionError } from './mutations';
-import { authorizationGuard } from './mutation-auth';
+import { ACTIVE_SESSION_SQL, activeSessionGuard, authorizationGuard } from './mutation-auth';
+import { auditStatement } from './audit';
 import { analysisCounts } from './intelligence/counts';
 import { collectStatements } from './intelligence/collect';
 import { EMBEDDING_MODEL, EMBEDDING_PREPROCESSING, EMBEDDING_BATCH_LIMIT, EMBEDDING_DIMENSIONS, decodeVector, encodeVector, WorkersAIEmbeddingProvider } from './intelligence/embeddings';
@@ -289,16 +291,21 @@ app.use('/api/*', async (c, next) => {
     } catch {
       return jsonError(403, 'This action needs a same-origin session.');
     }
+    const publicCredential = new Set([
+      '/api/v1/account/signup',
+      '/api/v1/account/signin',
+      '/api/v1/account/recovery/reset',
+    ]).has(new URL(c.req.url).pathname);
     const sessionCookie = parseCookie(c.req.header('Cookie') || '', COOKIE);
-    if (sessionCookie) {
+    if (sessionCookie && !publicCredential) {
       const secret = c.env.BRIEFREADY_CSRF_SECRET || '';
-      if (!/^[a-f0-9]{64}$/i.test(secret)) return jsonError(503,'CSRF security configuration unavailable.');
+      if (!/^[a-f0-9]{64}$/i.test(secret)) return jsonError(503,'CSRF security configuration unavailable.','csrf_unavailable');
       const supplied = c.req.header('X-CSRF-Token') || '';
-      if (!/^[a-f0-9]{64}$/i.test(supplied)) return jsonError(403,'This action needs a valid session security token.');
+      if (!/^[a-f0-9]{64}$/i.test(supplied)) return jsonError(403,'This action needs a valid session security token.','csrf_invalid');
       const suppliedBytes = Uint8Array.from(supplied.match(/../g)!, (pair) => Number.parseInt(pair,16));
       const key = await crypto.subtle.importKey('raw',Uint8Array.from(secret.match(/../g)!, (pair) => Number.parseInt(pair,16)),{name:'HMAC',hash:'SHA-256'},false,['verify']);
       const valid = await crypto.subtle.verify('HMAC',key,suppliedBytes,new TextEncoder().encode('briefready:csrf:v1:'+await sha256Hex(sessionCookie)));
-      if (!valid) return jsonError(403,'This action needs a valid session security token.');
+      if (!valid) return jsonError(403,'This action needs a valid session security token.','csrf_invalid');
     }
   }
 
@@ -337,6 +344,7 @@ const projectGuard = async (c: Context<{ Bindings: Env; Variables: AppVariables 
     if (!foundRole) return jsonError(404, 'Project unavailable.');
     role = foundRole;
   } else {
+    if (projectOrg.kind !== 'personal' || projectOrg.organization_id !== `local:${token}`) return jsonError(404,'Project unavailable.');
     user = await getIdentity(c.env.DB, cookie ?? '');
     if (cookie && !user && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase())) {
       return jsonError(401, 'Sign in again before making changes.');
@@ -361,6 +369,7 @@ app.use('/api/v1/projects/:token/*', projectGuard);
 app.notFound((c) => jsonError(404, 'Not found'));
 
 app.onError((err, c) => {
+  if (err instanceof MutationPreconditionError) return jsonError(409,err.message,'mutation_conflict');
   if (err instanceof HttpError) return jsonError(err.status, err.message, err.code, err.field);
   if (err instanceof RequestBodyError) return jsonError(err.status, err.message);
   if (err instanceof GroqProviderError) return jsonError(503, err.message);
@@ -450,8 +459,6 @@ app.post('/api/v1/account/signin', async (c) => {
   const expires = now + SESSION_TTL_SECONDS;
   const statements: D1PreparedStatement[] = [
     env.DB.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
-    env.DB.prepare(`INSERT OR IGNORE INTO organizations(id,name,kind,created) VALUES(?,?,'personal',?)`).bind(`personal:${row.id}`, `${row.handle}'s workspace`, nowIso()),
-    env.DB.prepare(`INSERT OR IGNORE INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,'Owner',?)`).bind(`personal:${row.id}`, row.id, nowIso()),
   ];
   if (verification.needsRehash) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -496,7 +503,7 @@ app.get('/api/v1/account/csrf', async (c) => {
 
 app.get('/api/v1/account/sessions',async(c)=>{
   const cookie=parseCookie(c.req.header('Cookie')||'',COOKIE); const user=await requireAuth(c.env.DB,cookie??''); const currentDigest=await sha256Hex(cookie!);
-  const result=await c.env.DB.prepare(`SELECT id,created,last_seen,expires,(digest=?) AS current FROM sessions WHERE user_id=? AND expires>? ORDER BY last_seen DESC,id LIMIT 50`)
+  const result=await c.env.DB.prepare(`SELECT id,created,last_seen,expires,(digest=?) AS current FROM sessions WHERE user_id=? AND expires>? AND security_version=(SELECT security_version FROM users WHERE id=sessions.user_id) AND julianday(last_seen)>julianday('now','-30 minutes') ORDER BY last_seen DESC,id LIMIT 50`)
     .bind(currentDigest,user.id,nowUnix()).all<any>();
   return c.json({sessions:result.results??[]});
 });
@@ -505,7 +512,7 @@ app.delete('/api/v1/account/sessions/:id',async(c)=>{
   const cookie=parseCookie(c.req.header('Cookie')||'',COOKIE); const user=await requireAuth(c.env.DB,cookie??''); const digest=await sha256Hex(cookie!); const id=c.req.param('id');
   const target=await c.env.DB.prepare(`SELECT digest FROM sessions WHERE id=? AND user_id=?`).bind(id,user.id).first<any>();
   if(!target)return jsonError(404,'Session unavailable.');
-  await atomicMutation(c.env.DB,`SELECT 1 FROM sessions WHERE digest=? AND user_id=? AND expires>?`,[digest,user.id,nowUnix()],[
+  await atomicMutation(c.env.DB,ACTIVE_SESSION_SQL,[user.id,digest],[
     c.env.DB.prepare(`DELETE FROM sessions WHERE id=? AND user_id=?`).bind(id,user.id),
     c.env.DB.prepare(`INSERT INTO security_events(id,user_id,action,outcome,request_id,detail,at) VALUES(?,?,?,'success',?,?,?)`).bind(uid(),user.id,'session_revoked',uid(),JSON.stringify({session_id:id}),nowIso()),
   ]);
@@ -515,7 +522,7 @@ app.delete('/api/v1/account/sessions/:id',async(c)=>{
 
 app.post('/api/v1/account/sessions/revoke-others',async(c)=>{
   const cookie=parseCookie(c.req.header('Cookie')||'',COOKIE); const user=await requireAuth(c.env.DB,cookie??''); const digest=await sha256Hex(cookie!);
-  await atomicMutation(c.env.DB,`SELECT 1 FROM sessions WHERE user_id=? AND digest=? AND expires>?`,[user.id,digest,nowUnix()],[
+  await atomicMutation(c.env.DB,ACTIVE_SESSION_SQL,[user.id,digest],[
     c.env.DB.prepare(`DELETE FROM sessions WHERE user_id=? AND digest<>?`).bind(user.id,digest),
     c.env.DB.prepare(`INSERT INTO security_events(id,user_id,action,outcome,request_id,detail,at) VALUES(?,?,?,'success',?,?,?)`).bind(uid(),user.id,'other_sessions_revoked',uid(),'{}',nowIso()),
   ]);
@@ -525,21 +532,22 @@ app.post('/api/v1/account/sessions/revoke-others',async(c)=>{
 app.post('/api/v1/account/password',async(c)=>{
   const body=await jsonObject<{current_password?:string;new_password?:string}>(c.req); const cookie=parseCookie(c.req.header('Cookie')||'',COOKIE);
   const user=await requireAuth(c.env.DB,cookie??'');
-  if(typeof body.current_password!=='string'||typeof body.new_password!=='string'||body.new_password.length<12||body.new_password.length>128)return jsonError(422,'Use a new password between 12 and 128 characters.');
+  if(typeof body.current_password!=='string'||body.current_password.length<12||body.current_password.length>128||typeof body.new_password!=='string'||body.new_password.length<12||body.new_password.length>128)return jsonError(422,'Use a new password between 12 and 128 characters.');
+  if(!(await consumeAuthRateLimit(c.env.DB,'password-change:'+await sha256Hex(user.id),5,900)))return jsonError(429,'Password changes are temporarily limited. Try again later.');
   const account=await c.env.DB.prepare(`SELECT password_hash,security_version FROM users WHERE id=?`).bind(user.id).first<any>();
   const verified=account?await verifyPassword(body.current_password,account.password_hash):{valid:false,needsRehash:false};
   if(!verified.valid)return jsonError(401,'Current password is incorrect.');
   const salt=crypto.getRandomValues(new Uint8Array(16)); const passwordHash=await hashPassword(body.new_password,salt); const oldDigest=await sha256Hex(cookie!);
   const raw=randomToken(); const newDigest=await sha256Hex(raw); const now=nowUnix(); const expires=now+SESSION_TTL_SECONDS; const newSessionId=uid(); const stamp=nowIso();
   try{
-    await atomicMutation(c.env.DB,`SELECT 1 FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=? AND u.password_hash=? AND u.security_version=? AND s.digest=? AND s.expires>?`,
-      [user.id,account.password_hash,account.security_version,oldDigest,now],[
+    await atomicMutation(c.env.DB,`SELECT 1 FROM users WHERE id=? AND password_hash=? AND security_version=?`,
+      [user.id,account.password_hash,account.security_version],[
         c.env.DB.prepare(`UPDATE users SET password_hash=?,security_version=security_version+1 WHERE id=? AND password_hash=? AND security_version=?`).bind(passwordHash,user.id,account.password_hash,account.security_version),
         c.env.DB.prepare(`DELETE FROM sessions WHERE user_id=?`).bind(user.id),
         c.env.DB.prepare(`INSERT INTO sessions(digest,user_id,expires,id,created,last_seen,security_version) VALUES(?,?,?,?,?,?,?)`).bind(newDigest,user.id,expires,newSessionId,stamp,stamp,Number(account.security_version)+1),
         c.env.DB.prepare(`DELETE FROM account_recovery_codes WHERE user_id=?`).bind(user.id),
         c.env.DB.prepare(`INSERT INTO security_events(id,user_id,action,outcome,request_id,detail,at) VALUES(?,?,?,'success',?,?,?)`).bind(uid(),user.id,'password_changed',uid(),'{}',stamp),
-      ]);
+      ],[activeSessionGuard(user.id,oldDigest)]);
   }catch(error){if(error instanceof MutationPreconditionError)return jsonError(409,'Session or password changed. Sign in again.');throw error;}
   c.header('Set-Cookie',cookieHeaderValue(raw,c.req.url));
   return c.json({changed:true});
@@ -547,31 +555,32 @@ app.post('/api/v1/account/password',async(c)=>{
 
 app.post('/api/v1/account/recovery/codes',async(c)=>{
   const body=await jsonObject<{password?:string}>(c.req); const cookie=parseCookie(c.req.header('Cookie')||'',COOKIE); const user=await requireAuth(c.env.DB,cookie??'');
-  if(typeof body.password!=='string')return jsonError(422,'Re-enter your password to issue recovery codes.');
+  if(typeof body.password!=='string'||body.password.length<12||body.password.length>128)return jsonError(422,'Re-enter your password to issue recovery codes.');
+  if(!(await consumeAuthRateLimit(c.env.DB,'recovery-issue:'+await sha256Hex(user.id),5,900)))return jsonError(429,'Recovery code requests are temporarily limited. Try again later.');
   const account=await c.env.DB.prepare(`SELECT password_hash,security_version FROM users WHERE id=?`).bind(user.id).first<any>();
   if(!account||!(await verifyPassword(body.password,account.password_hash)).valid)return jsonError(401,'Password confirmation failed.');
-  if(!(await consumeAuthRateLimit(c.env.DB,'recovery-issue:'+await sha256Hex(user.id),3,86400)))return jsonError(429,'Recovery codes were issued too recently. Try again later.');
   const batch=uid(); const stamp=nowIso(); const codes=Array.from({length:10},()=>toHex(crypto.getRandomValues(new Uint8Array(16))));
   const statements:D1PreparedStatement[]=[c.env.DB.prepare(`DELETE FROM account_recovery_codes WHERE user_id=?`).bind(user.id)];
   for(const code of codes)statements.push(c.env.DB.prepare(`INSERT INTO account_recovery_codes(digest,user_id,batch_id,created,used_at) VALUES(?,?,?,?,NULL)`).bind(await sha256Hex('briefready:recovery:v1:'+code),user.id,batch,stamp));
   statements.push(c.env.DB.prepare(`INSERT INTO security_events(id,user_id,action,outcome,request_id,detail,at) VALUES(?,?,?,'success',?,?,?)`).bind(uid(),user.id,'recovery_codes_issued',uid(),JSON.stringify({count:codes.length,batch}),stamp));
   const oldDigest=await sha256Hex(cookie!);
-  try{await atomicMutation(c.env.DB,`SELECT 1 FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=? AND u.password_hash=? AND u.security_version=? AND s.digest=? AND s.expires>?`,[user.id,account.password_hash,account.security_version,oldDigest,nowUnix()],statements);}
+  try{await atomicMutation(c.env.DB,`SELECT 1 FROM users WHERE id=? AND password_hash=? AND security_version=?`,[user.id,account.password_hash,account.security_version],statements,[activeSessionGuard(user.id,oldDigest)]);}
   catch(error){if(error instanceof MutationPreconditionError)return jsonError(409,'Session or account changed. Retry after re-authenticating.');throw error;}
   return c.json({batch_id:batch,codes,issued_at:stamp,warning:'These codes are shown once. Store them offline; anyone with a code can reset this account.'},201);
 });
 
 app.post('/api/v1/account/recovery/reset',async(c)=>{
   const body=await jsonObject<{handle?:string;code?:string;new_password?:string}>(c.req); const handle=String(body.handle||'').trim().toLowerCase();
+  const generic=()=>c.json({detail:'If the account and recovery code match, the password was reset. Otherwise no change was made.'},200);
   const ip=(c.req.header('cf-connecting-ip')||'local').slice(0,80); const scope='recovery:'+await sha256Hex(ip+'|'+handle);
   const ipAllowed=await consumeAuthRateLimit(c.env.DB,'recovery-ip:'+await sha256Hex(ip),20,900);
   const accountAllowed=await consumeAuthRateLimit(c.env.DB,scope,5,900);
   const validShape=/^[a-z0-9_.-]{3,48}$/.test(handle)&&typeof body.code==='string'&&/^[a-f0-9]{32}$/i.test(body.code)&&typeof body.new_password==='string'&&body.new_password.length>=12&&body.new_password.length<=128;
-  if(!ipAllowed||!accountAllowed||!validShape){await burnPasswordHash('Invalid recovery attempt.');return c.json({reset:false,detail:'If the account and recovery code match, the password is reset. Otherwise no change is made.'});}
+  if(!ipAllowed||!accountAllowed||!validShape){await burnPasswordHash('Invalid recovery attempt.');await appendSecurityEvent(c.env.DB,null,'recovery_reset','denied',{handle_hash:await sha256Hex(handle||'invalid')});return generic();}
   const user=await c.env.DB.prepare(`SELECT id FROM users WHERE handle=?`).bind(handle).first<any>();
-  if(!user){await burnPasswordHash('Invalid recovery attempt.');return c.json({reset:false,detail:'If the account and recovery code match, the password is reset. Otherwise no change is made.'});}
-  const codeDigest=await sha256Hex('briefready:recovery:v1:'+body.code); const code=await c.env.DB.prepare(`SELECT batch_id FROM account_recovery_codes WHERE digest=? AND user_id=? AND used_at IS NULL`).bind(codeDigest,user.id).first<any>();
-  if(!code){await burnPasswordHash('Invalid recovery attempt.');return c.json({reset:false,detail:'If the account and recovery code match, the password is reset. Otherwise no change is made.'});}
+  if(!user){await burnPasswordHash('Invalid recovery attempt.');await appendSecurityEvent(c.env.DB,null,'recovery_reset','denied',{handle_hash:await sha256Hex(handle)});return generic();}
+  const normalizedCode=body.code!.toLowerCase(); const codeDigest=await sha256Hex('briefready:recovery:v1:'+normalizedCode); const code=await c.env.DB.prepare(`SELECT batch_id FROM account_recovery_codes WHERE digest=? AND user_id=? AND used_at IS NULL`).bind(codeDigest,user.id).first<any>();
+  if(!code){await burnPasswordHash('Invalid recovery attempt.');await appendSecurityEvent(c.env.DB,user.id,'recovery_reset','denied');return generic();}
   const salt=crypto.getRandomValues(new Uint8Array(16)); const passwordHash=await hashPassword(body.new_password!,salt); const stamp=nowIso();
   try{
     await atomicMutation(c.env.DB,`SELECT 1 FROM account_recovery_codes r JOIN users u ON u.id=r.user_id WHERE r.digest=? AND r.user_id=? AND r.batch_id=? AND r.used_at IS NULL`,
@@ -581,8 +590,8 @@ app.post('/api/v1/account/recovery/reset',async(c)=>{
         c.env.DB.prepare(`DELETE FROM sessions WHERE user_id=?`).bind(user.id),
         c.env.DB.prepare(`INSERT INTO security_events(id,user_id,action,outcome,request_id,detail,at) VALUES(?,?,?,'success',?,?,?)`).bind(uid(),user.id,'recovery_reset',uid(),JSON.stringify({batch:code.batch_id}),stamp),
       ]);
-  }catch(error){if(error instanceof MutationPreconditionError)return c.json({reset:false,detail:'If the account and recovery code match, the password is reset. Otherwise no change is made.'});throw error;}
-  return c.json({reset:true,detail:'If the account and recovery code match, the password is reset. Otherwise no change is made.'});
+  }catch(error){if(error instanceof MutationPreconditionError){await appendSecurityEvent(c.env.DB,user.id,'recovery_reset','denied');return generic();}throw error;}
+  return generic();
 });
 
 app.get('/api/v1/account/projects', async (c) => {
@@ -619,11 +628,11 @@ app.post('/api/v1/organizations', async (c) => {
   const now = nowIso();
   const digest = await sha256Hex(cookie!);
   try {
-    await atomicMutation(c.env.DB, `SELECT 1 FROM sessions WHERE user_id=? AND digest=? AND expires>unixepoch()`, [user.id,digest], [
+    await atomicMutation(c.env.DB, `SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM organizations WHERE id=?)`, [id], [
       c.env.DB.prepare(`INSERT INTO organizations(id,name,kind,created) VALUES(?,?,'team',?)`).bind(id,name,now),
       c.env.DB.prepare(`INSERT INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,'Owner',?)`).bind(id,user.id,now),
-      c.env.DB.prepare(`INSERT INTO audit_events(id,organization_id,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,?,'organization.created','organization',?,'success',?,'{}',?)`).bind(uid(),id,user.id,id,uid(),now),
-    ]);
+      auditStatement(c.env.DB,{organizationId:id,actorId:user.id},'organization.created',{type:'organization',id}, {},uid(),now),
+    ],[activeSessionGuard(user.id,digest)]);
   } catch (error) {
     if (error instanceof MutationPreconditionError) return jsonError(401, 'Sign in again before creating an organization.');
     throw error;
@@ -655,14 +664,16 @@ app.get('/api/v1/organizations/:organization/audit',async(c)=>{
   const limit=Math.min(100,Math.max(1,Number.parseInt(c.req.query('limit')||'50',10)||50));
   const before=c.req.query('before')||'9999-12-31T23:59:59.999Z'; const beforeId=c.req.query('before_id')||'~';
   if(before.length>40||beforeId.length>100)return jsonError(422,'Invalid audit cursor.');
-  const rows=await c.env.DB.prepare(`SELECT id,project,actor,action,resource_type,resource_id,outcome,request_id,detail,at FROM audit_events
-    WHERE organization_id=? AND (at<? OR (at=? AND id<?)) ORDER BY at DESC,id DESC LIMIT ?`).bind(organization,before,before,beforeId,limit).all<any>();
+  const rows=await c.env.DB.prepare(`SELECT a.id,a.project,a.actor,a.action,a.resource_type,a.resource_id,a.outcome,a.request_id,a.detail,a.at FROM audit_events a
+    WHERE a.organization_id=? AND (a.at<? OR (a.at=? AND a.id<?))
+      AND (a.project IS NULL OR EXISTS(SELECT 1 FROM members m WHERE m.project=a.project AND m.user_id=?))
+    ORDER BY a.at DESC,a.id DESC LIMIT ?`).bind(organization,before,before,beforeId,user.id,limit).all<any>();
   return c.json({events:rows.results??[],next_cursor:rows.results?.length===limit?{before:rows.results.at(-1).at,before_id:rows.results.at(-1).id}:null});
 });
 
 app.get('/api/v1/organizations/:organization/members',async(c)=>{
   const cookie=parseCookie(c.req.header('Cookie')||'',COOKIE); const user=await requireAuth(c.env.DB,cookie??''); const organization=c.req.param('organization');
-  const access=await c.env.DB.prepare(`SELECT role FROM organization_members WHERE organization_id=? AND user_id=?`).bind(organization,user.id).first<any>();
+  const access=await c.env.DB.prepare(`SELECT om.role FROM organization_members om JOIN organizations o ON o.id=om.organization_id WHERE om.organization_id=? AND om.user_id=? AND o.archived_at IS NULL AND o.kind<>'quarantine'`).bind(organization,user.id).first<any>();
   if(!access)return jsonError(404,'Organization unavailable.');
   const result=await c.env.DB.prepare(`SELECT u.id AS user_id,u.handle,om.role,om.created FROM organization_members om JOIN users u ON u.id=om.user_id WHERE om.organization_id=? ORDER BY CASE om.role WHEN 'Owner' THEN 0 WHEN 'Admin' THEN 1 ELSE 2 END,u.handle LIMIT 250`).bind(organization).all<any>();
   return c.json({members:result.results??[],can_manage:access.role==='Owner'||access.role==='Admin'});
@@ -682,13 +693,13 @@ app.post('/api/v1/organizations/:organization/invitations', async (c) => {
   const now = nowUnix(); const digest = await sha256Hex(cookie!); const invite = randomToken(); const inviteDigest = await sha256Hex(invite);
   const created = nowIso(); const expiry = now + 86400;
   try {
-    await atomicMutation(c.env.DB, `SELECT 1 FROM organization_members om JOIN organizations o ON o.id=om.organization_id JOIN sessions s ON s.user_id=om.user_id
-      WHERE om.organization_id=? AND om.user_id=? AND (om.role='Owner' OR (om.role='Admin' AND ?='Member')) AND o.archived_at IS NULL AND o.kind='team' AND s.digest=? AND s.expires>?`,
-      [organization,user.id,inviteRole,digest,now], [
+    await atomicMutation(c.env.DB, `SELECT 1 FROM organization_members om JOIN organizations o ON o.id=om.organization_id
+      WHERE om.organization_id=? AND om.user_id=? AND (om.role='Owner' OR (om.role='Admin' AND ?='Member')) AND o.archived_at IS NULL AND o.kind IN ('team','personal')`,
+      [organization,user.id,inviteRole], [
         c.env.DB.prepare(`DELETE FROM organization_invitations WHERE organization_id=? AND invited=?`).bind(organization,invitee.id),
         c.env.DB.prepare(`INSERT INTO organization_invitations(digest,organization_id,invited,role,expires,created_by,created) VALUES(?,?,?,?,?,?,?)`).bind(inviteDigest,organization,invitee.id,inviteRole,expiry,user.id,created),
-        c.env.DB.prepare(`INSERT INTO audit_events(id,organization_id,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,?,'organization.invitation_created','invitation',?,'success',?,?,?)`).bind(uid(),organization,user.id,handle,uid(),JSON.stringify({role:inviteRole}),created),
-      ]);
+        auditStatement(c.env.DB,{organizationId:organization,actorId:user.id},'organization.invitation_created',{type:'invitation',id:invitee.id},{role:inviteRole},uid(),created),
+      ],[activeSessionGuard(user.id,digest)]);
   } catch (error) {
     if (error instanceof MutationPreconditionError) return jsonError(404,'Organization unavailable.');
     throw error;
@@ -705,6 +716,7 @@ app.patch('/api/v1/organizations/:organization/members/:uid', async (c) => {
   if (!sessionRole || (sessionRole.role!=='Owner' && (sessionRole.role!=='Admin' || nextRole!=='Member'))) return jsonError(404,'Organization member unavailable.');
   const targetRow=await c.env.DB.prepare(`SELECT role FROM organization_members WHERE organization_id=? AND user_id=?`).bind(organization,target).first<any>();
   if (!targetRow) return jsonError(404,'Organization member unavailable.');
+  if (sessionRole.role==='Admin' && targetRow.role!=='Member') return jsonError(403,'Only an Owner can change administrator roles.');
   if ((targetRow.role==='Owner' || nextRole==='Owner') && sessionRole.role!=='Owner') return jsonError(403,'Only an organization Owner can manage Owners.');
   try {
     await atomicMutation(c.env.DB,`SELECT 1 FROM organization_members om JOIN organizations o ON o.id=om.organization_id JOIN sessions s ON s.user_id=om.user_id
@@ -713,30 +725,42 @@ app.patch('/api/v1/organizations/:organization/members/:uid', async (c) => {
       AND (?='Owner' OR (SELECT COUNT(*) FROM organization_members WHERE organization_id=? AND role='Owner')>1)`,
       [organization,user.id,sessionRole.role,digest,organization,target,targetRow.role,targetRow.role==='Owner'&&nextRole!=='Owner'?'Member':'Owner',organization], [
         c.env.DB.prepare(`UPDATE organization_members SET role=? WHERE organization_id=? AND user_id=? AND role=?`).bind(nextRole,organization,target,targetRow.role),
-        c.env.DB.prepare(`INSERT INTO audit_events(id,organization_id,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,?,'organization.member_role_changed','member',?,'success',?,?,?)`).bind(uid(),organization,user.id,target,uid(),JSON.stringify({from:targetRow.role,to:nextRole}),nowIso()),
-      ]);
+        auditStatement(c.env.DB,{organizationId:organization,actorId:user.id},'organization.member_role_changed',{type:'member',id:target},{from:targetRow.role,to:nextRole}),
+      ],[activeSessionGuard(user.id,digest)]);
   } catch (error) { if(error instanceof MutationPreconditionError)return jsonError(409,'Membership changed or the last Owner cannot be demoted.'); throw error; }
   return c.json({organization_id:organization,user_id:target,role:nextRole});
 });
 
 app.delete('/api/v1/organizations/:organization/members/:uid', async (c) => {
   const cookie=parseCookie(c.req.header('Cookie')||'',COOKIE); const user=await requireAuth(c.env.DB,cookie??'');
+  const body=await jsonObject<{replacement_owner?:string}>(c.req); const replacementOwner=body.replacement_owner||null;
   const organization=c.req.param('organization'); const target=c.req.param('uid'); const digest=await sha256Hex(cookie!);
   const actor=await c.env.DB.prepare(`SELECT role FROM organization_members WHERE organization_id=? AND user_id=?`).bind(organization,user.id).first<any>();
   const targetRow=await c.env.DB.prepare(`SELECT role FROM organization_members WHERE organization_id=? AND user_id=?`).bind(organization,target).first<any>();
   if(!actor||!targetRow||(actor.role!=='Owner'&&(actor.role!=='Admin'||targetRow.role!=='Member')))return jsonError(404,'Organization member unavailable.');
+  if(replacementOwner===target)return jsonError(422,'Choose a different active project member as replacement owner.');
+  const now=nowIso();
   try {
-    await atomicMutation(c.env.DB,`SELECT 1 FROM organization_members a JOIN organizations o ON o.id=a.organization_id JOIN sessions s ON s.user_id=a.user_id
-      WHERE a.organization_id=? AND a.user_id=? AND a.role=? AND o.archived_at IS NULL AND s.digest=? AND s.expires>unixepoch()
+    await atomicMutation(c.env.DB,`SELECT 1 FROM organization_members a JOIN organizations o ON o.id=a.organization_id
+      WHERE a.organization_id=? AND a.user_id=? AND a.role=? AND o.archived_at IS NULL AND o.kind<>'quarantine'
       AND EXISTS(SELECT 1 FROM organization_members t WHERE t.organization_id=? AND t.user_id=? AND t.role=?)
-      AND (?<>'Owner' OR (SELECT COUNT(*) FROM organization_members WHERE organization_id=? AND role='Owner')>1)`,
-      [organization,user.id,actor.role,digest,organization,target,targetRow.role,targetRow.role,organization], [
-        c.env.DB.prepare(`DELETE FROM organization_invitations WHERE organization_id=? AND invited=?`).bind(organization,target),
+      AND (?<>'Owner' OR (SELECT COUNT(*) FROM organization_members WHERE organization_id=? AND role='Owner')>1)
+      AND ( ? IS NULL OR EXISTS(SELECT 1 FROM organization_members ro WHERE ro.organization_id=? AND ro.user_id=?))
+      AND NOT EXISTS(SELECT 1 FROM projects p JOIN members pm ON pm.project=p.token WHERE p.organization_id=? AND pm.user_id=? AND pm.role='Owner'
+        AND (SELECT COUNT(*) FROM members other WHERE other.project=p.token AND other.role='Owner')<=1
+        AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM members replacement WHERE replacement.project=p.token AND replacement.user_id=?)))`,
+      [organization,user.id,actor.role,organization,target,targetRow.role,targetRow.role,organization,replacementOwner,organization,replacementOwner,organization,target,replacementOwner,replacementOwner], [
+        c.env.DB.prepare(`UPDATE members SET role='Owner' WHERE user_id=? AND project IN (SELECT p.token FROM projects p JOIN members sole ON sole.project=p.token
+          WHERE p.organization_id=? AND sole.user_id=? AND sole.role='Owner' AND (SELECT COUNT(*) FROM members other WHERE other.project=p.token AND other.role='Owner')<=1)
+          AND EXISTS(SELECT 1 FROM organization_members ro WHERE ro.organization_id=? AND ro.user_id=?)`).bind(replacementOwner,organization,target,organization,replacementOwner),
+        c.env.DB.prepare(`DELETE FROM invitations WHERE project IN (SELECT token FROM projects WHERE organization_id=?) AND (invited=? OR created_by=?)`).bind(organization,target,target),
+        c.env.DB.prepare(`DELETE FROM members WHERE project IN (SELECT token FROM projects WHERE organization_id=?) AND user_id=?`).bind(organization,target),
+        c.env.DB.prepare(`DELETE FROM organization_invitations WHERE organization_id=? AND (invited=? OR created_by=?)`).bind(organization,target,target),
         c.env.DB.prepare(`DELETE FROM organization_members WHERE organization_id=? AND user_id=? AND role=?`).bind(organization,target,targetRow.role),
-        c.env.DB.prepare(`INSERT INTO audit_events(id,organization_id,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,?,'organization.member_removed','member',?,'success',?,'{}',?)`).bind(uid(),organization,user.id,target,uid(),nowIso()),
-      ]);
-  } catch(error){if(error instanceof MutationPreconditionError)return jsonError(409,'Membership changed or the last Owner cannot be removed.');throw error;}
-  return c.json({removed:true,organization_id:organization,user_id:target});
+        auditStatement(c.env.DB,{organizationId:organization,actorId:user.id},'organization.member_removed',{type:'member',id:target},{project_grants_revoked:true,...(replacementOwner?{replacement_owner:replacementOwner}:{})},uid(),now),
+      ],[activeSessionGuard(user.id,digest)]);
+  } catch(error){if(error instanceof MutationPreconditionError)return jsonError(409,'Membership changed, the last organization owner cannot be removed, or a project needs a valid replacement owner.');throw error;}
+  return c.json({removed:true,organization_id:organization,user_id:target,replacement_owner:replacementOwner});
 });
 
 app.post('/api/v1/account/join-organization', async (c) => {
@@ -746,20 +770,26 @@ app.post('/api/v1/account/join-organization', async (c) => {
   const cookie = parseCookie(c.req.header('Cookie') || '', COOKIE);
   const user = await requireAuth(c.env.DB, cookie ?? '');
   const digest = await sha256Hex(token); const sessionDigest = await sha256Hex(cookie!); const now = nowUnix();
+  const invitation = await c.env.DB.prepare(`SELECT organization_id,role,expires,created_by FROM organization_invitations
+    WHERE digest=? AND invited=? AND expires>?`).bind(digest,user.id,now).first<any>();
+  if(!invitation)return jsonError(404,'Invitation unavailable.');
   try {
-    await atomicMutation(c.env.DB, `SELECT 1 FROM organization_invitations i JOIN organizations o ON o.id=i.organization_id JOIN sessions s ON s.user_id=i.invited
-      WHERE i.digest=? AND i.invited=? AND i.expires>? AND o.archived_at IS NULL AND o.kind='team' AND s.digest=? AND s.expires>? AND NOT EXISTS
-      (SELECT 1 FROM organization_members om WHERE om.organization_id=i.organization_id AND om.user_id=i.invited)`,
-      [digest,user.id,now,sessionDigest,now], [
-        c.env.DB.prepare(`INSERT INTO organization_members(organization_id,user_id,role,created) SELECT organization_id,invited,role,? FROM organization_invitations WHERE digest=?`).bind(nowIso(),digest),
+    await atomicMutation(c.env.DB, `SELECT 1 FROM organization_invitations i JOIN organizations o ON o.id=i.organization_id
+      WHERE i.digest=? AND i.invited=? AND i.organization_id=? AND i.role=? AND i.expires=? AND i.created_by=?
+      AND i.expires>? AND o.archived_at IS NULL AND o.kind IN ('team','personal')
+      AND EXISTS(SELECT 1 FROM organization_members creator WHERE creator.organization_id=i.organization_id AND creator.user_id=i.created_by
+        AND (creator.role='Owner' OR (creator.role='Admin' AND i.role='Member')))
+      AND NOT EXISTS(SELECT 1 FROM organization_members om WHERE om.organization_id=i.organization_id AND om.user_id=i.invited)`,
+      [digest,user.id,invitation.organization_id,invitation.role,invitation.expires,invitation.created_by,now], [
+        c.env.DB.prepare(`INSERT INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,?,?)`).bind(invitation.organization_id,user.id,invitation.role,nowIso()),
         c.env.DB.prepare(`DELETE FROM organization_invitations WHERE digest=? AND invited=?`).bind(digest,user.id),
-      ]);
+        auditStatement(c.env.DB,{organizationId:invitation.organization_id,actorId:user.id},'organization.invitation_accepted',{type:'member',id:user.id},{role:invitation.role}),
+      ],[activeSessionGuard(user.id,sessionDigest)]);
   } catch (error) {
     if (error instanceof MutationPreconditionError) return jsonError(404,'Invitation unavailable.');
     throw error;
   }
-  const row = await c.env.DB.prepare(`SELECT organization_id,role FROM organization_members WHERE user_id=? AND organization_id=(SELECT organization_id FROM organization_invitations WHERE digest=?)`).bind(user.id,digest).first<any>();
-  return c.json({ joined:true, organization_id:row?.organization_id ?? null });
+  return c.json({ joined:true, organization_id:invitation.organization_id, role:invitation.role });
 });
 
 app.post('/api/v1/account/join', async (c) => {
@@ -769,27 +799,31 @@ app.post('/api/v1/account/join', async (c) => {
   const invitationDigest = await sha256Hex(body.invitation);
   const cookie = parseCookie(c.req.header('Cookie') || '', COOKIE);
   const user = await requireAuth(env.DB, cookie ?? '');
-  const row = await env.DB.prepare(`SELECT i.*,p.organization_id,o.kind,o.archived_at FROM invitations i JOIN projects p ON p.token=i.project JOIN organizations o ON o.id=p.organization_id
-    WHERE i.digest=? AND i.invited=? AND i.expires>?`).bind(invitationDigest, user.id, nowUnix()).first<{ project: string; role: string; organization_id: string; kind: string; archived_at: string | null }>();
+  const now = nowUnix();
+  const row = await env.DB.prepare(`SELECT i.project,i.role,i.created_by,p.organization_id,o.kind,o.archived_at FROM invitations i
+    JOIN projects p ON p.token=i.project JOIN organizations o ON o.id=p.organization_id
+    WHERE i.digest=? AND i.invited=? AND i.expires>?`).bind(invitationDigest, user.id, now).first<any>();
   if (!row || row.kind === 'quarantine' || row.archived_at) return jsonError(404, 'Invitation unavailable.');
   if (!['Editor', 'Reviewer', 'Viewer'].includes(row.role)) return jsonError(404, 'Invitation unavailable.');
   if (await roleOf(env.DB, row.project, user.id)) return jsonError(409, 'Already a member.');
   const sessionDigest = await sha256Hex(cookie!);
   try {
-    await atomicMutation(env.DB, `SELECT 1 FROM invitations i
-      JOIN sessions s ON s.user_id=i.invited
-      JOIN projects p ON p.token=i.project
+    await atomicMutation(env.DB, `SELECT 1 FROM invitations i JOIN projects p ON p.token=i.project
       JOIN organizations o ON o.id=p.organization_id AND o.archived_at IS NULL AND o.kind<>'quarantine'
-      WHERE i.digest=? AND i.invited=? AND i.project=? AND i.role=? AND i.expires>unixepoch()
-      AND s.digest=? AND s.expires>unixepoch()
+      WHERE i.digest=? AND i.invited=? AND i.project=? AND i.role=? AND i.expires>? AND i.created_by IS ?
+      AND ((o.kind IN ('team','personal') AND EXISTS(SELECT 1 FROM organization_members active WHERE active.organization_id=o.id AND active.user_id=i.invited))
+        OR (o.kind='personal' AND o.id='legacy:'||p.token))
+      AND (i.created_by IS NULL OR EXISTS(SELECT 1 FROM organization_members creator WHERE creator.organization_id=o.id AND creator.user_id=i.created_by))
       AND NOT EXISTS (SELECT 1 FROM members m WHERE m.project=i.project AND m.user_id=i.invited)`,
-      [invitationDigest, user.id, row.project, row.role, sessionDigest], [
-        env.DB.prepare(`INSERT OR IGNORE INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,'Member',?)`).bind(row.organization_id,user.id,nowIso()),
+      [invitationDigest, user.id, row.project, row.role, now,row.created_by], [
+        env.DB.prepare(`INSERT OR IGNORE INTO organization_members(organization_id,user_id,role,created)
+          SELECT p.organization_id,?, 'Member', ? FROM projects p JOIN organizations o ON o.id=p.organization_id
+          WHERE p.token=? AND o.kind='personal' AND o.id='legacy:'||p.token`).bind(user.id,nowIso(),row.project),
         env.DB.prepare('INSERT INTO members(project,user_id,role) VALUES(?,?,?)').bind(row.project, user.id, row.role),
         env.DB.prepare('DELETE FROM invitations WHERE digest=? AND invited=?').bind(invitationDigest, user.id),
-        env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`)
-          .bind(row.project, user.id, 'Accepted invitation', user.id, nowIso()),
-      ]);
+        env.DB.prepare(`INSERT INTO activity(project,actor,action,target,at) VALUES(?,?,?,?,?)`).bind(row.project, user.id, 'Accepted invitation', user.id, nowIso()),
+        auditStatement(env.DB,{organizationId:row.organization_id,projectId:row.project,actorId:user.id},'project.invitation_accepted',{type:'member',id:user.id}),
+      ],[activeSessionGuard(user.id,sessionDigest)]);
   } catch (error) {
     if (error instanceof MutationPreconditionError) return jsonError(409, 'Invitation is no longer available.');
     throw error;
@@ -810,6 +844,34 @@ app.post('/api/projects', async (c) => {
   const body = await jsonObject<{ name?: string; project_type?: string; use_groq?: boolean; source: string; allow_local_fallback?: boolean; organization_id?: string }>(c.req);
   const source = (body.source || '').trim();
   if (!source || source.length > 8000) return jsonError(422, 'Enter a client request of up to 8,000 characters.');
+
+  const token = randomToken(24);
+  let organizationId = user ? `personal:${user.id}` : `local:${token}`;
+  let createPersonalOrganization = false;
+  let organizationGuard: { sql:string; values:Array<string|number|null> } | null = null;
+  if (user) {
+    if (body.organization_id) {
+      const authorizedOrganization = await env.DB.prepare(`SELECT o.id,om.role FROM organizations o JOIN organization_members om ON om.organization_id=o.id
+        WHERE o.id=? AND om.user_id=? AND o.archived_at IS NULL AND o.kind<>'quarantine'`).bind(body.organization_id,user.id).first<any>();
+      if (!authorizedOrganization) return jsonError(404,'Organization unavailable.');
+      if (!['Owner','Admin'].includes(authorizedOrganization.role)) return jsonError(403,'An organization Owner or Admin must create projects in this workspace.');
+      organizationId = authorizedOrganization.id;
+      organizationGuard={sql:`SELECT 1 FROM organizations o JOIN organization_members om ON om.organization_id=o.id
+        WHERE o.id=? AND om.user_id=? AND om.role IN ('Owner','Admin') AND o.archived_at IS NULL AND o.kind<>'quarantine'`,values:[organizationId,user.id]};
+    } else {
+      const personal = await env.DB.prepare(`SELECT o.id,o.kind,o.archived_at,om.role FROM organizations o LEFT JOIN organization_members om ON om.organization_id=o.id AND om.user_id=? WHERE o.id=?`)
+        .bind(user.id,organizationId).first<any>();
+      if (!personal) {
+        createPersonalOrganization=true;
+        organizationGuard={sql:`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM organizations WHERE id=?)`,values:[organizationId]};
+      } else if (personal.role!=='Owner' || personal.kind==='quarantine' || personal.archived_at) {
+        return jsonError(404,'Personal workspace unavailable.');
+      } else {
+        organizationGuard={sql:`SELECT 1 FROM organizations o JOIN organization_members om ON om.organization_id=o.id
+          WHERE o.id=? AND om.user_id=? AND om.role='Owner' AND o.archived_at IS NULL AND o.kind='personal'`,values:[organizationId,user.id]};
+      }
+    }
+  }
 
   const project_type = body.project_type || detectType(source);
   const rows: Row[] = [];
@@ -882,14 +944,6 @@ app.post('/api/projects', async (c) => {
   }
   const records = analyse(source, rows, project_type);
 
-  const token = randomToken(24);
-  let organizationId = user ? `personal:${user.id}` : `local:${token}`;
-  if (user && body.organization_id) {
-    const authorizedOrganization = await env.DB.prepare(`SELECT o.id FROM organizations o JOIN organization_members om ON om.organization_id=o.id
-      WHERE o.id=? AND om.user_id=? AND o.archived_at IS NULL AND o.kind<>'quarantine'`).bind(body.organization_id,user.id).first<any>();
-    if (!authorizedOrganization) return jsonError(404,'Organization unavailable.');
-    organizationId = authorizedOrganization.id;
-  }
   const item: any = {
     token,
     organization_id: organizationId,
@@ -905,18 +959,15 @@ app.post('/api/projects', async (c) => {
     updated: new Date().toISOString(),
   };
   const stamp = nowIso();
-  const createSessionGuard = user && cookie ? [{
-    sql: `SELECT 1 FROM sessions WHERE user_id=? AND digest=? AND expires>unixepoch()`,
-    values: [user.id, await sha256Hex(cookie)],
-  }] : [];
+  const createSessionGuard = user && cookie ? [activeSessionGuard(user.id,await sha256Hex(cookie))] : [];
   await saveProject(env.DB, item, 'Project created', '', '', undefined, {
     actor:user?.id ?? null,
-    preStatements: user ? [
-      env.DB.prepare(`INSERT OR IGNORE INTO organizations(id,name,kind,created) VALUES(?,?,'personal',?)`).bind(`personal:${user.id}`, `${user.handle}'s workspace`, stamp),
-      env.DB.prepare(`INSERT OR IGNORE INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,'Owner',?)`).bind(`personal:${user.id}`, user.id, stamp),
-    ] : [env.DB.prepare(`INSERT INTO organizations(id,name,kind,created) VALUES(?,?,'personal',?)`).bind(organizationId, item.name + ' workspace', stamp)],
+    preStatements: user ? (createPersonalOrganization ? [
+      env.DB.prepare(`INSERT INTO organizations(id,name,kind,created) VALUES(?,?,'personal',?)`).bind(organizationId, `${user.handle}'s workspace`, stamp),
+      env.DB.prepare(`INSERT INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,'Owner',?)`).bind(organizationId, user.id, stamp),
+    ] : []) : [env.DB.prepare(`INSERT INTO organizations(id,name,kind,created) VALUES(?,?,'personal',?)`).bind(organizationId, item.name + ' workspace', stamp)],
     statements: user ? [env.DB.prepare('INSERT INTO members VALUES(?,?,?)').bind(token, user.id, 'Owner')] : [],
-    preconditions: createSessionGuard,
+    preconditions: [...createSessionGuard,...(organizationGuard?[organizationGuard]:[])],
   });
   return c.json({ ...workspaceProjection(item), warning });
 });
@@ -1042,7 +1093,8 @@ app.post('/api/v1/projects/:token/legacy-recovery/requirements', async (c) => {
     `INSERT INTO project_repairs(project,repair_key,version,body,actor,at) VALUES(?,?,?,?,?,?)`
   ).bind(token, 'requirements-v1', repairVersion, JSON.stringify(repairBody), actorId, now);
   await saveProject(c.env.DB, item, `Explicit legacy recovery v1 (${recovered.length} requirements)`, '', '', undefined, {
-    preconditions: [{
+    actor:c.get('mutationActor').userId,
+    preconditions: [authorizationGuard(token,c.get('mutationActor'),'membership.manage'),{
       sql: `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM project_repairs WHERE project=? AND repair_key='requirements-v1' AND version=?)`,
       values: [token, repairVersion],
     }],
@@ -1086,6 +1138,7 @@ app.put('/api/projects/:token/:key', async (c) => {
   await saveProject(
     env.DB, item, `Approved ${row.title}`, previous, row.answer, undefined,
     {
+      actor:actor.userId,
       preconditions: [
         authorizationGuard(token, actor, 'requirement.approve'),
         ...(settlement ? [{ sql: settlement.preconditionSql, values: settlement.preconditionValues }] : []),
@@ -1139,6 +1192,10 @@ app.post('/api/projects/:token/assistant', async (c) => {
   const body = await jsonObject<{ message: string }>(c.req);
   const item = await loadProject(env.DB, token);
   if (!item.use_groq) return jsonError(409, 'Enable Groq at intake to start an AI conversation.');
+  const actor = c.get('mutationActor');
+  const saveConversation = () => saveProject(env.DB, item, 'Assistant conversation', '', '', undefined, {
+    actor: actor.userId, preconditions: [authorizationGuard(token,actor,'project.update')],
+  });
   const history = item.transcript;
   const message = (body.message || '').trim();
   if (!message && history.length) return c.json(history[0].assistant);
@@ -1199,7 +1256,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
     const result = { reply, recommendations, ...extra };
     history.push({ user: message, assistant: result });
     if (history.length > 16) history.splice(1, 1);
-    await saveProject(env.DB, item, 'Assistant conversation');
+    await saveConversation();
     return c.json(result);
   };
 
@@ -1256,7 +1313,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
     };
     history.push({ user: message, assistant: result });
     if (history.length > 16) history.splice(1, 1);
-    await saveProject(env.DB, item, 'Assistant conversation');
+    await saveConversation();
     return c.json(result);
   }
   if (asksForMoreCategories && !asksForAlternative) {
@@ -1305,7 +1362,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
       };
       history.push({ user: message, assistant: result });
       if (history.length > 16) history.splice(1, 1);
-      await saveProject(env.DB, item, 'Assistant conversation');
+      await saveConversation();
       return c.json(result);
     }
   }
@@ -1332,7 +1389,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
       };
       history.push({ user: message, assistant: result });
       if (history.length > 16) history.splice(1, 1);
-      await saveProject(env.DB, item, 'Assistant conversation');
+      await saveConversation();
       return c.json(result);
     }
     const result = {
@@ -1343,7 +1400,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
     };
     history.push({ user: message, assistant: result });
     if (history.length > 16) history.splice(1, 1);
-    await saveProject(env.DB, item, 'Assistant conversation');
+    await saveConversation();
     return c.json(result);
   }
   const context = {
@@ -1387,7 +1444,7 @@ app.post('/api/projects/:token/assistant', async (c) => {
     };
     history.push({ user: message, assistant: result });
     if (history.length > 16) history.splice(1, 1);
-    await saveProject(env.DB, item, 'Assistant conversation');
+    await saveConversation();
     return c.json(result);
   } catch (exc) {
     if (exc instanceof GroqProviderError) return jsonError(503, exc.message);
@@ -1462,8 +1519,8 @@ app.post('/api/v1/projects/:token/analysis', async (c) => {
   if (mode === 'semantic') {
     if (!item.use_groq) return jsonError(403, 'Enable AI for this project before running semantic analysis.', 'provider_consent_required');
     if (!env.AI || !env.GROQ_API_KEY) return jsonError(503, 'Semantic analysis needs the Workers AI binding and Groq classifier configuration.', 'provider_unavailable');
-    const { statements, coverage } = await collectStatements(item, env.DB);
     const evidenceSnapshot = await env.DB.prepare(`SELECT evidence_generation FROM projects WHERE token=?`).bind(token).first<any>();
+    const { statements, coverage } = await collectStatements(item, env.DB);
     const runId = uid();
     const now = new Date().toISOString();
     const stage = statements.length ? 'embedding' : 'complete';
@@ -1477,8 +1534,15 @@ app.post('/api/v1/projects/:token/analysis', async (c) => {
     const stats = { ...baseline.stats, semantic: { ...coverage, stage, model: EMBEDDING_MODEL, preprocessing: EMBEDDING_PREPROCESSING, classifier: classifierModel, prompt_version: SEMANTIC_PROMPT_VERSION } };
     const budgetNow=nowUnix(); const budgetWindow=budgetNow-86400;
     const actorUser=c.get('user');
+    // Each run already reserves exactly one project slot, including anonymous runs.
+    const deploymentLimit=20;
+    const recentStarts=`SELECT 1 FROM semantic_budget_reservations
+      WHERE scope GLOB 'project:*' AND created>? LIMIT ${deploymentLimit}`;
     const budgetScopes=[{scope:`project:${token}`,limit:MAX_SEMANTIC_RUNS_PER_PROJECT_PER_DAY},...(actorUser?[{scope:`account:${actorUser.id}`,limit:MAX_SEMANTIC_RUNS_PER_ACCOUNT_PER_DAY}]:[])];
     const statementsToRun: D1PreparedStatement[] = [
+      auditStatement(env.DB,{organizationId:item.organization_id!,projectId:token,actorId:actorUser?.id??null},'semantic.started',{type:'analysis',id:runId},{mode,run_id:runId}),
+      env.DB.prepare('DELETE FROM semantic_budget_reservations WHERE rowid IN (SELECT rowid FROM semantic_budget_reservations WHERE created<=? LIMIT 100)').bind(budgetWindow),
+      ...budgetScopes.map(({scope})=>env.DB.prepare('DELETE FROM semantic_budget_reservations WHERE rowid IN (SELECT rowid FROM semantic_budget_reservations WHERE scope=? AND created<=? LIMIT 100)').bind(scope,budgetWindow)),
       ...budgetScopes.map(({scope})=>env.DB.prepare(`INSERT INTO semantic_budget_reservations(scope,reservation_id,created) VALUES(?,?,?)`)
         .bind(scope,runId,budgetNow)),
       env.DB.prepare(`INSERT INTO analysis_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
@@ -1500,12 +1564,15 @@ app.post('/api/v1/projects/:token/analysis', async (c) => {
         sql:`SELECT 1 WHERE (SELECT COUNT(*) FROM semantic_budget_reservations WHERE scope=? AND created>?)<?`,
         values:[scope,budgetWindow,limit] as Array<string|number|null>,
       }));
-      await atomicMutation(env.DB, `SELECT 1 FROM projects WHERE token=? AND revision=?`, [token, item.revision], statementsToRun, [
+      await atomicMutation(env.DB, `SELECT 1 FROM projects WHERE token=? AND revision=? AND ai=1 AND evidence_generation=?`, [token, item.revision, evidenceSnapshot?.evidence_generation ?? -1], statementsToRun, [
         authorizationGuard(token, c.get('mutationActor' as never) as any, 'project.update'),
+        {sql:`SELECT 1 WHERE (SELECT COUNT(*) FROM (${recentStarts}))<?`,values:[budgetWindow,deploymentLimit]},
         ...budgetGuards,
       ]);
     } catch (error) {
       if (error instanceof MutationPreconditionError) {
+        if((await env.DB.prepare(recentStarts).bind(budgetWindow).all()).results.length>=deploymentLimit)
+          return jsonError(429,'Deployment semantic budget exhausted for this rolling day.','semantic_budget_exhausted');
         for(const {scope,limit} of budgetScopes){const budget=await env.DB.prepare(`SELECT COUNT(*) AS hits FROM semantic_budget_reservations WHERE scope=? AND created>?`).bind(scope,budgetWindow).first<any>();if(Number(budget?.hits??0)>=limit)return jsonError(429,'Semantic analysis budget is exhausted for the rolling 24-hour window.','semantic_budget_exhausted');}
         return jsonError(409, 'Project or access changed during analysis. Reload and run it again.', 'stale_revision');
       }
@@ -1544,7 +1611,10 @@ app.post('/api/v1/projects/:token/analysis', async (c) => {
     ));
   }
   try {
-    await atomicMutation(env.DB, `SELECT 1 FROM projects WHERE token=? AND revision=?`, [token, item.revision], stmts);
+    stmts.push(auditStatement(env.DB,{organizationId:item.organization_id!,projectId:token,actorId:c.get('mutationActor').userId},
+      'analysis.completed',{type:'analysis',id:runId},{mode}));
+    await atomicMutation(env.DB, `SELECT 1 FROM projects WHERE token=? AND revision=?`, [token, item.revision], stmts,
+      [authorizationGuard(token,c.get('mutationActor'),'project.update')]);
   } catch (error) {
     if (error instanceof MutationPreconditionError) {
       return jsonError(409, 'Project changed during analysis. Reload and run it again.', 'stale_revision');
@@ -1570,25 +1640,26 @@ app.post('/api/v1/projects/:token/analysis/:run_id/step', async (c) => {
   const state = await env.DB.prepare(`SELECT * FROM semantic_runs WHERE project=? AND run_id=?`).bind(token, runId).first<any>();
   if (!state) return jsonError(404, 'Semantic run not found.', 'not_found');
   if (['complete', 'partial', 'failed', 'cancelled', 'stale'].includes(state.stage)) {
-    return c.json({ run_id: runId, status: state.stage, semantic: await semanticProjection(env.DB, token, runId) });
+    return c.json({ run_id: runId, status: state.stage==='complete'?'succeeded':state.stage, semantic: await semanticProjection(env.DB, token, runId) });
   }
-  if (state.revision !== item.revision) return jsonError(409, 'The project changed after this run started.', 'stale_basis');
-  if (!item.use_groq) return jsonError(403, 'AI consent was revoked for this project.', 'provider_consent_required');
-  if (!item.use_groq) return jsonError(403, 'AI consent was revoked for this project.', 'provider_consent_required');
+
   const pinnedClassifier = env.GROQ_MODEL ?? 'openai/gpt-oss-20b';
-  if (state.embedding_model !== EMBEDDING_MODEL || state.preprocessing !== EMBEDDING_PREPROCESSING ||
-      state.classifier_model !== pinnedClassifier || state.prompt_version !== SEMANTIC_PROMPT_VERSION) {
-    return jsonError(409, 'The semantic model configuration changed. Start a new analysis run.', 'semantic_configuration_changed');
-  }
-  const { statements: currentStatements } = await collectStatements(item, env.DB);
+  const modelChanged = state.embedding_model !== EMBEDDING_MODEL || state.preprocessing !== EMBEDDING_PREPROCESSING ||
+    state.classifier_model !== pinnedClassifier || state.prompt_version !== SEMANTIC_PROMPT_VERSION;
+  const expired = Date.parse(state.updated) <= Date.now() - 86400000;
+  const invalid = modelChanged || expired || !item.use_groq || state.revision !== item.revision;
+  const { statements: currentStatements } = invalid ? { statements: [] } : await collectStatements(item, env.DB);
   const evidenceSnapshot = await env.DB.prepare(`SELECT evidence_generation FROM projects WHERE token=?`).bind(token).first<any>();
   const currentBasis = await sha256Hex(JSON.stringify([item.revision, currentStatements.map((statement) => [statement.id, statement.contentHash])]));
-  if (currentBasis !== state.basis_hash || Number(evidenceSnapshot?.evidence_generation ?? 0) !== Number(state.evidence_generation)) {
-    await atomicMutation(env.DB, `SELECT 1 FROM projects WHERE token=? AND revision=?`, [token, item.revision], [
-      env.DB.prepare(`UPDATE semantic_runs SET stage='stale',error='Project or source evidence basis changed.',lease=NULL,lease_expires=NULL,updated=? WHERE project=? AND run_id=? AND basis_hash=?`).bind(nowIso(), token, runId, state.basis_hash),
-      env.DB.prepare(`UPDATE analysis_runs SET status='stale',error='Project or source evidence basis changed.',finished=? WHERE project=? AND id=?`).bind(nowIso(), token, runId),
+  if (invalid || currentBasis !== state.basis_hash || Number(evidenceSnapshot?.evidence_generation ?? 0) !== Number(state.evidence_generation)) {
+    await atomicMutation(env.DB, `SELECT 1 FROM projects p JOIN analysis_runs a ON a.project=p.token WHERE p.token=? AND p.revision=? AND a.id=? AND a.status='running'`, [token, item.revision,runId], [
+      env.DB.prepare('DELETE FROM semantic_run_vectors WHERE run_id=?').bind(runId),
+      env.DB.prepare(`UPDATE semantic_runs SET stage='stale',error='Run expired or its evidence, configuration or consent changed.',lease=NULL,lease_expires=NULL,updated=? WHERE project=? AND run_id=? AND basis_hash=?`).bind(nowIso(), token, runId, state.basis_hash),
+      env.DB.prepare(`UPDATE analysis_runs SET status='stale',error='Run expired or its evidence, configuration or consent changed.',finished=? WHERE project=? AND id=?`).bind(nowIso(), token, runId),
     ], [authorizationGuard(token, c.get('mutationActor' as never) as any, 'project.update')]);
-    return jsonError(409, 'Project or source evidence changed. Start a new analysis run.', 'stale_basis');
+    if (!item.use_groq) return jsonError(403, 'AI consent was revoked for this project.', 'provider_consent_required');
+    if (modelChanged) return jsonError(409, 'The semantic model configuration changed. Start a new analysis run.', 'semantic_configuration_changed');
+    return jsonError(409, 'Run expired or evidence changed. Start a new analysis run.', 'stale_basis');
   }
 
   const lease = uid();
@@ -1596,7 +1667,7 @@ app.post('/api/v1/projects/:token/analysis/:run_id/step', async (c) => {
   try {
     await atomicMutation(env.DB,
       `SELECT 1 FROM projects p JOIN semantic_runs s ON s.project=p.token
-       WHERE p.token=? AND p.revision=? AND p.ai=1 AND s.run_id=? AND s.stage=? AND s.embedding_cursor=? AND s.candidate_cursor=? AND s.candidate_count=? AND s.classified_count=? AND (s.lease IS NULL OR s.lease_expires<=?)`,
+       WHERE p.token=? AND p.revision=? AND p.ai=1 AND p.evidence_generation=s.evidence_generation AND s.run_id=? AND s.stage=? AND s.embedding_cursor=? AND s.candidate_cursor=? AND s.candidate_count=? AND s.classified_count=? AND (s.lease IS NULL OR s.lease_expires<=?)`,
       [token, item.revision, runId, state.stage, state.embedding_cursor, state.candidate_cursor, state.candidate_count, state.classified_count, nowEpoch],
       [env.DB.prepare(`UPDATE semantic_runs SET lease=?,lease_expires=?,updated=? WHERE project=? AND run_id=? AND stage=? AND embedding_cursor=? AND candidate_cursor=? AND candidate_count=? AND classified_count=? AND (lease IS NULL OR lease_expires<=?)`)
         .bind(lease, nowEpoch + 30, nowIso(), token, runId, state.stage, state.embedding_cursor, state.candidate_cursor, state.candidate_count, state.classified_count, nowEpoch)],
@@ -1766,7 +1837,7 @@ app.post('/api/v1/projects/:token/analysis/:run_id/step', async (c) => {
           if (mapped.size !== expected.size) throw new Error('Classifier omitted a candidate pair result.');
           for (const [key, result] of mapped) semanticResults.set(expected.get(key)!.pair_id, result);
         } catch (error) {
-          providerFailure = error instanceof Error ? error.message.slice(0, 300) : 'Classifier returned an unreadable response.';
+          providerFailure = 'Classifier unavailable or returned an invalid response.';
           warnings.push(`A classification batch was marked uncertain: ${providerFailure}`);
           modelPairs.forEach(({ row, pair }) => semanticResults.set(row.pair_id, uncertainResult(pair, row.similarity === null ? null : Number(row.similarity), 'The classifier was unavailable or returned invalid output; no relation was inferred.')));
         }
@@ -1797,22 +1868,22 @@ app.post('/api/v1/projects/:token/analysis/:run_id/step', async (c) => {
     if (stage === 'complete' || stage === 'partial') updates.push(env.DB.prepare(`DELETE FROM semantic_run_vectors WHERE run_id=?`).bind(runId));
     await atomicMutation(env.DB,
       `SELECT 1 FROM projects p JOIN semantic_runs s ON s.project=p.token
-       WHERE p.token=? AND p.revision=? AND p.ai=1 AND p.evidence_generation=? AND s.run_id=? AND s.revision=? AND s.lease=? AND s.basis_hash=? AND s.embedding_cursor=? AND s.candidate_cursor=? AND s.candidate_count=? AND s.classified_count=?`,
+       WHERE p.token=? AND p.revision=? AND p.ai=1 AND p.evidence_generation=? AND s.run_id=? AND s.revision=? AND s.lease=? AND s.lease_expires>unixepoch() AND s.basis_hash=? AND s.embedding_cursor=? AND s.candidate_cursor=? AND s.candidate_count=? AND s.classified_count=?`,
       [token, item.revision, state.evidence_generation, runId, item.revision, lease, state.basis_hash, state.embedding_cursor, state.candidate_cursor, state.candidate_count, state.classified_count], updates,
       [authorizationGuard(token, c.get('mutationActor' as never) as any, 'project.update')]
     );
-    return c.json({ run_id: runId, status: stage, semantic: await semanticProjection(env.DB, token, runId) });
+    return c.json({ run_id: runId, status: stage==='complete'?'succeeded':stage==='partial'?'partial':'running', semantic: await semanticProjection(env.DB, token, runId) });
   } catch (error) {
     if (error instanceof MutationPreconditionError) {
-      const current = await env.DB.prepare(`SELECT stage FROM semantic_runs WHERE project=? AND run_id=?`).bind(token, runId).first<any>();
-      if (['cancelled', 'stale'].includes(current?.stage)) return c.json({ run_id: runId, status: current.stage, semantic: await semanticProjection(env.DB, token, runId) });
-      return c.json({ run_id: runId, status: current?.stage ?? 'stale', semantic: await semanticProjection(env.DB, token, runId) }, 409);
+      // The guard can fail because the session or membership was revoked.
+      // Do not include the projection without a new authorized read.
+      return jsonError(409, 'Analysis or access changed. Reload progress.', 'stale_step');
     }
-    const message = error instanceof Error ? error.message.slice(0, 300) : 'Semantic run step failed.';
+    const message = 'Semantic run step failed. Check the provider configuration and start a new run.';
     try {
       await atomicMutation(env.DB,
         `SELECT 1 FROM projects p JOIN semantic_runs s ON s.project=p.token
-         WHERE p.token=? AND p.revision=? AND p.ai=1 AND p.evidence_generation=? AND s.run_id=? AND s.lease=? AND s.stage NOT IN ('complete','partial','failed','cancelled','stale')`,
+         WHERE p.token=? AND p.revision=? AND p.ai=1 AND p.evidence_generation=? AND s.run_id=? AND s.lease=? AND s.lease_expires>unixepoch() AND s.stage NOT IN ('complete','partial','failed','cancelled','stale')`,
         [token, item.revision, state.evidence_generation, runId, lease], [
           env.DB.prepare(`UPDATE semantic_runs SET stage='failed',error=?,lease=NULL,lease_expires=NULL,candidate_queue='[]',updated=? WHERE project=? AND run_id=? AND lease=?`).bind(message, nowIso(), token, runId, lease),
           env.DB.prepare(`UPDATE analysis_runs SET status='failed',error=?,finished=? WHERE project=? AND id=? AND status='running'`).bind(message, nowIso(), token, runId),
@@ -1834,6 +1905,8 @@ app.post('/api/v1/projects/:token/analysis/:run_id/cancel', async (c) => {
   try {
     await atomicMutation(env.DB, `SELECT 1 FROM projects p JOIN semantic_runs s ON s.project=p.token WHERE p.token=? AND p.revision=? AND s.run_id=? AND s.stage NOT IN ('complete','partial','failed','cancelled','stale')`,
       [token, item.revision, runId], [
+        env.DB.prepare('DELETE FROM semantic_run_vectors WHERE run_id=?').bind(runId),
+        auditStatement(env.DB,{organizationId:item.organization_id!,projectId:token,actorId:c.get('mutationActor').userId},'semantic.cancelled',{type:'analysis',id:runId}),
         env.DB.prepare(`UPDATE semantic_runs SET stage='cancelled',lease=NULL,lease_expires=NULL,updated=? WHERE project=? AND run_id=?`).bind(nowIso(), token, runId),
         env.DB.prepare(`UPDATE analysis_runs SET status='cancelled',finished=? WHERE project=? AND id=?`).bind(nowIso(), token, runId),
       ], [authorizationGuard(token, c.get('mutationActor' as never) as any, 'project.update')]);
@@ -1869,6 +1942,7 @@ app.post('/api/v1/projects/:token/analysis/:run_id/comparisons/:pair_id/review',
           .bind(nextStatus[body.action!], body.note?.trim() || null, now, token, runId, pairId, pair.status),
         env.DB.prepare(`INSERT INTO semantic_pair_reviews(id,project,run_id,pair_id,actor,action,note,at) VALUES(?,?,?,?,?,?,?,?)`)
           .bind(uid(), token, runId, pairId, actor, body.action!, body.note?.trim() || null, now),
+        auditStatement(env.DB,{organizationId:item.organization_id!,projectId:token,actorId:actor},'semantic.reviewed',{type:'comparison',id:pairId},{run_id:runId,pair_id:pairId,action:body.action}),
       ], [authorizationGuard(token, c.get('mutationActor' as never) as any, 'finding.review')]
     );
   } catch (error) {
@@ -1998,7 +2072,9 @@ app.post('/api/v1/projects/:token/findings/:finding_id', async (c) => {
       `SELECT 1 FROM projects p JOIN findings f ON f.project=p.token
        WHERE p.token=? AND p.revision=? AND f.id=? AND f.project=? AND f.status=?`,
       [token, item.revision, findingId, token, currentStatus],
-      [update]
+      [update,auditStatement(env.DB,{organizationId:item.organization_id!,projectId:token,actorId:c.get('mutationActor').userId},
+        'finding.reviewed',{type:'finding',id:findingId},{action})],
+      [authorizationGuard(token,c.get('mutationActor'),'finding.review')]
     );
   } catch (error) {
     if (error instanceof MutationPreconditionError) return jsonError(409, 'Project or finding changed. Reload before reviewing.', 'stale_revision');
@@ -2072,5 +2148,6 @@ app.get('/api/v1/projects/:token/clarification/next', async (c) => {
 
 registerSourceRoutes(app);
 registerStudioRoutes(app);
+registerBackupRoutes(app);
 
 export default app;

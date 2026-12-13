@@ -1,0 +1,181 @@
+import {spawn} from 'node:child_process';
+import {mkdtempSync,readdirSync} from 'node:fs';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {execFileSync} from 'node:child_process';
+import {writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:net';
+const socket=createServer().listen(0,'127.0.0.1');
+await once(socket,'listening');
+const port=String(socket.address().port);
+await new Promise(resolve=>socket.close(resolve));
+const base='http://127.0.0.1:'+port;
+const dir=mkdtempSync('/tmp/briefready-audit-local-d1-browser-');
+const config=dir+'/wrangler.jsonc';
+const env={...process.env,WRANGLER_SEND_METRICS:'false',XDG_CONFIG_HOME:dir};
+const wrangler=resolve('node_modules/wrangler/bin/wrangler.js');
+writeFileSync(config,JSON.stringify({name:'local-console-test',main:resolve('src/index.ts'),
+  compatibility_date:'2026-12-12',compatibility_flags:['nodejs_compat'],
+  vars:{BRIEFREADY_CSRF_SECRET:crypto.randomUUID().replaceAll('-','').repeat(2)},
+  d1_databases:[{binding:'DB',database_name:'test-db',database_id:crypto.randomUUID(),migrations_dir:resolve('migrations')}],
+  assets:{directory:resolve('Godson/dist'),not_found_handling:'single-page-application'}}));
+const local=['--local','--config',config,'--persist-to',dir];
+execFileSync(process.execPath,[wrangler,'d1','migrations','apply','test-db',...local],{env,cwd:dir,stdio:['ignore','ignore','inherit']});
+let worker=spawn(process.execPath,[wrangler,'dev',...local,'--port',port],{cwd:dir,env,stdio:['ignore','pipe','inherit']});
+worker.stdout.resume();
+let consoleProcess;
+async function stop(proc){
+ if(proc && proc.exitCode===null && !proc.signalCode){const done=once(proc,'exit');proc.kill();await done}
+}
+const chrome=spawn('google-chrome',['--headless','--disable-background-networking','--disable-sync','--no-first-run','--user-data-dir='+dir,'--remote-debugging-pipe','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+const pending=new Map();let buf='',id=0,sid;
+chrome.stdio[4].setEncoding('utf8').on('data',chunk=>{
+ const frames=(buf+chunk).split('\0');buf=frames.pop();
+ for(const frame of frames){const m=JSON.parse(frame);pending.get(m.id)?.(m);pending.delete(m.id);}
+});
+function call(method,params={},sessionId=sid){return new Promise((resolve,reject)=>{
+ const timer=setTimeout(()=>reject(Error('timeout '+method)),15000);
+ pending.set(++id,m=>{clearTimeout(timer);m.error?reject(Error(m.error.message)):resolve(m.result)});
+ chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
+})}
+async function run(expression){const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception.description);return r.result.value}
+try{
+for(let i=0;i<150;i++){
+ if(worker.exitCode!==null)throw Error('Worker startup failed');
+ if(await fetch(base+'/api/v1/account/session').then(r=>r.ok,()=>false))break;
+ await sleep(100);
+}
+await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
+const {targetId}=await call('Target.createTarget',{url:'about:blank'});
+sid=(await call('Target.attachToTarget',{targetId,flatten:true})).sessionId;
+await call('Page.navigate',{url:base+'/#/library'});
+await sleep(1000);
+const setup=`window.el=s=>document.querySelector(s); window.press=t=>[...document.querySelectorAll('button,summary')].find(b=>b.textContent.trim()===t)?.click();window.fill=(s,v)=>{const e=el(s);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))}`;
+await run(setup);
+const user='br'+Date.now(),pw=crypto.randomUUID();
+const step=async (expr,condition)=>{await run(expr);for(let i=0;i<100;i++){await sleep(100);if(await run(condition))return}throw Error(condition)};
+await step("press('Create account')","document.body.innerText.includes('Register')");
+await step(`fill('[name=handle]','${user}');fill('[name=password]','${pw}');press('Register')`,"!!el('.account-security')");
+console.log('registration passed');
+const upload=await run(`(async()=>{
+  const csrf=(await (await fetch('/api/v1/account/csrf')).json()).token;
+  const response=await fetch('/api/projects',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({name:'Browser test',source:'A mobile landing page.'})});
+  const p=await response.json();
+  const send=token=>fetch('/api/v1/projects/'+p.token+'/sources?filename=brief.txt',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-CSRF-Token':token},body:'Browser fixture'}).then(r=>r.status);
+  const statuses=[response.status,await send('bad'),await send(csrf)];
+  const artifact=await fetch('/api/v1/projects/'+p.token+'/studio/artifacts',{method:'POST',
+    headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+    body:JSON.stringify({kind:'Requirements specification',title:'Recovery artifact',requirements:[p.rows[0].id]})});
+  return [...statuses,artifact.status]
+})()`);
+assert.deepEqual(upload,[200,403,201,200]);
+console.log('browser raw upload CSRF passed');
+await step("press('Security settings')","document.body.innerText.includes('This device')");
+await step(`fill('.account-security [name=password]','${pw}');press('Issue new recovery codes')`,"!!el('.account-security pre')");
+const code=await run("el('.account-security pre').textContent.split('\\n')[0]");
+console.log('session list and recovery issuance passed');
+await step("press('Hide codes');press('Security settings');press('Download workspace backup')","!!el('.backup-reauth')");
+await step(`fill('.backup-reauth input','${pw}')`,"!el('.backup-reauth button').disabled");
+await run("press('Start backup')");
+for(let n=0;n<150&&!readdirSync(dir).some(f=>f.endsWith('jsonl'));n++)await sleep(100);
+const file=readdirSync(dir).find(f=>f.endsWith('jsonl'));if(!file)throw Error('missing download');console.log('backup passed',dir+'/'+file);
+await run("window.personal=el('.org-switch select').value;window.prompt=()=> 'Browser Team'");
+await step("press('Create organization')","el('.org-switch select').selectedOptions[0].text.includes('Browser Team')");
+const ownerSession=sid;
+ sid=undefined;const context=await call('Target.createBrowserContext');
+const guest=await call('Target.createTarget',{url:'about:blank',browserContextId:context.browserContextId});
+sid=(await call('Target.attachToTarget',{targetId:guest.targetId,flatten:true})).sessionId;
+await call('Page.navigate',{url:base+'/#/library'});
+await step('true',"!!document.querySelector('.access-switch')");
+await run(setup);
+await step("press('Create account')","document.body.innerText.includes('Register')");
+await step(`fill('[name=handle]','${user}guest');fill('[name=password]','${pw}');press('Register')`,"!!el('.org-switch select')");
+const guestSession=sid;
+sid=ownerSession;
+const team=await run("el('.org-switch select').value");
+await step(`window.prompt=()=>'${user}guest';window.confirm=()=>false;window.alert=t=>window.invite=t.split('\\n').pop();press('Invite member')`,"!!window.invite");
+const invite=await run("window.invite");
+sid=guestSession;
+await step("press('Members and recent audit');press('Join an organization')","!!el('.organization-panel input[autocomplete=off]')");
+await step(`fill('.organization-panel input[autocomplete=off]',${JSON.stringify(invite)})`,"[...document.querySelectorAll('button')].some(b=>b.innerText==='Accept organization invitation'&&!b.disabled)");
+await step("press('Accept organization invitation')",`el('.org-switch select').value==='${team}'`);
+assert.equal(await run("document.body.innerText.includes('Download workspace backup')"),false);
+sid=ownerSession;
+await call('Page.reload');
+await step('true',"!window.press && !!document.querySelector('.org-switch select option:nth-child(2)')");
+await run(setup);
+await step(`el('.org-switch select').value='${team}';el('.org-switch select').dispatchEvent(new Event('change',{bubbles:true}));press('Members and recent audit')`,`!!el('[aria-label="Role for ${user}guest"]')`);
+await step(`window.role=el('[aria-label="Role for ${user}guest"]');role.value='Admin';role.dispatchEvent(new Event('change',{bubbles:true}))`,`document.body.innerText.includes('${user}guest · Admin')`);
+await step("role.closest('li').querySelector('button').click()",`!el('[aria-label="Role for ${user}guest"]')`);
+sid=guestSession;
+assert.equal(await run(`fetch('/api/v1/organizations/${team}/members').then(r=>r.status)`),404);
+sid=ownerSession;
+await run("window.personal=[...el('.org-switch select').options].find(o=>o.value!==el('.org-switch select').value).value");
+console.log('invitation, role change and revocation passed');
+await step("el('.org-switch select').value=personal;el('.org-switch select').dispatchEvent(new Event('change',{bubbles:true}))","el('.org-switch select').value===personal && !!el('.org-switch select option:nth-child(2)')");
+console.log('organization creation and switch passed');
+await step("press('Sign out')","!!document.querySelector('.account-recovery')");
+await run(setup);
+await step(`press('Reset with a recovery code');fill('.account-recovery [name=handle]','${user}');fill('.account-recovery [name=code]','${code}');fill('.account-recovery [name=new_password]','${pw}x');press('Reset password')`,"document.body.innerText.includes('Otherwise no change')");
+await step(`fill('[name=handle]','${user}');fill('[name=password]','${pw}x');press('Sign in')`,"!!el('.account-security')");
+console.log('sign-out, recovery and new sign-in passed');
+const replay=await run(`fetch('/api/v1/account/recovery/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle:'${user}',code:'${code}',new_password:'${pw}bad'})}).then(()=>fetch('/api/v1/account/csrf')).then(r=>r.status)`);
+assert.equal(replay,200);
+await stop(worker);
+// Simulate loss by moving to a separate freshly migrated D1, retaining only
+// the operator identity, session and its personal workspace for reauthentication.
+const archive=dir+'/'+file;
+const manifest=JSON.parse(readFileSync(archive,'utf8').split('\n')[0]).manifest;
+const dest=dir+'/replacement';
+execFileSync(process.execPath,[wrangler,'d1','migrations','apply','test-db',...local.slice(0,-1),dest],{env,cwd:dir,stdio:['ignore','ignore','inherit']});
+execFileSync('python3',['-B','-c',`
+import sqlite3,sys,pathlib
+def database(path):
+ return next(p for p in pathlib.Path(path,'v3/d1/miniflare-D1DatabaseObject').glob('*.sqlite') if p.name!='metadata.sqlite')
+db=sqlite3.connect(database(sys.argv[2]))
+db.execute('ATTACH DATABASE ? AS original',(str(database(sys.argv[1])),))
+for table in ('users','sessions','organizations','organization_members'):
+ db.execute(f'INSERT INTO main.{table} SELECT * FROM original.{table}')
+db.commit()
+`,dir,dest]);
+const fixtureSQL=(sql)=>execFileSync('python3',['-B','-c',`
+import sqlite3,sys,pathlib
+db=sqlite3.connect(next(p for p in pathlib.Path(sys.argv[1],'v3/d1/miniflare-D1DatabaseObject').glob('*.sqlite') if p.name!='metadata.sqlite'))
+print(db.execute(sys.argv[2]).fetchall())
+db.commit()
+`,dest,sql],{encoding:'utf8'}).trim();
+const loss=Date.now();
+consoleProcess=spawn('python3',['-B','scripts/local_restore.py','--archive',archive,'--persist-to',dest,'--owner-handle',user],{stdio:['ignore','pipe','inherit']});
+const [address]=await Promise.race([once(consoleProcess.stdout,'data'),once(consoleProcess,'exit').then(()=>{throw Error('console startup failed')})]);
+await call('Page.navigate',{url:address.toString().trim()});
+await step('true',"document.querySelector('form input[name=confirm]')!==null");
+const confirm=async(label,next)=>{await run(setup);await step(`el('[name=confirm]').click();fill('[name=password]','${pw}x');press('${label}')`,`document.body.innerText.includes('${next}')`)};
+await confirm('Stage workspace','Review staged workspace');
+await run('window.beforeRefresh=true');
+await call('Page.reload');
+await step('true',"!window.beforeRefresh && document.body.innerText.includes('Review staged workspace')");
+const pending=await run("fetch('/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json())");
+const activate=()=>run(`fetch('/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...${JSON.stringify(pending)},password:'${pw}x',confirm:true})}).then(r=>r.status)`);
+fixtureSQL("UPDATE organization_members SET role='Member' WHERE user_id=(SELECT id FROM users WHERE handle='"+user+"') AND organization_id LIKE 'personal:%'");
+assert.equal(await activate(),403);
+assert.equal(fixtureSQL("SELECT count(*) FROM organizations WHERE archived_at IS NOT NULL"),'[(1,)]');
+fixtureSQL("UPDATE organization_members SET role='Owner' WHERE user_id=(SELECT id FROM users WHERE handle='"+user+"') AND organization_id LIKE 'personal:%'");
+await confirm('Activate workspace','Workspace activated');
+assert.equal(await activate(),409);
+assert.equal(fixtureSQL("PRAGMA foreign_key_check"),'[]');
+assert.equal(fixtureSQL("SELECT count(*) FROM source_segments"),'[(1,)]');
+assert.equal(fixtureSQL("SELECT count(*) FROM work_versions v JOIN work_items w ON v.item=w.id JOIN sources s ON s.project=w.project JOIN source_versions sv ON sv.source=s.id WHERE json_extract(v.body,'$.basis.source_versions[0][0]')=s.id AND json_extract(v.body,'$.basis.source_versions[0][1]')=sv.id"),'[(1,)]');
+assert.equal(fixtureSQL("SELECT count(*) FROM projects WHERE ai=0"),'[(1,)]');
+fixtureSQL('DELETE FROM sessions');
+assert.equal(await activate(),403);
+console.log('verified recovery', {records:manifest.entryCount,bytes:manifest.totalBytes,rpoMs:loss-Date.parse(manifest.createdAt),rtoMs:Date.now()-loss});
+
+}catch(e){console.error(e.message,await run("document.querySelector('[role=alert]')?.innerText || document.querySelector('h1')?.innerText").catch(()=>''));process.exitCode=1}
+finally{
+ sid=undefined;
+ await call('Browser.close').catch(()=>chrome.kill());
+ await stop(worker);await stop(consoleProcess);await stop(chrome);
+ rmSync(dir,{recursive:true,force:true,maxRetries:5});
+}

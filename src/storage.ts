@@ -54,13 +54,13 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export async function putDocument(
+export async function prepareDocument(
   db: D1Database,
   project: string,
   data: ArrayBuffer,
   sha256: string,
   ext: string
-): Promise<{ key: string; meta: DocumentMeta; created: boolean }> {
+): Promise<{ key: string; statements: D1PreparedStatement[] }> {
   const size = data.byteLength;
   if (size > MAX_UPLOAD_BYTES) {
     throw new StorageError('too_large', `Files may be at most ${MAX_UPLOAD_BYTES / (1024 * 1024)} MiB.`);
@@ -90,17 +90,7 @@ export async function putDocument(
     if (stored.byteLength !== size || storedHex !== sha256) {
       throw new StorageError('corrupt', 'Stored document bytes do not match their checksum.');
     }
-    return {
-      key: storageKey,
-      created: false,
-      meta: {
-        sha256,
-        size: existing.size,
-        chunkCount: existing.chunk_count,
-        chunkSize: CHUNK_SIZE,
-        uploaded: existing.uploaded,
-      },
-    };
+    return {key:storageKey,statements:[]};
   }
 
   const uploaded = new Date().toISOString();
@@ -127,23 +117,7 @@ export async function putDocument(
       ).bind(storageKey, i, chunkBase64, storageKey)
     );
   }
-  const results = await db.batch(stmts);
-  const created = Number((results[0]?.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
-  const reserved = await db.prepare('SELECT size,chunk_count FROM document_store WHERE key=? AND project=?').bind(storageKey, project).first<{ size: number; chunk_count: number }>();
-  if (!reserved) throw new StorageError('quota_exceeded', `Project storage quota of ${PROJECT_QUOTA_BYTES / (1024 * 1024)} MiB would be exceeded.`);
-  if (reserved.size !== size || reserved.chunk_count !== chunkCount) throw new StorageError('storage_conflict', 'A stored document has inconsistent metadata.');
-
-  return {
-    key: storageKey,
-    created,
-    meta: {
-      sha256,
-      size,
-      chunkCount,
-      chunkSize: CHUNK_SIZE,
-      uploaded,
-    },
-  };
+  return {key:storageKey,statements:stmts};
 }
 
 export async function getDocument(db: D1Database, key: string): Promise<ArrayBuffer> {

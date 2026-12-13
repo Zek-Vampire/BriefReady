@@ -1,11 +1,20 @@
-import React, {useEffect,useState} from "react";
+import React, {useEffect,useRef,useState} from "react";
 import {ArrowRight, ArrowUpRight, FileText, FolderOpen, Layers3, Plus, Search, Workflow} from "lucide-react";
 import {Invitation,OrganizationInvitation,request} from "./Account";
 import "./library.css";
 import {Wireframe} from "./Wireframe";
 
 type Entry = {token:string; name:string; updated:string; project_type:string;organization_id?:string};
-type Props = {projects:Entry[]; signedIn:boolean; samples:string[][]; open:(id:string)=>void; join:(id:string)=>void; start:(source?:string,organizationId?:string)=>void};
+type Org = {id:string;name:string;role:"Owner"|"Admin"|"Member"};
+type Member = {user_id:string;handle:string;role:"Owner"|"Admin"|"Member"};
+type AuditCursor={before:string;before_id:string};
+type Props = {projects:Entry[];signedIn:boolean;userId:string|null;samples:string[][];open:(id:string)=>void;join:(id:string)=>void;start:(source?:string,organizationId?:string)=>void};
+
+function canonicalJson(value:any):string{
+ if(value===null||typeof value!=="object")return JSON.stringify(value);
+ if(Array.isArray(value))return `[${value.map(canonicalJson).join(",")}]`;
+ return `{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+}
 
 const stageNames = ["Request","Decision","Brief"];
 const previews = [
@@ -14,30 +23,154 @@ const previews = [
   ["Build a landing page for our summer campaign.","What action should visitors take?","Launch scope and conversion criteria."],
 ];
 
-export function ProjectLibrary({projects,signedIn,samples,open,join,start}:Props){
+export function ProjectLibrary({projects,signedIn,userId,samples,open,join,start}:Props){
  const [sample,select]=useState(0),[stage,step]=useState(0),[query,search]=useState("");
- const [organizations,setOrganizations]=useState<any[]>([]),[organization,setOrganization]=useState(""),[audit,setAudit]=useState<any[]>([]),[members,setMembers]=useState<any[]>([]),[orgError,setOrgError]=useState("");
- useEffect(()=>{if(!signedIn)return;request("/api/v1/organizations").then(result=>{const list=result.organizations||[];setOrganizations(list);setOrganization(current=>list.some((item:any)=>item.id===current)?current:(list[0]?.id||""))}).catch(e=>setOrgError(String(e)))},[signedIn]);
- useEffect(()=>{if(!signedIn||!organization)return;Promise.all([request(`/api/v1/organizations/${encodeURIComponent(organization)}/audit?limit=15`),request(`/api/v1/organizations/${encodeURIComponent(organization)}/members`)]).then(([a,m])=>{setAudit(a.events||[]);setMembers(m.members||[])}).catch(e=>setOrgError(String(e)))},[signedIn,organization]);
- const entries=projects.filter(p=>(!signedIn||!organization||p.organization_id===organization)&&(p.name+" "+p.project_type).toLowerCase().includes(query.trim().toLowerCase()));
+ const [organizations,setOrganizations]=useState<Org[]>([]),[organizationsFor,setOrganizationsFor]=useState<string|null>(null),[organization,setOrganization]=useState("");
+ const [members,setMembers]=useState<Member[]>([]),[membersFor,setMembersFor]=useState(""),[canManageMembers,setCanManageMembers]=useState(false);
+ const [audit,setAudit]=useState<any[]>([]),[auditFor,setAuditFor]=useState(""),[auditNext,setAuditNext]=useState<AuditCursor|null>(null),[auditCursor,setAuditCursor]=useState<AuditCursor|null>(null),[auditHistory,setAuditHistory]=useState<(AuditCursor|null)[]>([]);
+ const [orgError,setOrgError]=useState(""),[replacementOwner,setReplacementOwner]=useState("");
+ const [backupBusy,setBackupBusy]=useState(false),[backupProgress,setBackupProgress]=useState(""),[backupPrompt,setBackupPrompt]=useState(false),[backupPassword,setBackupPassword]=useState("");
+ const backupCancelRequested=useRef(false);
+ const visibleOrganizations=organizationsFor===userId?organizations:[];
+ const activeOrganization=visibleOrganizations.some(org=>org.id===organization)?organization:"";
+ const currentOrg=visibleOrganizations.find(org=>org.id===activeOrganization);
+ const canViewAudit=currentOrg?.role==="Owner"||currentOrg?.role==="Admin";
+
+ useEffect(()=>{
+   let current=true;
+   setOrganizations([]);setOrganizationsFor(null);setMembers([]);setMembersFor("");setAudit([]);setAuditFor("");setCanManageMembers(false);setAuditCursor(null);setAuditHistory([]);setAuditNext(null);setOrgError("");
+   if(!signedIn||!userId){setOrganization("");return()=>{current=false}}
+   request("/api/v1/organizations").then(result=>{
+     if(!current)return;
+     const list=(result.organizations||[]) as Org[];
+     setOrganizations(list);setOrganizationsFor(userId);
+     setOrganization(old=>list.some(org=>org.id===old)?old:(list[0]?.id||""));
+   }).catch(error=>{if(current){setOrganizationsFor(userId);setOrganization("");setOrgError(String(error))}});
+   return()=>{current=false};
+ },[signedIn,userId]);
+
+ useEffect(()=>{
+   let current=true;
+   setMembers([]);setMembersFor("");setAudit([]);setAuditFor("");setAuditNext(null);setOrgError("");
+   if(!signedIn||!userId||!activeOrganization)return()=>{current=false};
+   const base=`/api/v1/organizations/${encodeURIComponent(activeOrganization)}`;
+   request(`${base}/members`).then(result=>{if(current){setMembers(result.members||[]);setCanManageMembers(Boolean(result.can_manage));setMembersFor(activeOrganization)}})
+     .catch(error=>{if(current){setCanManageMembers(false);setOrgError(String(error))}});
+   if(canViewAudit){
+     const cursor=auditCursor?`&before=${encodeURIComponent(auditCursor.before)}&before_id=${encodeURIComponent(auditCursor.before_id)}`:"";
+     request(`${base}/audit?limit=15${cursor}`).then(result=>{if(current){setAudit(result.events||[]);setAuditNext(result.next_cursor||null);setAuditFor(activeOrganization)}})
+       .catch(error=>{if(current){setAudit([]);setAuditFor(activeOrganization);setOrgError(String(error))}});
+   }else{setAudit([]);setAuditFor(activeOrganization)}
+   return()=>{current=false};
+ },[signedIn,userId,activeOrganization,canViewAudit,auditCursor]);
+
+ useEffect(()=>{
+   setAuditHistory([]);setAuditCursor(null);setReplacementOwner("");setBackupPassword("");setBackupPrompt(false);setBackupProgress("");
+   return ()=>{backupCancelRequested.current=true};
+ },[activeOrganization,userId]);
+
+ async function refreshOrganizations(preferred?:string){
+   const result=await request("/api/v1/organizations");const list=(result.organizations||[]) as Org[];setOrganizations(list);setOrganizationsFor(userId);
+   setOrganization(old=>preferred&&list.some(org=>org.id===preferred)?preferred:list.some(org=>org.id===old)?old:(list[0]?.id||""));
+ }
+ async function changeMemberRole(member:Member,role:string){
+   try{await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/members/${encodeURIComponent(member.user_id)}`,"PATCH",{role});
+     const result=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/members`);setMembers(result.members||[]);setMembersFor(activeOrganization);setCanManageMembers(Boolean(result.can_manage));await refreshOrganizations();setOrgError("");
+   }catch(error){setOrgError(String(error))}
+ }
+ async function removeMember(member:Member){
+   try{await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/members/${encodeURIComponent(member.user_id)}`,"DELETE",replacementOwner?{replacement_owner:replacementOwner}:{});
+     setReplacementOwner("");const result=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/members`);setMembers(result.members||[]);setMembersFor(activeOrganization);setCanManageMembers(Boolean(result.can_manage));await refreshOrganizations();setOrgError("");
+   }catch(error){setOrgError(String(error))}
+ }
+ async function downloadWorkspaceBackup(password:string){
+   if(!activeOrganization||currentOrg?.role!=="Owner"||backupBusy||!password)return;
+   backupCancelRequested.current=false;setBackupBusy(true);setBackupProgress("Starting backup…");
+   let runId="";
+   try{
+     const started=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/backups`,"POST",{password});runId=started.id;
+     let cursor=started.cursor;const entries:any[]=[];const archivePages:any[]=[];let totalBytes=0;let pageCount=0;
+     while(cursor){
+       const page=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/backups/${encodeURIComponent(runId)}/entries?cursor=${encodeURIComponent(cursor)}`);
+       const binary=atob(page.data.replaceAll("-","+").replaceAll("_","/"));const bytes=Uint8Array.from(binary,(value)=>value.charCodeAt(0));
+       if(bytes.byteLength!==page.bytes)throw new Error("Backup page size did not match its manifest.");
+       const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).map(byte=>byte.toString(16).padStart(2,"0")).join("");
+       if(digest!==page.sha256)throw new Error("Backup page checksum verification failed.");
+       const content=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
+       if(content){entries.push({path:page.path,bytes:page.bytes,sha256:page.sha256,count:page.count});archivePages.push({type:"entry",path:page.path,bytes:page.bytes,sha256:page.sha256,count:page.count,data:page.data});}
+       totalBytes+=page.bytes;pageCount++;
+       cursor=page.next_cursor;
+       setBackupProgress(`Reading backup page ${pageCount}…`);
+       if(backupCancelRequested.current){await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/backups/${encodeURIComponent(runId)}/cancel`,"POST",{});setBackupProgress("Backup cancelled.");return;}
+       if(totalBytes>8*1024*1024)throw new Error("This workspace exceeds the 8 MiB backup limit.");
+     }
+     if(backupCancelRequested.current){await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/backups/${encodeURIComponent(runId)}/cancel`,"POST",{});setBackupProgress("Backup cancelled.");return;}
+     const manifestInput={format:"briefready.workspace.v1",organizationId:activeOrganization,generation:started.generation,entries,totalBytes};
+     const finalized=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/backups/${encodeURIComponent(runId)}/finalize`,"POST",{manifest:manifestInput});
+     const {manifestSha256,...manifestBody}=finalized.manifest;
+     const manifestDigest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonicalJson(manifestBody))))).map(byte=>byte.toString(16).padStart(2,"0")).join("");
+     if(manifestDigest!==manifestSha256||canonicalJson(manifestBody.entries)!==canonicalJson(entries)||manifestBody.totalBytes!==totalBytes||manifestBody.organizationId!==activeOrganization)throw new Error("Workspace manifest checksum verification failed.");
+     if(backupCancelRequested.current)return;
+     const archive=[JSON.stringify({type:"manifest",manifest:finalized.manifest}),...archivePages.map((page)=>JSON.stringify(page))].join("\n")+"\n";
+     const url=URL.createObjectURL(new Blob([archive],{type:"application/x-ndjson;charset=utf-8"}));
+     const link=document.createElement("a");link.href=url;link.download=`briefready-${activeOrganization.replace(/[^a-zA-Z0-9_-]/g,"_")}-backup.jsonl`;link.click();URL.revokeObjectURL(url);
+     setBackupProgress(`Backup verified · ${finalized.manifest.entryCount} records · ${finalized.manifest.totalBytes} bytes`);
+     setBackupPrompt(false);setBackupPassword("");
+   }catch(error){
+     if(runId){try{await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/backups/${encodeURIComponent(runId)}/cancel`,"POST",{})}catch{}}
+     setOrgError(String(error));setBackupProgress("");
+   }finally{backupCancelRequested.current=false;setBackupBusy(false)}
+ }
+ const entries=projects.filter(project=>(!signedIn||Boolean(activeOrganization&&project.organization_id===activeOrganization))&&(project.name+" "+project.project_type).toLowerCase().includes(query.trim().toLowerCase()));
+ const shownMembers=membersFor===activeOrganization?members:[];
+ const shownAudit=auditFor===activeOrganization?audit:[];
+
  return <section className="atlas">
-   <div className="atlas-heading"><div><h1>Project library</h1><p>Your requests, decisions, and handoffs in one workspace.</p></div><button className="atlas-primary" onClick={()=>start(undefined,organization||undefined)}><Plus size={16}/>New project</button></div>
-   {signedIn&&<section className="organization-panel"><div className="org-switch"><label>Organization<select aria-label="Active organization" value={organization} onChange={e=>setOrganization(e.target.value)}>{organizations.map(org=><option key={org.id} value={org.id}>{org.name} · {org.role}</option>)}</select></label><button onClick={async()=>{const name=window.prompt("Organization name");if(!name?.trim())return;try{const org=await request("/api/v1/organizations","POST",{name});setOrganizations(items=>[...items,org]);setOrganization(org.id);setOrgError("")}catch(e){setOrgError(String(e))}}}>Create organization</button>
-   <button disabled={!organization} onClick={async()=>{const handle=window.prompt("Invite account handle");if(!handle)return;const role=window.confirm("Make this person an organization admin?")?"Admin":"Member";try{const invite=await request(`/api/v1/organizations/${encodeURIComponent(organization)}/invitations`,"POST",{handle,role});window.alert(`Share this one-time organization invitation with ${invite.invited}:\n\n${invite.invitation}`)}catch(e){setOrgError(String(e))}}}>Invite member</button></div>
-   <details><summary>Members and recent audit</summary><div className="org-audit"><h3>Members</h3><ul>{members.map(m=><li key={m.user_id}>{m.handle} · {m.role}</li>)}</ul><h3>Recent changes</h3><ol>{audit.map(e=><li key={e.id}><time>{new Date(e.at).toLocaleString()}</time> {e.action} <span>{e.resource_type}</span></li>)}</ol><OrganizationInvitation joined={async()=>{try{const result=await request("/api/v1/organizations");setOrganizations(result.organizations||[]);setOrgError("")}catch(e){setOrgError(String(e))}}}/></div></details>{orgError&&<p role="alert">{orgError}</p>}</section>}
+   <div className="atlas-heading"><div><h1>Project library</h1><p>Your requests, decisions, and handoffs in one workspace.</p></div><button className="atlas-primary" onClick={()=>start(undefined,activeOrganization||undefined)}><Plus size={16}/>New project</button></div>
+   {signedIn&&<section className="organization-panel">
+     <div className="org-switch"><label>Organization<select aria-label="Active organization" value={activeOrganization} onChange={event=>{setOrganization(event.target.value);setAuditCursor(null);setAuditHistory([])}}>{visibleOrganizations.map(org=><option key={org.id} value={org.id}>{org.name} · {org.role}</option>)}</select></label>
+       <button onClick={async()=>{const name=window.prompt("Organization name");if(!name?.trim())return;try{const org=await request("/api/v1/organizations","POST",{name});await refreshOrganizations(org.id);setOrgError("")}catch(error){setOrgError(String(error))}}}>Create organization</button>
+       {currentOrg&&(currentOrg.role==="Owner"||currentOrg.role==="Admin")&&<button disabled={!activeOrganization} onClick={async()=>{const handle=window.prompt("Invite account handle");if(!handle)return;const role=currentOrg.role==="Owner"&&window.confirm("Make this person an organization admin?")?"Admin":"Member";try{const invite=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/invitations`,"POST",{handle,role});window.alert(`Share this one-time organization invitation with ${invite.invited}:\n\n${invite.invitation}`)}catch(error){setOrgError(String(error))}}}>Invite member</button>}
+       {currentOrg?.role==="Owner"&&<button disabled={backupBusy} onClick={()=>setBackupPrompt(value=>!value)}>{backupBusy?"Creating backup…":"Download workspace backup"}</button>}
+     </div>
+     {backupPrompt&&currentOrg?.role==="Owner"&&<form className="backup-reauth" onSubmit={event=>{event.preventDefault();void downloadWorkspaceBackup(backupPassword)}}>
+       <label>Confirm your password<input type="password" autoComplete="current-password" minLength={12} maxLength={128} value={backupPassword} onChange={event=>setBackupPassword(event.target.value)} required/></label>
+       <button type="submit" disabled={backupBusy||backupPassword.length<12}>{backupBusy?"Creating…":"Start backup"}</button>
+       <button type="button" disabled={backupBusy} onClick={()=>{setBackupPrompt(false);setBackupPassword("")}}>Cancel</button>
+     </form>}
+     {backupBusy&&<button type="button" onClick={()=>{backupCancelRequested.current=true}}>Cancel backup</button>}
+     {currentOrg?.role==="Owner"&&<details><summary>Restore a workspace</summary>
+       <p>Restore is available only through the local recovery console. An operator must start it with a backup and a separate, stopped local database. Sign in as the destination owner before stopping the local Worker.</p>
+       <p>The console verifies the archive and asks for your password before staging and activation. Existing projects stay unchanged. This site cannot accept restore uploads.</p>
+     </details>}
+     {backupProgress&&<p role="status">{backupProgress}</p>}
+     <details><summary>Members and recent audit</summary><div className="org-audit"><h3>Members</h3>
+       {shownMembers.length===0?<p>No members to display.</p>:<ul>{shownMembers.map(member=><li key={member.user_id}><span>{member.handle} · {member.role}</span>
+         {canManageMembers&&currentOrg?.role==="Owner"&&<select aria-label={`Role for ${member.handle}`} value={member.role} onChange={event=>void changeMemberRole(member,event.target.value)}>
+           <option value="Owner">Owner</option><option value="Admin">Admin</option><option value="Member">Member</option>
+         </select>}
+         {canManageMembers&&(currentOrg?.role==="Owner"||member.role==="Member")&&<button onClick={()=>void removeMember(member)}>Remove</button>}
+       </li>)}</ul>}
+       {currentOrg?.role==="Owner"&&<label>Replacement project owner user ID (required only when removing a sole project owner)<input value={replacementOwner} onChange={event=>setReplacementOwner(event.target.value)} maxLength={64}/></label>}
+       <h3>Recent changes</h3>{canViewAudit?<><ol>{shownAudit.map(event=><li key={event.id}><time>{new Date(event.at).toLocaleString()}</time> {event.action} <span>{event.resource_type}</span></li>)}</ol>
+         <div className="audit-pagination"><button disabled={!auditHistory.length} onClick={()=>{setAuditCursor(auditHistory[auditHistory.length-1]);setAuditHistory(history=>history.slice(0,-1))}}>Previous</button><button disabled={!auditNext} onClick={()=>{if(auditNext){setAuditHistory(history=>[...history,auditCursor]);setAuditCursor(auditNext)}}}>Next</button></div>
+       </>:<p>Organization audit is available to Owners and Admins.</p>}
+       <OrganizationInvitation joined={async organizationId=>{try{await refreshOrganizations(organizationId);setOrgError("")}catch(error){setOrgError(String(error))}}}/>
+     </div></details>{orgError&&<p role="alert">{orgError}</p>}
+   </section>}
    <section className="demo-surface" aria-label="Interactive project example">
-     <div className="demo-story"><span className="demo-caption"><Workflow size={16}/>Workflow preview</span>
-       <h2>Inside a brief.</h2>
-       <label className="demo-select">Sample project<select value={sample} onChange={e=>{select(Number(e.target.value));step(0)}}>{samples.map(([name],i)=><option value={i} key={name}>{name}</option>)}</select></label>
-       <div className="sequence" aria-label="Preview stage">{stageNames.map((name,i)=><button key={name} onClick={()=>step(i)} aria-pressed={i===stage}>{name}</button>)}</div>
+     <div className="demo-story"><span className="demo-caption"><Workflow size={16}/>Workflow preview</span><h2>Inside a brief.</h2>
+       <label className="demo-select">Sample project<select value={sample} onChange={event=>{select(Number(event.target.value));step(0)}}>{samples.map(([name],index)=><option value={index} key={name}>{name}</option>)}</select></label>
+       <div className="sequence" aria-label="Preview stage">{stageNames.map((name,index)=><button key={name} onClick={()=>step(index)} aria-pressed={index===stage}>{name}</button>)}</div>
        <p className="sample-copy" key={sample+":"+stage} aria-live="polite">{previews[sample][stage]}</p>
-       <button className="sample-start" onClick={()=>start(samples[sample][1],organization||undefined)}>Use this request <ArrowUpRight size={16}/></button>
+       <button className="sample-start" onClick={()=>start(samples[sample][1],activeOrganization||undefined)}>Use this request <ArrowUpRight size={16}/></button>
      </div>
      <div className="prism-field"><div className="prism-halo"/><Wireframe stage={stage}/><div className="prism-legend" aria-hidden="true"><span/> {stageNames[stage]} layer</div></div>
    </section>
-   <section className="project-index"><div className="index-head"><h2>Your projects <span>{projects.length}</span></h2>{projects.length>0&&<label className="index-search"><Search size={16}/><input aria-label="Find a project" placeholder="Find a project…" value={query} onChange={e=>search(e.target.value)}/></label>}</div>
-    {entries.length?entries.map(p=><button className="index-row" key={p.token} onClick={()=>open(p.token)}><span className="index-icon"><FileText size={20}/></span><strong>{p.name}</strong><span>{p.project_type}</span><time>{new Date(p.updated).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</time><ArrowRight size={17}/></button>):
-    <div className="index-empty"><span className="index-icon"><FolderOpen size={22}/></span><div><strong>{projects.length?"No matching projects":"No projects yet"}</strong><p>{projects.length?"Try another name or project type.":"Start with a client request or try the sample above."}</p></div></div>}
-   </section>{signedIn&&<div className="index-invite"><Layers3 size={16}/><Invitation open={join}/></div>}
+   <section className="project-index"><div className="index-head"><h2>Your projects <span>{entries.length}</span></h2>{entries.length>0&&<label className="index-search"><Search size={16}/><input aria-label="Find a project" placeholder="Find a project…" value={query} onChange={event=>search(event.target.value)}/></label>}</div>
+     {entries.length?entries.map(project=><button className="index-row" key={project.token} onClick={()=>open(project.token)}><span className="index-icon"><FileText size={20}/></span><strong>{project.name}</strong><span>{project.project_type}</span><time>{new Date(project.updated).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</time><ArrowRight size={17}/></button>):
+       <div className="index-empty"><span className="index-icon"><FolderOpen size={22}/></span><div><strong>{projects.length?"No matching projects":"No projects yet"}</strong><p>{projects.length?"Try another name or project type.":"Start with a client request or try the sample above."}</p></div></div>}
+   </section>
+   {signedIn&&<div className="index-invite"><Layers3 size={16}/><Invitation open={join}/></div>}
  </section>;
 }

@@ -752,6 +752,7 @@ export async function workCommand(
       ? reviewTarget?.kind === 'Response' ? 'requirement.approve' : 'register.review'
       : 'project.update';
   await saveProject(db, item, label, before, after, snapshot, {
+    actor: actor.userId,
     preconditions: [authorizationGuard(token, actor, capability)],
   });
   const updated = await loadProject(db, token);

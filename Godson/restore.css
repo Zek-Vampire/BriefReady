@@ -1,0 +1,10 @@
+:root {color-scheme: dark; font: 16px/1.55 system-ui,sans-serif; background:#18161d; color:#faf6fa}
+article {max-width:42rem;margin:8vh auto;padding:clamp(1rem,4vw,3rem);background:#27232e;border:1px solid #514555;border-radius:1rem}
+article>p:first-child {color:#f6b29a;font-weight:600}
+h1 {font:normal clamp(2rem,5vw,3rem)/1.1 Georgia,serif}
+code {overflow-wrap:anywhere;color:#dccfe7}
+button,input {padding:.7rem;border-radius:.4rem;border:1px solid #796782;font:inherit;max-width:100%;box-sizing:border-box}
+input[type=password] {display:block;width:100%;background:#18161d}
+button {background:#f6b29a;color:#211b26;font-weight:650;cursor:pointer}
+button:disabled {opacity:.6}
+[role=alert] {color:#ffb6b6}

@@ -1,31 +1,40 @@
-# Phase 7 acceptance matrix
+# Phase 7 local acceptance
 
-| Gate | Status | Evidence / remaining work |
+| Gate | Evidence | Scope |
 |---|---|---|
-| Additive migration files 0010–0012 parse and apply to fresh local D1 | PASS | Wrangler local migration run applied 0001–0012 successfully to `/tmp/briefready-audit-local-d1-phase7-final`; `PRAGMA foreign_key_check` returned no rows and zero projects had NULL `organization_id`. |
-| Seeded upgrade, reconciliation counts, ownerless quarantine and foreign-key audit | BLOCKED | Fresh database only; run seeded pre-0010 legacy fixtures and reconcile users, projects, invitations, memberships, semantic history and `foreign_key_check`. |
-| Organization separation and last-owner protection | PASS | Worker regression creates a team, invites/joins, verifies org membership does not grant project access, promotes/removes members and rejects removal of final owner. |
-| Every foreign project/resource ID matrix and concurrent role revocation | BLOCKED | Only representative project read and org role transitions covered. Add route-wide resource matrix and race tests. |
-| Session idle/absolute expiry, listing, revocation, password rotation, recovery replay | PARTIAL | Backend routes/UI implemented; full automated API and browser lifecycle matrix not run. |
-| Same-origin and session-bound CSRF for writes and upload | PARTIAL | Missing token and bad/missing Origin checks pass; upload, stale token, all mutation paths and browser behavior remain unverified. |
-| Durable throttles and atomic semantic run budgets | PARTIAL | Implemented with transactional reservation. Dedicated simultaneous-request budget test and boundary/expiry tests remain. |
-| Audit redaction, immutability, pagination and atomicity | PARTIAL | Append-only triggers and organization route exist; complete action coverage, paging boundary and redaction assertions remain. |
-| Backup manifest, checksums, bounded archive, isolated restore and failed restore isolation | BLOCKED | No archive/export/restore implementation or round-trip evidence. |
-| Organization, security, recovery and restore frontend journeys | BLOCKED | Builds pass. No browser acceptance; member role management and backup workflow are incomplete. |
-| Local Worker and frontend builds | PASS | `npm run build`; `npm --prefix Godson run build`. |
-| Sequential Worker regression suite | PASS | `npm run test:worker`: 20 passed, 0 failed, 0 skipped on disposable local D1. |
-| Protected Python database integrity | PASS | SHA-256 before and after work: `7e2cb7b7b61d2db9420b3850fc64d764e6ff29b7d8c5f787f34539cb385572b9`. |
-| Production migrations, deployment, paid services, remote D1 changes | N/A | Explicitly out of scope and not performed. |
-| Independent semantic quality, provider eligibility and deployed quota/CPU | BLOCKED | Requires human labels and separate operator authorization for live/deployed measurements. |
-| GitHub/Jira integrations | N/A | Phase 8; excluded by the prompt. |
+| Authentication and integrity | PASS locally | Chrome signup, session list, issuance, sign-out, reset, sign-in and replay. Worker tests cover Origin, bad or missing CSRF, stale token after password change, idle/absolute expiry and account version. Chrome raw upload returned 403 then 201 with valid CSRF. |
+| Tenant isolation | PASS for fixtures | Two real accounts exercise invitations, switching, admin promotion, removal, guest denial, stale invitation and rejoin. Concurrent self-demotions leave one Owner and one success audit event. |
+| Foreign identifiers | PASS for listed routes | Worker tests cover sources, versions, extractions, segments, drift, work versions, diff and export. Miniflare checks organization members/projects/audit/invite, history, snapshot, findings list, sources, traceability, artifact export, notification receipt, assistant POST, team invite, analysis latest/start/step/cancel and comparison review. Assertions include unchanged revision, review, invitation, notice and audit data. |
+| Audit | PASS for fixtures | Project-scoped access, pagination, actor attribution, note redaction, append-only triggers, artifact export, membership race and injected rollback. No claim of independent coverage of every write. |
+| Backup | PASS for fixtures | Bounded Owner-only export, reauthentication, signed cursor, previous-page replay without double counting, second-session refusal, role loss, stale generation, Unicode bytes and digest verification. |
+| Recovery | PASS for fixtures | Browser staging, refresh, negative permission test, activation, replay and revoked session. SQL checks cover source segments, rekeyed artifact references, AI disabled, foreign keys, successful analysis, semantic review links, preserved decisions and role intents. Offline tests reject corrupted or hostile records and silently skipped inserts. |
+| Upgrade | PASS for fixtures | Seeded 0007 and 0009 to 0016, legacy owner reconciliation, quarantine, source and work history, semantic reviews, foreign keys. |
+| Controlled semantic lifecycle | PASS for fixtures | Real D1 BLOBs, 5,000 cached rows, reversed provider order, foreign, missing and duplicate output, provider failure, stale evidence, model and consent changes, cancellation, lease expiry, revocation and concurrent rolling limits. Separate Chrome hook checks network interruption, explicit resume, stale refresh and late response handling. |
+| Human quality and deployed capacity | BLOCKED | No adjudicated held-out dataset or authorized live inference. Local measurements cannot establish deployed CPU or provider eligibility. |
+| Hosted recovery, production migration and Phase 8 | Out of scope | Disabled or untouched. |
 
-## Reproduction commands
+## Reproduction
+
+Use installed dependencies and a local Chrome executable. The browser test starts its own disposable Worker. All provider replacements exist only inside tests.
 
 ```sh
 npm run build
 npm --prefix Godson run build
-npm run test:worker
-Siddharth/.venv/bin/python -m pytest -q -p no:cacheprovider Anushree/test_evaluate_semantic_phase6.py
+npm run test:phase7:upgrade
+npm run test:phase7:semantic
+npm run test:phase7:restore
+npm run test:phase7:browser
+node tests/analysis-browser.mjs
+GROQ_API_KEY='' Siddharth/.venv/bin/python -B -m pytest -q -p no:cacheprovider Anushree/
 ```
 
-The Worker tests must run sequentially against one local Worker and a dedicated disposable D1 persistence path. Do not point these commands at production, remote D1, or the protected SQLite database.
+The sequential Worker suite requires a separate local Worker on an unused port with the same fresh persistence directory. Use a temporary config outside the repository with the absolute src/index.ts path, the local DB binding, a random 32-byte hex BRIEFREADY_CSRF_SECRET and no AI or Groq binding. Keep the config private. Use the repository D1 binding identity so the suite's fixture subprocesses target the same local database.
+
+```sh
+export BRIEFREADY_TEST_D1_PERSIST=$(mktemp -d /tmp/briefready-audit-local-d1-phase7-XXXXXX)
+export BRIEFREADY_TEST_URL=http://127.0.0.1:8806
+node node_modules/wrangler/bin/wrangler.js d1 migrations apply briefready-db --local --persist-to "$BRIEFREADY_TEST_D1_PERSIST"
+node node_modules/wrangler/bin/wrangler.js dev --local --config "$LOCAL_CONFIG" --persist-to "$BRIEFREADY_TEST_D1_PERSIST" --port 8806
+# In a second shell with those same two exported test variables
+npm run test:worker
+```
