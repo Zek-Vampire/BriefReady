@@ -354,6 +354,7 @@ import type { Hono } from 'hono';
 
 export interface Env {
   DB: D1Database;
+  AI?: Ai;
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
   BRIEFREADY_MODE?: string;

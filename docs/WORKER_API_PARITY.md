@@ -83,6 +83,12 @@ This matrix was generated from FastAPI route declarations and `src/index.ts` rou
 - Strict TypeScript checking now passes. The Worker smoke suite is not a substitute for Python fixture comparisons across all route families.
 - Security guards cover project membership, Owner/Editor/Reviewer/Viewer write rules, and same-origin writes. Smoke tests cover basic isolation and invitation access; the full permission matrix still needs regression coverage.
 
+## Phase 6 semantic comparison update — 2026-12-13
+
+The Worker now has an opt-in semantic comparison mode. It snapshots source-backed statements, persists resumable bounded stages, returns project-scoped comparison records and review state, and requires explicit project AI consent. The deterministic core and local Worker regressions pass in this checkout; the full local suite ran 19 tests against a fresh disposable D1 with the AI binding removed. This validates offline contracts, not live provider inference, retrieval quality, browser acceptance, or deployment parity. See [Phase 6 implementation](PHASE_6_IMPLEMENTATION.md), [evaluation protocol](PHASE_6_EVALUATION.md), and [acceptance matrix](PHASE_6_ACCEPTANCE_MATRIX.md).
+
+The held-out quality gate is not met: no independent 200-pair label set was supplied, and no live provider inference or target-plan CPU/D1 measurement was run. No remote D1 migration or deployment was performed.
+
 ## Deployment decision
 
 The existing Worker deployment and live health check described by the original 2026-12-12 record remain historical facts. The repairs in the current checkout have **not** been deployed. Full V1 parity still requires Python fixture comparisons and regression coverage for route families outside the smoke suite, plus production CPU measurement under the actual Workers plan. The smoke suite does not establish full behavioral parity.

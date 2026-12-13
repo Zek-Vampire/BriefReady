@@ -140,7 +140,7 @@ export function Intelligence({
   p: Project;
   openEvidence: () => void;
 }) {
-  const { latest, meta, loading, busy, error, notice, runAnalysis, review } =
+  const { latest, meta, loading, busy, error, notice, runAnalysis, continueAnalysis, cancelAnalysis, reviewComparison, review } =
     useIntelligence(p.token, p.revision);
   const [includeAI, setIncludeAI] = useState(false);
   const [kind, setKind] = useState("All kinds");
@@ -229,6 +229,12 @@ export function Intelligence({
           <button disabled={busy || loading} onClick={() => void runAnalysis("deterministic")}>
             <RefreshCw size={15} /> Re-run
           </button>
+              {latest?.run.mode === "semantic" && latest.run.status === "running" && (
+                <>
+                  <button disabled={busy || loading} onClick={() => void continueAnalysis()}>Continue analysis</button>
+                  <button disabled={loading} onClick={() => void cancelAnalysis()}>Cancel analysis</button>
+                </>
+              )}
           <label className="toggle">
             <input
               type="checkbox"
@@ -241,8 +247,8 @@ export function Intelligence({
         </div>
         {!aiEnabled && (
           <p className="sub">
-            The AI review is unavailable for this project: it needs a project created
-            with Groq and a server-side Groq key. Deterministic analysis always works.
+            Semantic analysis needs project AI consent, a Workers AI binding, and a
+            server-side Groq classifier key. Deterministic analysis always works.
           </p>
         )}
 
@@ -271,6 +277,58 @@ export function Intelligence({
         </Empty>
       ) : (
         <>
+          {latest.semantic && (
+            <section className="panel" aria-live="polite">
+              <h3>Semantic comparisons</h3>
+              <p className="sub">
+                Stage: <Badge>{latest.semantic.stage}</Badge> · {latest.semantic.coverage.classified} of {latest.semantic.coverage.candidates} candidate pairs classified · {latest.semantic.coverage.pending} pending · {latest.semantic.coverage.omitted} statements omitted.
+              </p>
+              {latest.semantic.coverage.warnings.map((warning, index) => (
+                <p className="alert" role="status" key={`${index}-${warning}`}>{warning}</p>
+              ))}
+              {latest.semantic.error && <p className="alert" role="alert">{latest.semantic.error}</p>}
+              {!latest.semantic.comparisons.length ? (
+                <Empty>No candidate comparisons have been classified yet.</Empty>
+              ) : (
+                <div className="intel-comparisons">
+                  {latest.semantic.comparisons.map((comparison) => (
+                    <article className="proposal" key={comparison.id}>
+                      <div className="intel-row">
+                        <Badge>{comparison.relation || "Awaiting classification"}</Badge>
+                        <Badge>{comparison.status}</Badge>
+                        {comparison.similarity !== null && <span>Similarity {comparison.similarity.toFixed(3)} (not a probability)</span>}
+                      </div>
+                      <div className="intel-comparison-pair">
+                        {[comparison.left, comparison.right].map((statement, index) => statement && (
+                          <blockquote key={statement.id}>
+                            <strong>{index === 0 ? "Statement A" : "Statement B"}{statement.requirement ? ` · ${requirementTitle(statement.requirement)}` : ""}</strong>
+                            <p>“{statement.ref.quote}”</p>
+                            <small>{statement.ref.source}{statement.ref.version ? ` · version ${statement.ref.version}` : ""}{statement.ref.extraction ? ` · extraction ${statement.ref.extraction}` : ""}{statement.ref.segment ? ` · segment ${statement.ref.segment}` : ""} · offsets {statement.ref.start}–{statement.ref.end}</small>
+                          </blockquote>
+                        ))}
+                      </div>
+                      <p>{comparison.explanation || "This candidate pair has not been classified."}</p>
+                      <small>{comparison.method || "pending"}{comparison.model ? ` · ${comparison.model}` : ""}{comparison.prompt_version ? ` · ${comparison.prompt_version}` : ""}{comparison.reasons.length ? ` · retrieved by ${comparison.reasons.join(", ")}` : ""}</small>
+                      {comparison.relation && ["classified", "accepted", "dismissed", "resolved"].includes(comparison.status) && (
+                        <div className="intel-row">
+                          <button disabled={busy || comparison.status === "accepted"} onClick={() => void reviewComparison(latest.run.id, comparison.id, "accept", "")}>Acknowledge</button>
+                          <button disabled={busy || comparison.status === "dismissed"} onClick={() => {
+                            const note = window.prompt("Why should this comparison be dismissed?");
+                            if (note?.trim()) void reviewComparison(latest.run.id, comparison.id, "dismiss", note);
+                          }}>Dismiss</button>
+                          <button disabled={busy || comparison.status === "resolved"} onClick={() => {
+                            const note = window.prompt("How was this comparison resolved?");
+                            if (note?.trim()) void reviewComparison(latest.run.id, comparison.id, "resolve", note);
+                          }}>Resolve</button>
+                          {comparison.review_note && <span className="sub">Review note: {comparison.review_note}</span>}
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
           <section className="panel">
             <h3>Summary</h3>
             <div className="intel-summary">

@@ -86,17 +86,38 @@ export function useIntelligence(token: string, revision: number) {
       setError("");
       setNotice("");
       try {
-        await apiV1(`/projects/${encodeURIComponent(token)}/analysis`, "POST", {
+        const started = (await apiV1(`/projects/${encodeURIComponent(token)}/analysis`, "POST", {
           revision,
           mode,
-        });
+        })) as AnalysisLatest;
+        if (alive.current) setLatest({ ...started, stale: false, project_revision: revision });
+        let status = started.run?.status;
+        let steps = 0;
+        while (mode === "semantic" && status === "running" && steps < 120) {
+          const progress = (await apiV1(
+            `/projects/${encodeURIComponent(token)}/analysis/${encodeURIComponent(started.run.id)}/step`,
+            "POST",
+            { revision },
+          )) as { status: string; semantic: AnalysisLatest["semantic"] };
+          status = progress.status;
+          steps++;
+          if (alive.current) {
+            setLatest((current) => current
+              ? { ...current, run: { ...current.run, status }, semantic: progress.semantic }
+              : current);
+            setNotice(`Semantic analysis: ${status} · ${progress.semantic?.coverage.classified ?? 0}/${progress.semantic?.coverage.candidates ?? 0} pairs classified.`);
+          }
+        }
         await refresh();
-        if (alive.current)
-          setNotice(
-            mode === "semantic"
-              ? "Analysis complete, including the AI review."
-              : "Analysis complete.",
-          );
+        if (alive.current) setNotice(mode === "semantic"
+          ? status === "partial"
+            ? "Semantic analysis is partial. Review the coverage and warnings below."
+            : status === "running"
+              ? "Analysis paused at the request budget. Continue it to resume."
+              : status === "complete" || status === "succeeded"
+                ? "Semantic analysis complete. Review each comparison below. No decisions were changed."
+                : `Semantic analysis ${status || "finished"}.`
+          : "Analysis complete.");
         return true;
       } catch (e) {
         if (alive.current)
@@ -108,6 +129,61 @@ export function useIntelligence(token: string, revision: number) {
     },
     [token, revision, refresh],
   );
+
+  const continueAnalysis = useCallback(async () => {
+    if (!latest || latest.run.mode !== "semantic" || latest.run.status !== "running") return false;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      let status = latest.run.status;
+      let steps = 0;
+      while (status === "running" && steps < 120) {
+        const progress = (await apiV1(
+          `/projects/${encodeURIComponent(token)}/analysis/${encodeURIComponent(latest.run.id)}/step`,
+          "POST", { revision },
+        )) as { status: string; semantic: AnalysisLatest["semantic"] };
+        status = progress.status; steps++;
+        if (alive.current) {
+          setLatest((current) => current ? { ...current, run: { ...current.run, status }, semantic: progress.semantic } : current);
+          setNotice(`Semantic analysis: ${status} · ${progress.semantic?.coverage.classified ?? 0}/${progress.semantic?.coverage.candidates ?? 0} pairs classified.`);
+        }
+      }
+      await refresh();
+      return true;
+    } catch (e) {
+      if (alive.current) setError(e instanceof Error ? e.message : "Could not continue semantic analysis.");
+      return false;
+    } finally { if (alive.current) setBusy(false); }
+  }, [latest, token, revision, refresh]);
+
+  const cancelAnalysis = useCallback(async () => {
+    if (!latest || latest.run.mode !== "semantic" || latest.run.status !== "running") return false;
+    setError("");
+    try {
+      await apiV1(`/projects/${encodeURIComponent(token)}/analysis/${encodeURIComponent(latest.run.id)}/cancel`, "POST", { revision });
+      await refresh();
+      if (alive.current) setNotice("Semantic analysis cancelled. Its completed comparisons are preserved.");
+      return true;
+    } catch (e) {
+      if (alive.current) setError(e instanceof Error ? e.message : "Could not cancel semantic analysis.");
+      return false;
+    }
+  }, [latest, token, revision, refresh]);
+
+  const reviewComparison = useCallback(async (runId: string, pairId: string, action: ReviewAction, note: string) => {
+    setError(""); setNotice("");
+    try {
+      const result = (await apiV1(
+        `/projects/${encodeURIComponent(token)}/analysis/${encodeURIComponent(runId)}/comparisons/${encodeURIComponent(pairId)}/review`,
+        "POST", { revision, action, note },
+      )) as { semantic: AnalysisLatest["semantic"] };
+      setLatest((current) => current ? { ...current, semantic: result.semantic } : current);
+      if (alive.current) setNotice("Comparison review saved. Requirements remain unchanged.");
+      return true;
+    } catch (e) {
+      if (alive.current) setError(e instanceof Error ? e.message : "Could not review comparison.");
+      return false;
+    }
+  }, [token, revision]);
 
   const review = useCallback(
     async (id: string, action: ReviewAction, note: string) => {
@@ -160,6 +236,9 @@ export function useIntelligence(token: string, revision: number) {
     notice,
     refresh,
     runAnalysis,
+    continueAnalysis,
+    cancelAnalysis,
+    reviewComparison,
     review,
     summary: latest ? summarise(latest) : null,
   };

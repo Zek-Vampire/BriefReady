@@ -204,6 +204,34 @@
   margin-bottom: 10px;
 }
 
+.intel .intel-comparisons {
+  display: grid;
+  gap: 12px;
+}
+
+.intel .intel-comparison-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+
+.intel .intel-comparison-pair blockquote {
+  margin: 0;
+  border-left: 3px solid var(--accent);
+  background: var(--wash);
+  border-radius: 0 8px 8px 0;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.intel .intel-comparison-pair blockquote p {
+  margin: 6px 0;
+}
+
+.intel .intel-comparison-pair blockquote small {
+  color: var(--muted);
+}
+
 @media (max-width: 760px) {
   .intel .finding,
   .intel .intel-qualityrow {

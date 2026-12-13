@@ -7,7 +7,7 @@
     "build": "tsc --noEmit",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy --dry-run",
-    "test:worker": "node --test --test-concurrency=1 tests/worker-smoke.test.mjs tests/mutations.test.mjs"
+    "test:worker": "node --test --test-concurrency=1 tests/worker-smoke.test.mjs tests/mutations.test.mjs tests/intelligence-core.test.mjs"
   },
   "dependencies": {
     "hono": "^4.6.0"

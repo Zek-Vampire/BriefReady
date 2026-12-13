@@ -459,6 +459,11 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const meta = await request('/api/v1/meta');
     assert.equal(meta.response.status, 200);
     assert.ok(Array.isArray(meta.data.finding_kinds));
+    const unconsentedSemantic = await request(`/api/v1/projects/${encodeURIComponent(token)}/analysis`, 'POST', {
+      revision: (await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie)).data.revision,
+      mode: 'semantic',
+    }, ownerCookie);
+    assert.equal(unconsentedSemantic.response.status, 403, 'semantic analysis must require explicit per-project AI consent');
     const currentProject = await request(`/api/projects/${encodeURIComponent(token)}`, 'GET', undefined, ownerCookie);
     const analysis = await request(`/api/v1/projects/${encodeURIComponent(token)}/analysis`, 'POST', {
       revision: currentProject.data.revision,
@@ -466,9 +471,14 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     }, ownerCookie);
     assert.equal(analysis.response.status, 200);
     assert.ok(analysis.data.run?.id);
+    assert.deepEqual(Object.keys(analysis.data.counts.by_kind).sort(), [...meta.data.finding_kinds].sort());
+    assert.equal(analysis.data.counts.total, analysis.data.findings.length);
+    assert.equal(Object.values(analysis.data.counts.by_kind).reduce((sum, value) => sum + value, 0), analysis.data.counts.total);
+    assert.equal(Object.values(analysis.data.counts.by_status).reduce((sum, value) => sum + value, 0), analysis.data.counts.total);
     const latest = await request(`/api/v1/projects/${encodeURIComponent(token)}/analysis/latest`, 'GET', undefined, ownerCookie);
     assert.equal(latest.response.status, 200);
     assert.equal(latest.data.run.id, analysis.data.run.id);
+    assert.deepEqual(latest.data.counts, analysis.data.counts);
 
     const finding = analysis.data.findings[0];
     assert.ok(finding, 'the deterministic analysis fixture should produce a reviewable finding');

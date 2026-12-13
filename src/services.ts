@@ -12,7 +12,7 @@ import {
   STATES, PHASES, REGISTER_KINDS, FINDING_KINDS, FINDING_STATUSES,
   SEVERITIES, SEVERITY_RANK, FINDING_ACTIONS, ANALYSIS_MODES, PROMPTS,
   TRANSITIONS, ACTION_STATUS, NOTE_REQUIRED,
-  MAX_UPLOAD_BYTES, PROJECT_QUOTA_BYTES, ENGINE_VERSION, MAX_SEMANTIC_STATEMENTS,
+  MAX_UPLOAD_BYTES, PROJECT_QUOTA_BYTES, ENGINE_VERSION,
 } from './types';
 import { putDocument, getDocument, documentSize, StorageError } from './storage';
 import { atomicMutation, MutationPreconditionError } from './mutations';
@@ -660,7 +660,7 @@ export async function groqComplete(
 
   let response: Response;
   try {
-    response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+    response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(25_000) });
   } catch {
     throw new GroqProviderError('Groq is unavailable or returned an unreadable reply. Please retry.');
   }
@@ -671,7 +671,7 @@ export async function groqComplete(
       if (err.error?.code === 'json_validate_failed') {
         payload.response_format = { type: 'json_object' };
         payload.messages[0].content += '\nFollow this JSON schema: ' + JSON.stringify(schema);
-        response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+        response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(25_000) });
       }
     } catch {
       // fall through
@@ -842,26 +842,10 @@ export async function runIntelligence(
     rejected: 0,
     provider_error: null,
   };
-  let prompt_version: string | null = null;
-
-  if (mode === 'semantic' && env.GROQ_API_KEY) {
-    try {
-      const context = { statements: statements.slice(0, MAX_SEMANTIC_STATEMENTS).map((s, i) => ({ id: `s${i}`, text: s.text })) };
-      const result = await groqComplete(
-        'Detect semantic contradictions between the supplied statements. Return JSON with findings array.',
-        { statements: context.statements },
-        500,
-        { type: 'object', properties: { findings: { type: 'array' } } },
-        env
-      );
-      // Simple pass-through - the actual semantic contradiction logic is in Python
-      stats.semantic_considered = context.statements.length;
-    } catch (exc) {
-      if (exc instanceof GroqProviderError) {
-        stats.provider_error = exc.message;
-      }
-    }
-  }
+  // runIntelligence is the deterministic baseline. Semantic inference is a
+  // separate resumable pipeline in the analysis API; it must never be reported
+  // as successful merely because a provider returned JSON.
+  const prompt_version: string | null = null;
 
   const dupes = duplicatesDetect(rows);
   const duplicateMap: Record<string, Entry[]> = {};

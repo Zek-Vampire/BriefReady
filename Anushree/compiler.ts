@@ -414,8 +414,40 @@ export interface AnalysisLatest {
   run: AnalysisRun;
   findings: Finding[];
   counts: AnalysisCounts;
+  semantic?: SemanticRunView | null;
   stale: boolean;
   project_revision: number;
+}
+export interface SemanticRunView {
+  stage: string;
+  coverage: {
+    statements: number;
+    embedded: number;
+    candidate_cursor: number;
+    omitted: number;
+    candidates: number;
+    classified: number;
+    pending: number;
+    warnings: string[];
+  };
+  error: string | null;
+  updated: string;
+  comparisons: SemanticComparison[];
+}
+export interface SemanticComparison {
+  id: string;
+  left: { id: string; requirement: string | null; text: string; ref: FindingEvidence & { version?: string; extraction?: string; segment?: string | null } } | null;
+  right: { id: string; requirement: string | null; text: string; ref: FindingEvidence & { version?: string; extraction?: string; segment?: string | null } } | null;
+  reasons: string[];
+  similarity: number | null;
+  relation: "equivalent" | "contradiction" | "related_distinct" | "unrelated" | "uncertain" | null;
+  confidence: number | null;
+  explanation: string | null;
+  method: "rule" | "semantic" | null;
+  model: string | null;
+  prompt_version: string | null;
+  status: string;
+  review_note: string | null;
 }
 export interface Meta {
   states: string[];
