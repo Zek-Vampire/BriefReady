@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import { confirmAction } from "./questionDialog";
+import React, { useRef, useState } from "react";
 import { Project, Entry, Mutate } from "../Anushree/compiler";
 import { Badge, Empty, Field, Pick } from "./Controls";
 const configs: Record<string, string[]> = {
@@ -29,20 +30,38 @@ const labels: Record<string, string> = {
   date: "Agreed date",
   resolution: "Agreed resolution",
 };
+export type RecordDraft = { title: string; fields: Record<string, string>; revision: number };
+
 export function Registers({
   p,
   kinds,
   act,
+  retainedDrafts,
 }: {
   p: Project;
   kinds: string[];
   act: Mutate;
+  retainedDrafts?: Record<string, RecordDraft>;
 }) {
   const [kind, setKind] = useState(kinds[0]),
-    [edit, setEdit] = useState("");
+    [edit, setEdit] = useState(""),
+    [query, setQuery] = useState(""),
+    [shown, setShown] = useState(20);
+  const localDrafts = useRef<Record<string, RecordDraft>>({});
+  const drafts = retainedDrafts ?? localDrafts.current;
+  function draftProps(key: string) {
+    return {
+      draft: drafts[key],
+      saveDraft: (draft?: RecordDraft) => {
+        if (draft) drafts[key] = draft;
+        else delete drafts[key];
+      },
+    };
+  }
   const list = p.records
     .filter((e) => e.kind === kind)
     .sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
+  const visible = list.filter((entry) => `${entry.title} ${entry.state}`.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <>
       <div className="tabs">
@@ -53,18 +72,24 @@ export function Registers({
             onClick={() => {
               setKind(k);
               setEdit("");
+              setQuery("");
+              setShown(20);
             }}
           >
             {k} <small>{p.records.filter((r) => r.kind === k).length}</small>
           </button>
         ))}
       </div>
+      {list.length > 8 && <Field label={`Search ${kind.toLowerCase()} records`}>
+        <input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setShown(20); }} />
+      </Field>}
       {kind !== "Conflict" && (
         <button onClick={() => setEdit("new")}>Add {kind.toLowerCase()}</button>
       )}
       {edit === "new" && (
         <RecordForm
           key={kind}
+          {...draftProps("new:" + kind)}
           kind={kind}
           p={p}
           act={act}
@@ -72,6 +97,7 @@ export function Registers({
         />
       )}
       {!list.length && <Empty>No {kind.toLowerCase()} records yet.</Empty>}
+      {list.length > 0 && visible.length === 0 && <Empty>No records match this search.</Empty>}
       {kind === "Deliverable" && list.length > 0 && (
         <details open>
           <summary>Deliverable hierarchy</summary>
@@ -108,6 +134,11 @@ export function Registers({
                   <th scope="row">
                     <button
                       onClick={() => {
+                        const index = visible.findIndex((record) => record.id === entry.id);
+                        if (index < 0) {
+                          setQuery("");
+                          setShown(Math.max(shown, list.indexOf(entry) + 1));
+                        } else if (index >= shown) setShown(index + 1);
                         setEdit(entry.id);
                         requestAnimationFrame(() =>
                           document
@@ -128,7 +159,7 @@ export function Registers({
           </table>
         </div>
       )}
-      {list.map((r) => (
+      {visible.slice(0, shown).map((r) => (
         <article className="ledger" key={r.id} id={r.id}>
           <div className="line">
             <Badge>{r.state}</Badge>
@@ -173,6 +204,7 @@ export function Registers({
           {edit === r.id && (
             <RecordForm
               key={r.id}
+              {...draftProps(r.id)}
               kind={kind}
               entry={r}
               p={p}
@@ -182,6 +214,7 @@ export function Registers({
           )}
         </article>
       ))}
+      {visible.length > shown && <button onClick={() => setShown(shown + 20)}>Show more records ({visible.length - shown} remaining)</button>}
     </>
   );
 }
@@ -191,39 +224,55 @@ function RecordForm({
   p,
   act,
   close,
+  draft,
+  saveDraft,
 }: {
   kind: string;
   entry?: Entry;
   p: Project;
   act: Mutate;
   close: () => void;
+  draft?: RecordDraft;
+  saveDraft: (draft?: RecordDraft) => void;
 }) {
-  const [title, setTitle] = useState(entry?.title || ""),
+  const [title, setTitle] = useState(draft?.title ?? entry?.title ?? ""),
     [f, set] = useState<Record<string, string>>(() =>
-      Object.fromEntries(
+      draft?.fields ?? Object.fromEntries(
         ["related", "state", ...configs[kind]].map((k) => [
           k,
           String(entry?.[k] || (k === "state" ? "Proposed" : "")),
         ]),
       ),
     );
+  const [startedAt] = useState(draft?.revision ?? p.revision);
+  const [dirty, setDirty] = useState(Boolean(draft));
+  function remember(value: string, fields: Record<string, string>) {
+    setDirty(true);
+    saveDraft({ title: value, fields, revision: startedAt });
+  }
   function change(k: string, v: string) {
-    set({ ...f, [k]: v });
+    const fields = { ...f, [k]: v };
+    set(fields);
+    remember(title, fields);
+  }
+  function complete() {
+    saveDraft();
+    close();
   }
   return (
     <form
       className="editor"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await act("entry", entry?.id, title, entry ? f : { ...f, kind }))
-          close();
+        if (dirty && p.revision !== startedAt && !await confirmAction("Review draft against the current project?", "This project changed while you were editing. Confirm that your edits should be saved against the current revision.", "Save draft")) return;
+        if (await act("entry", entry?.id, title, entry ? f : { ...f, kind })) complete();
       }}
     >
       <Field label="Description (required)">
         <input
           required
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => { setTitle(e.target.value); remember(e.target.value, f); }}
         />
       </Field>
       <Field label="Related requirement">
@@ -295,7 +344,9 @@ function RecordForm({
       />
       <div className="choices">
         <button className="primary">Save record</button>
-        <button type="button" onClick={close}>
+        <button type="button" onClick={async () => {
+          if (!dirty || await confirmAction("Discard edits?", "This draft will be cleared.", "Discard edits")) complete();
+        }}>
           Cancel
         </button>
         {entry && ["Deliverable", "Criterion"].includes(kind) && (
@@ -303,13 +354,13 @@ function RecordForm({
             type="button"
             onClick={async () => {
               if (
-                confirm("Remove this " + kind.toLowerCase() + "?") &&
+                await confirmAction("Remove record?", `Remove “${entry.title}” from the ${kind.toLowerCase()} register.`, "Remove record") &&
                 (await act("remove", entry.id))
               )
-                close();
+                complete();
             }}
           >
-            Remove
+            Remove record
           </button>
         )}
       </div>

@@ -27,7 +27,7 @@ export function Quotation({ evidence }: { evidence: FindingEvidence }) {
     <blockquote className="source-text">
       <mark>{evidence.quote}</mark>
       <small>
-        {evidence.source === "original" ? "Original request" : "Client response"} ·
+        {evidence.source === "original" ? "Original request" : evidence.version ? `Document version ${evidence.version}` : evidence.source.startsWith("requirement:") ? "Approved wording" : "Recorded statement"} ·
         characters {evidence.start + 1}–{evidence.end}
       </small>
     </blockquote>
@@ -101,7 +101,7 @@ export function QualitySummary({ data }: { data: QualityData }) {
           </span>
         ))}
       </div>
-      <strong>{data.total}/100</strong>
+      <strong>{data.total}/100</strong> <span>Requirement quality</span>
       {deductions.length > 0 && (
         <ul className="deductions">
           {deductions.map((entry) => (
@@ -131,9 +131,15 @@ export function FindingCard({
   requirementTitle: (id: string | null) => string;
   busy: boolean;
   onReview: (action: ReviewAction, note: string) => Promise<boolean>;
-  onOpenEvidence: () => void;
+  onOpenEvidence: (id: string) => void;
 }) {
   const [note, setNote] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  async function submitReview(action: ReviewAction) {
+    setReviewError("");
+    if (await onReview(action, note.trim())) setNote("");
+    else setReviewError("This review could not be saved. Your note is still here.");
+  }
   const allowed = NEXT[finding.status] || [];
   // Only the payloads that define a question are allowed to render one; the others must
   // not have wording invented for them in the client.
@@ -207,7 +213,7 @@ export function FindingCard({
             {allowed.includes("accept") && (
               <button
                 disabled={busy}
-                onClick={() => void onReview("accept", note.trim())}
+                onClick={() => void submitReview("accept")}
               >
                 Acknowledge
               </button>
@@ -215,7 +221,7 @@ export function FindingCard({
             {allowed.includes("resolve") && (
               <button
                 disabled={busy || !note.trim()}
-                onClick={() => void onReview("resolve", note.trim())}
+                onClick={() => void submitReview("resolve")}
               >
                 Resolve
               </button>
@@ -223,17 +229,19 @@ export function FindingCard({
             {allowed.includes("dismiss") && (
               <button
                 disabled={busy || !note.trim()}
-                onClick={() => void onReview("dismiss", note.trim())}
+                onClick={() => void submitReview("dismiss")}
               >
                 Dismiss
               </button>
             )}
-            <button onClick={onOpenEvidence}>
-              <ExternalLink size={14} /> Open in Evidence explorer
-            </button>
+
           </div>
         </div>
       )}
+      {reviewError && <p role="alert">{reviewError}</p>}
+      {affected.length > 0 && <button onClick={() => onOpenEvidence(affected[0])}>
+        <ExternalLink size={14} /> Open in Evidence explorer
+      </button>}
     </article>
   );
 }
@@ -249,7 +257,7 @@ export function FindingList({
   requirementTitle: (id: string | null) => string;
   busy: boolean;
   onReview: (id: string, action: ReviewAction, note: string) => Promise<boolean>;
-  onOpenEvidence: () => void;
+  onOpenEvidence: (id: string) => void;
 }) {
   if (!findings.length) {
     return (

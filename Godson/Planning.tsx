@@ -1,18 +1,22 @@
 import React, { useState } from "react";
 import { Project, Mutate, checks, current } from "../Anushree/compiler";
-import { Registers } from "./Registers";
+import { Registers, type RecordDraft } from "./Registers";
 import { Badge, Empty, Field } from "./Controls";
 import { useFindingSummary } from "./useProject";
 export function Planning({
   p,
   act,
   acceptance,
+  retainedDrafts,
 }: {
   p: Project;
   act: Mutate;
   acceptance: boolean;
+  retainedDrafts?: Record<string, RecordDraft>;
 }) {
-  const rows = p.rows.filter(current),
+  const [query, search] = useState("");
+  const confirmed = p.rows.filter(current);
+  const rows = confirmed.filter((row) => (row.title + " " + row.category).toLowerCase().includes(query.trim().toLowerCase())),
     [id, pick] = useState(""),
     selected = rows.find((r) => r.id === id) || rows[0],
     findings = useFindingSummary(p.token, p.revision);
@@ -48,17 +52,21 @@ export function Planning({
       <h3>
         {acceptance ? "Propose acceptance checks" : "Break down agreed work"}
       </h3>
+      {confirmed.length > 0 && <Field label="Filter confirmed requirements">
+        <input type="search" value={query} onChange={(event) => search(event.target.value)} />
+      </Field>}
       {selected ? (
         <>
           <Field label="Confirmed requirement">
             <select value={selected.id} onChange={(e) => pick(e.target.value)}>
               {rows.map((r) => (
                 <option value={r.id} key={r.id}>
-                  {r.title} · {r.answer}
+                  {r.title} · {r.category}
                 </option>
               ))}
             </select>
           </Field>
+          <blockquote className="source-text">{selected.answer}</blockquote>
           <button
             onClick={() =>
               act(acceptance ? "criteria" : "breakdown", selected.id)
@@ -73,7 +81,7 @@ export function Planning({
         </>
       ) : (
         <Empty>
-          Approve a current-release requirement to generate suggestions.
+          {confirmed.length ? "No confirmed requirements match your search." : "Approve a current-release requirement to generate suggestions."}
         </Empty>
       )}
       <h3>{acceptance ? "Acceptance register" : "Delivery registers"}</h3>
@@ -81,6 +89,7 @@ export function Planning({
         key={String(acceptance)}
         p={p}
         act={act}
+        retainedDrafts={retainedDrafts}
         kinds={
           acceptance
             ? ["Criterion"]

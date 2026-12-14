@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowUp, MessageSquare } from "lucide-react";
+import { DocumentText } from "./DocumentText";
 import { Project } from "../Anushree/compiler";
 
 export interface Recommendation {
@@ -22,14 +23,6 @@ interface Props {
   reject: (r: Recommendation) => void;
 }
 
-function renderAssistantReply(reply: string) {
-  return reply.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
-    part.startsWith("**") && part.endsWith("**")
-      ? <strong key={index}>{part.slice(2, -2)}</strong>
-      : part,
-  );
-}
-
 export function Assistant({
   project,
   turns,
@@ -41,15 +34,21 @@ export function Assistant({
 }: Props) {
   const [message, setMessage] = useState("");
   const log = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const [nearLatest, setNearLatest] = useState(true);
+  const [error, setError] = useState("");
+  function scrollLatest() {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }
   useEffect(() => {
-    if (log.current)
-      log.current.scrollTop =
-        turns.length <= 1 && pending === null ? 0 : log.current.scrollHeight;
+    if (follow.current && (turns.length > 1 || pending !== null)) scrollLatest();
   }, [turns.length, pending]);
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!message.trim() || busy) return;
-    if (await send(message.trim())) setMessage("");
+  async function submit() {
+    const value = message.trim();
+    if (!value || busy) return;
+    setError("");
+    if (await send(value)) setMessage((current) => current.trim() === value ? "" : current);
+    else setError("The message could not be sent. Your draft is still here.");
   }
   return (
     <div className="conversation">
@@ -58,6 +57,11 @@ export function Assistant({
         role="log"
         aria-label="Project conversation"
         ref={log}
+        onScroll={(event) => {
+          const node = event.currentTarget;
+          follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72;
+          setNearLatest(follow.current);
+        }}
       >
         <div className="bubble client">
           <b>You</b>
@@ -75,7 +79,7 @@ export function Assistant({
               <b>
                 <MessageSquare size={15} /> BriefReady assistant
               </b>
-              <p>{renderAssistantReply(turn.reply)}</p>
+              <DocumentText text={turn.reply} />
               {turn.recommendations.map((rec, j) => {
                 // Recommendations are stored with the turn. Approving a parent
                 // decision can make child decisions inactive, but those rows
@@ -131,7 +135,7 @@ export function Assistant({
                 <p>{pending}</p>
               </div>
             )}
-            <p role="status">BriefReady is thinking…</p>
+            <p role="status">Waiting for a response…</p>
           </>
         )}
       </div>
@@ -140,11 +144,20 @@ export function Assistant({
           Get AI recommendations
         </button>
       )}
-      <form onSubmit={submit}>
+      {!nearLatest && <button type="button" onClick={scrollLatest}>Jump to latest message</button>}
+      <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label htmlFor="assistant-message">Message BriefReady</label>
         <div className="compose">
-          <input
+          <textarea
+            rows={3}
             id="assistant-message"
+            aria-describedby="assistant-message-help"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void submit();
+              }
+            }}
             autoComplete="off"
             maxLength={1000}
             disabled={busy}
@@ -160,6 +173,8 @@ export function Assistant({
             <ArrowUp size={18} />
           </button>
         </div>
+        <p id="assistant-message-help" className="sub">Enter to send · Shift+Enter for a new line · {message.length} / 1000</p>
+        {error && <p role="alert">{error}</p>}
       </form>
     </div>
   );

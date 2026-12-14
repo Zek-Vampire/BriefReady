@@ -1,3 +1,4 @@
+import { confirmAction } from "./questionDialog";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -70,22 +71,47 @@ function quoteOf(segment: SourceSegment) {
   return segment.text.length > 2000 ? segment.text.slice(0, 2000) : segment.text;
 }
 
-async function extractInWorker(file: File, ext: string): Promise<any> {
+async function extractInWorker(file: File, ext: string, signal: AbortSignal): Promise<any> {
   const buffer = await file.arrayBuffer();
+  if (signal.aborted) throw new DOMException("Extraction cancelled.", "AbortError");
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./extractWorker.ts", import.meta.url), { type: "module" });
-    const id = Math.random().toString(36).slice(2);
-    worker.onmessage = (ev) => {
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => fail("Browser extraction timed out."), 30_000);
+    const abort = () => fail("Browser extraction cancelled.");
+    function close() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
       worker.terminate();
-      if (ev.data?.ok) resolve(ev.data.result);
-      else reject(new Error(ev.data?.error || "Browser extraction failed."));
+    }
+    function fail(message: string) {
+      close();
+      reject(new Error(message));
+    }
+    signal.addEventListener("abort", abort, { once: true });
+    worker.onmessage = (event) => {
+      if (event.data?.ok) {
+        close();
+        resolve(event.data.result);
+      } else fail(event.data?.error || "Browser extraction failed.");
     };
-    worker.onerror = (err) => {
-      worker.terminate();
-      reject(new Error(err.message || "Worker error."));
-    };
-    worker.postMessage({ id, ext, buffer }, [buffer]);
+    worker.onerror = (error) => fail(error.message || "Browser extraction failed.");
+    worker.onmessageerror = () => fail("The extraction result could not be read.");
+    try {
+      worker.postMessage({ id, ext, buffer }, [buffer]);
+    } catch {
+      fail("The document could not be sent to the extraction worker.");
+    }
   });
+}
+
+function citationContext() {
+  const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  function value(key: string) {
+    const id = params.get(key);
+    return id && /^[A-Za-z0-9_-]{1,160}$/.test(id) ? id : "";
+  }
+  return { source: value("source"), version: value("version"), extraction: value("extraction") };
 }
 
 export function Sources({ token, project }: { token: string; project: Project }) {
@@ -93,11 +119,12 @@ export function Sources({ token, project }: { token: string; project: Project })
   const [drift,setDrift]=useState<{source:string;changes:string[]}|null>(null);
   const [listing, setListing] = useState<SourceListing | null>(null);
   const [detail, setDetail] = useState<SourceDetail | null>(null);
-  const [selected, setSelected] = useState("");
-  const [versionId, setVersionId] = useState("");
+  const [context] = useState(citationContext);
+  const [selected, setSelected] = useState(context.source);
+  const [versionId, setVersionId] = useState(context.version);
   const [segments, setSegments] = useState<SegmentPage | null>(null);
   const [text, setText] = useState<SourceText | null>(null);
-  const [pane, setPane] = useState<"segments" | "text">("segments");
+  const [pane, setPane] = useState<"segments" | "text">(context.extraction ? "text" : "segments");
   const [kind, setKind] = useState("");
   const [pageNo, setPageNo] = useState<number | null>(null);
   const [sheet, setSheet] = useState("");
@@ -116,6 +143,9 @@ export function Sources({ token, project }: { token: string; project: Project })
   const [selectedExtraction, setSelectedExtraction] = useState<string | null>(null);
   const [extractionLoading, setExtractionLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const transfer = useRef<AbortController | null>(null);
+  const [uploadStage, setUploadStage] = useState("Uploading");
+  useEffect(() => () => transfer.current?.abort(), []);
 
   const root = `/projects/${encodeURIComponent(token)}/sources`;
 
@@ -172,7 +202,7 @@ export function Sources({ token, project }: { token: string; project: Project })
   }, [versionId, selectedExtraction]);
 
   useEffect(() => {
-    if (!selected || !versionId) return;
+    if (!selected || !versionId || detail?.source.id !== selected) return;
     let live = true;
     setExtractionLoading(true);
     apiV1(
@@ -182,7 +212,8 @@ export function Sources({ token, project }: { token: string; project: Project })
         if (!live) return;
         setExtractions(value.attempts);
         setPreferredExtractionId(value.preferred || null);
-        setSelectedExtraction(value.preferred || null);
+        setSelectedExtraction(value.attempts.some((attempt) => attempt.id === context.extraction)
+          ? context.extraction : value.preferred || null);
       })
       .catch((e) => {
         if (live) setError(e instanceof Error ? e.message : "Could not load extraction history.");
@@ -193,7 +224,7 @@ export function Sources({ token, project }: { token: string; project: Project })
     return () => {
       live = false;
     };
-  }, [root, selected, versionId]);
+  }, [root, selected, versionId, detail?.source.id, context.extraction]);
 
   useEffect(() => {
     if (!selected || !versionId || pane !== "segments") return;
@@ -259,9 +290,10 @@ export function Sources({ token, project }: { token: string; project: Project })
   const pageCount = typeof meta.pages === "number" ? meta.pages : 0;
 
   async function send(file: File, versionOf?: string) {
+    if (transfer.current) return;
     setError("");
     setNotice("");
-    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    const ext = (file.name.split(".").pop() || "").toLowerCase().replace(/^markdown$/, "md");
     if (!EXTENSIONS.includes(ext)) {
       setError(`.${ext || "?"} is not supported. Use ${ACCEPT.replaceAll(",", ", ")}.`);
       return;
@@ -270,29 +302,46 @@ export function Sources({ token, project }: { token: string; project: Project })
       setError(`That file is ${bytes(file.size)}; the limit is 10 MiB.`);
       return;
     }
+    const controller = new AbortController();
+    transfer.current = controller;
     setUploading(true);
+    setUploadStage("Uploading");
     setProgress(0);
     try {
       const body = await apiUpload(
         root,
         file,
         versionOf ? { version_of: versionOf } : distinct ? {distinct:"true"} : {},
-        setProgress,
+        (percent) => {
+          setProgress(percent);
+          if (percent === 100) setUploadStage("Processing on server");
+        },
+        controller.signal,
       );
-      let statusNote = body.reused ? body.message : `${file.name} uploaded and extracted.`;
+      if (controller.signal.aborted) return;
+      let statusNote = body.reused
+        ? body.message || "This document is already in the source library."
+        : body.version?.status === "extracted"
+          ? `${file.name} uploaded. Text extraction finished.`
+          : `${file.name} uploaded. Check the document’s extraction status for details.`;
       if (!body.reused && ["pdf", "docx", "xlsx"].includes(ext) && body.version?.status === "uploaded") {
         try {
-          const extracted = await extractInWorker(file, ext);
-          await apiV1(
+          setUploadStage("Extracting text in browser");
+          const extracted = await extractInWorker(file, ext, controller.signal);
+          const result = await apiV1(
             `${root}/${encodeURIComponent(body.source.id)}/versions/${encodeURIComponent(body.version.id)}/extraction`,
             "POST",
             extracted,
+            controller.signal,
           );
-          statusNote = `${file.name} uploaded and extracted in browser (client-extracted provenance).`;
+          statusNote = ["ok", "warning"].includes(result.extraction?.status)
+            ? `${file.name} uploaded. Browser-extracted text is available.`
+            : `${file.name} uploaded. Browser extraction completed without usable text.`;
         } catch (extErr) {
           statusNote = `${file.name} uploaded; browser extraction could not parse text (${extErr instanceof Error ? extErr.message : "error"}).`;
         }
       }
+      if (controller.signal.aborted) return;
       setNotice(statusNote);
       await load();
       setSelected(body.source.id);
@@ -301,8 +350,9 @@ export function Sources({ token, project }: { token: string; project: Project })
       setSheet("");
       setOffset(0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed.");
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Upload failed.");
     } finally {
+      transfer.current = null;
       setUploading(false);
       setProgress(null);
     }
@@ -332,8 +382,10 @@ export function Sources({ token, project }: { token: string; project: Project })
     if (!detail) return;
     const count = detail.source.version_count;
     if (
-      !window.confirm(
+      !await confirmAction(
+        "Remove document?",
         `Remove "${detail.source.label}" and its ${count} version${count === 1 ? "" : "s"} from this project?\n\nThe document is kept on disk so citations that already exist still resolve.`,
+        "Remove document",
       )
     )
       return;
@@ -375,13 +427,11 @@ export function Sources({ token, project }: { token: string; project: Project })
   const total = segments?.total ?? 0;
 
   return (
-    <section className="src">
+    <section className={"src" + (version && detail?.source.id === selected ? " is-inspecting" : "")}>
       <div className="src-head">
         <div>
-          <h2>Source library</h2>
           <p className="sub">
-            Every document is stored as uploaded, checked by SHA-256, and extracted on this
-            server. Nothing is sent to an AI provider.
+            Review uploaded originals, extraction status, document versions and quotations.
           </p>
         </div>
         <button className="src-refresh" onClick={() => void load()} aria-label="Refresh sources">
@@ -420,8 +470,7 @@ export function Sources({ token, project }: { token: string; project: Project })
         <div>
           <strong>Drop a brief here, or choose a file</strong>
           <p>
-            {EXTENSIONS.map((ext) => `.${ext}`).join(" · ")} — up to 10 MiB. Processing happens
-            immediately; there is no queue.
+            {EXTENSIONS.map((ext) => `.${ext}`).join(" · ")} — up to 10 MiB. The file is stored before its text is ready to review.
           </p>
         </div>
         <label className="toggle"><input type="checkbox" checked={distinct} onChange={e=>setDistinct(e.target.checked)}/> Create a separate source for identical content</label>
@@ -442,9 +491,9 @@ export function Sources({ token, project }: { token: string; project: Project })
           disabled={uploading}
           onClick={() => fileInput.current?.click()}
         >
-          {uploading ? "Uploading…" : "Choose file"}
+          {uploading ? `${uploadStage}…` : "Choose file"}
         </button>
-        {uploading && progress !== null && (
+        {uploading && uploadStage === "Uploading" && progress !== null && (
           <progress className="src-progress" value={progress} max={100} aria-label="Upload progress" />
         )}
       </div>
@@ -469,7 +518,7 @@ export function Sources({ token, project }: { token: string; project: Project })
           specification, plan or spreadsheet to attach the source it came from.
         </Empty>
       ) : (
-        <div className="tablewrap">
+        <div className="tablewrap src-index" tabIndex={0} role="region" aria-label="Uploaded documents">
           <table>
             <caption>
               {listing.total} document{listing.total === 1 ? "" : "s"} in this project
@@ -492,25 +541,14 @@ export function Sources({ token, project }: { token: string; project: Project })
                   <tr
                     key={source.id}
                     className={source.id === selected ? "selected" : ""}
-                    onClick={() => {
-                      setSelected(source.id);
-                      setOffset(0);
-                    }}
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelected(source.id);
-                        setOffset(0);
-                      }
-                    }}
-                    aria-selected={source.id === selected}
+
                   >
                     <td>
                       <button
+                        id={"source-" + source.id}
                         className="src-link"
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        aria-current={source.id === selected ? "true" : undefined}
+                        onClick={() => {
                           setSelected(source.id);
                           setOffset(0);
                         }}
@@ -545,8 +583,13 @@ export function Sources({ token, project }: { token: string; project: Project })
         </div>
       )}
 
-      {detail && version && (
+      {detail?.source.id === selected && version && (
         <div className="src-detail">
+          <button type="button" className="src-back" onClick={() => {
+            const previous = selected;
+            setSelected("");
+            requestAnimationFrame(() => document.getElementById("source-" + previous)?.focus());
+          }}>Back to documents</button>
           <div className="src-detail-head">
             <div>
               <h3>

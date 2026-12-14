@@ -37,7 +37,7 @@ async function test(){
  render('first');
  await wait(()=>ui&&!ui.loading);
  await ui.runAnalysis('semantic');
- await wait(()=>ui.error==='disconnected'&&!ui.busy&&ui.latest.run.status==='running');
+ await wait(()=>ui.error.includes('server could not be reached')&&!ui.busy&&ui.latest.run.status==='running');
  mode='resume';
  await ui.continueAnalysis();
  await wait(()=>ui.latest.run.status==='succeeded'&&!ui.busy);

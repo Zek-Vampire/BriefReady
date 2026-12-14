@@ -68,8 +68,7 @@
 }
 
 .br-landing :is(ul, ol),
-.br-auth :is(ul, ol),
-.br-app :is(ul, ol) {
+.br-auth :is(ul, ol) {
   padding: 0;
   list-style: none;
 }
@@ -294,15 +293,6 @@
   opacity: 0.55;
 }
 
-.br-reveal {
-  opacity: 0;
-  transform: translateY(14px);
-  transition: opacity 0.5s ease var(--reveal-delay, 0ms), transform 0.5s cubic-bezier(0.22, 0.7, 0.3, 1) var(--reveal-delay, 0ms);
-}
-.br-reveal.is-in {
-  opacity: 1;
-  transform: none;
-}
 
 /* ---------- Public navigation ---------- */
 
@@ -426,9 +416,8 @@
   transform: translateX(-50%);
   z-index: -1;
   background-image: radial-gradient(52% 60% at 76% 20%, color-mix(in srgb, var(--br-atmo-1) 62%, transparent), transparent 72%),
-    radial-gradient(42% 55% at 14% 66%, color-mix(in srgb, var(--br-atmo-2) 55%, transparent), transparent 74%),
-    url("/aurora-field.jpg");
-  background-size: cover, cover, cover;
+    radial-gradient(42% 55% at 14% 66%, color-mix(in srgb, var(--br-atmo-2) 55%, transparent), transparent 74%);
+  background-size: cover;
   background-position: center;
   opacity: 0.9;
   mask-image: radial-gradient(78% 78% at 50% 42%, #000 42%, transparent 88%),
@@ -762,17 +751,11 @@
   stroke: color-mix(in srgb, var(--br-accent) 45%, transparent);
   stroke-width: 1;
   stroke-dasharray: 4 7;
-  animation: br-dash 26s linear infinite;
 }
 .br-beam circle {
   fill: var(--br-surface);
   stroke: var(--br-accent);
   stroke-width: 1.4;
-}
-@keyframes br-dash {
-  to {
-    stroke-dashoffset: -320;
-  }
 }
 .br-step-wrap {
   min-width: 0;
@@ -825,9 +808,6 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
-}
-.br-bento > .br-reveal {
-  min-width: 0;
 }
 .br-bento-wide {
   grid-column: span 2;
@@ -1262,7 +1242,7 @@
   position: absolute;
   inset: 0 0 0 42%;
   z-index: -1;
-  background-image: linear-gradient(90deg, rgba(44, 33, 68, 0.55), rgba(44, 33, 68, 0.12)), url("/aurora-layers.jpg");
+  background-image: radial-gradient(ellipse at right, #5a3e86, #292044 68%);
   background-position: center;
   background-size: cover;
   opacity: 0.46;
@@ -1374,7 +1354,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: url("/aurora-field.jpg") center/cover;
+  background: radial-gradient(ellipse at 90% 15%, #8472b4, transparent 65%);
   opacity: 0.34;
   mix-blend-mode: screen;
 }
@@ -1471,7 +1451,7 @@
   gap: 4px;
   margin-top: 18px;
 }
-.br-auth-card .field span,
+.br-auth-card .field label,
 .br-auth-card label > span {
   font-size: 12px;
   font-weight: 600;
@@ -1772,12 +1752,6 @@
   .br-boot .br-motif {
     animation: none;
   }
-  .br-reveal,
-  .br-reveal.is-in {
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
   .br-step,
   .br-btn,
   .br-btn svg,
@@ -1817,7 +1791,6 @@
 .br-landing .br-hero-switch { margin-top: 16px; }
 .br-landing .br-hero-facts { margin-top: 20px; padding-top: 14px; }
 .br-landing .br-section { scroll-margin-top: 84px; }
-.br-landing .br-reveal { opacity: 1; transform: none; transition: none; }
 .br-bento > div { display: flex; min-width: 0; }
 .br-bento > div:last-child { grid-column: 1 / -1; }
 .br-btn-primary, .br-auth .br-auth-card button.primary {
@@ -1846,12 +1819,8 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .br-preview-wire { animation: br-trace-in 650ms ease-out both; }
-  .br-hero h1 .br-gradient { animation: br-accent-in 550ms ease-out; }
-  .br-landing .br-reveal.is-in { animation: br-scene-in 420ms ease-out both; animation-delay: var(--reveal-delay, 0ms); }
 }
-@keyframes br-trace-in { from { opacity: .08; } to { opacity: .28; } }
-@keyframes br-accent-in { from { filter: saturate(.55); } to { filter: saturate(1); } }
-@keyframes br-scene-in { from { transform: translateY(6px); } to { transform: none; } }
+@keyframes br-trace-in { from { opacity: .08; } to { opacity: .68; } }
 @media print {
   .br-nav,
   .br-final,
@@ -1863,3 +1832,7 @@
     background: #fff;
   }
 }
+
+.br-landing :is(#top, #how, #features, #security, #tour) { scroll-margin-top: 6rem; }
+.br-landing .br-trust > h2 { margin-bottom: 1rem; }
+.br-landing .br-trust-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }

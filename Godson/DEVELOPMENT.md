@@ -144,3 +144,42 @@ py -3 -m pytest -q -p no:cacheprovider Anushree                # includes the AI
 
 Full detail — rule ids, thresholds, rubric, ranking formula and known limitations — is in
 `docs/BRIEFREADY_PHASE_1_IMPLEMENTATION.md`.
+
+## Preview the Worker build locally
+
+Use the Worker for verification of the hosted frontend. The FastAPI instructions above are for the Python reference app. Build from the repository root and use a temporary local D1 store with a generated CSRF secret and no provider bindings.
+
+```bash
+npm --prefix Godson run build
+briefready_checkout="$(pwd -P)"
+briefready_preview="$(mktemp -d /tmp/briefready-preview.XXXXXX)"
+node --input-type=module - "$briefready_preview" <<'NODE'
+import { randomBytes, randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+writeFileSync(process.argv[2] + "/wrangler.json", JSON.stringify({
+  name: "briefready-local-preview",
+  main: resolve("src/index.ts"),
+  compatibility_date: "2026-12-12",
+  compatibility_flags: ["nodejs_compat"],
+  vars: { BRIEFREADY_CSRF_SECRET: randomBytes(32).toString("hex") },
+  d1_databases: [{
+    binding: "DB", database_name: "briefready-preview",
+    database_id: randomUUID(), migrations_dir: resolve("migrations"),
+  }],
+  assets: { directory: resolve("Godson/dist"), not_found_handling: "single-page-application" },
+}), { mode: 0o600 });
+NODE
+(
+  cd "$briefready_preview" || exit
+  export WRANGLER_SEND_METRICS=false XDG_CONFIG_HOME="$briefready_preview"
+  node "$briefready_checkout/node_modules/wrangler/bin/wrangler.js" d1 migrations apply briefready-preview \
+    --local --config "$briefready_preview/wrangler.json" --persist-to "$briefready_preview/d1"
+  node "$briefready_checkout/node_modules/wrangler/bin/wrangler.js" dev \
+    --local --config "$briefready_preview/wrangler.json" --persist-to "$briefready_preview/d1" --port 8787
+)
+```
+
+Open [the Worker preview](http://127.0.0.1:8787) to check the production assets, sign-in and direct project links. For hot reload, keep that Worker running and use `npm --prefix Godson run dev`. Set `BRIEFREADY_WORKER_URL` when the local Worker uses another port. Browser API calls remain same-origin.
+
+**Try the demo** opens the public read-only sample. For an editable sample on the disposable preview, provision a distinct account with `node scripts/seed-judge.mjs --handle sample-reviewer`. The command prints the location of its restricted credential file. Running it again with the same origin and handle resumes the same sample.

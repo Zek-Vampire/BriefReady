@@ -1,5 +1,7 @@
+import { Tabs } from "./ui";
+import { questionDialog } from "./questionDialog";
 import React, { useCallback, useEffect, useState } from "react";
-import { Play, RefreshCw, ShieldAlert } from "lucide-react";
+import { Play, ShieldAlert } from "lucide-react";
 import {
   api,
   apiV1,
@@ -138,7 +140,7 @@ export function Intelligence({
   openEvidence,
 }: {
   p: Project;
-  openEvidence: () => void;
+  openEvidence: (id: string) => void;
 }) {
   const { latest, meta, loading, busy, error, notice, runAnalysis, continueAnalysis, cancelAnalysis, reviewComparison, review } =
     useIntelligence(p.token, p.revision);
@@ -181,6 +183,8 @@ export function Intelligence({
   );
   const counts = latest?.counts;
   const aiEnabled = Boolean(p.use_groq && meta?.ai_available);
+  const analysisRunning = latest?.run.status === "running";
+  const openCount = findings.filter((finding) => finding.status === "open").length;
 
   return (
     <div className="intel">
@@ -188,7 +192,7 @@ export function Intelligence({
         <div className="intel-headline">
           <ShieldAlert size={20} />
           <div>
-            <h3>Intelligence</h3>
+            <h3>Run analysis</h3>
             <p className="sub">
               Evidence-grounded findings. The analysis recommends; you decide.
             </p>
@@ -200,11 +204,8 @@ export function Intelligence({
             <>
               <Badge>{latest.run.status}</Badge>
               <span>revision {latest.run.revision}</span>
-              <span>{latest.run.mode}</span>
-              <span>engine {latest.run.engine_version}</span>
-              {latest.run.prompt_version && (
-                <span>prompt {latest.run.prompt_version}</span>
-              )}
+              <span>{latest.run.mode === "semantic" ? "AI comparison" : "Rule-based review"}</span>
+              <span>{openCount} findings awaiting review</span>
               <span>
                 {latest.run.finished
                   ? new Date(latest.run.finished).toLocaleString()
@@ -212,22 +213,19 @@ export function Intelligence({
               </span>
             </>
           ) : (
-            <span>No analysis has been run for this revision.</span>
+            <span>{loading ? "Checking for the latest analysis…" : "No analysis has been run for this revision."}</span>
           )}
         </div>
 
         <div className="intel-row">
           <button
             className="primary"
-            disabled={busy || loading}
+            disabled={busy || loading || analysisRunning}
             onClick={() =>
-              void runAnalysis(includeAI ? "semantic" : "deterministic")
+              void runAnalysis(includeAI && aiEnabled ? "semantic" : "deterministic")
             }
           >
             <Play size={15} /> {busy ? "Analysing…" : "Run analysis"}
-          </button>
-          <button disabled={busy || loading} onClick={() => void runAnalysis("deterministic")}>
-            <RefreshCw size={15} /> Re-run
           </button>
               {latest?.run.mode === "semantic" && latest.run.status === "running" && (
                 <>
@@ -247,8 +245,7 @@ export function Intelligence({
         </div>
         {!aiEnabled && (
           <p className="sub">
-            Semantic analysis needs project AI consent, a Workers AI binding, and a
-            server-side Groq classifier key. Deterministic analysis always works.
+            AI comparisons are unavailable for this project. Rule-based review is available.
           </p>
         )}
 
@@ -277,84 +274,8 @@ export function Intelligence({
         </Empty>
       ) : (
         <>
-          {latest.semantic && (
-            <section className="panel" aria-live="polite">
-              <h3>Semantic comparisons</h3>
-              <p className="sub">
-                Stage: <Badge>{latest.semantic.stage}</Badge> · {latest.semantic.coverage.classified} of {latest.semantic.coverage.candidates} candidate pairs classified · {latest.semantic.coverage.pending} pending · {latest.semantic.coverage.omitted} statements omitted.
-              </p>
-              {latest.semantic.coverage.warnings.map((warning, index) => (
-                <p className="alert" role="status" key={`${index}-${warning}`}>{warning}</p>
-              ))}
-              {latest.semantic.error && <p className="alert" role="alert">{latest.semantic.error}</p>}
-              {!latest.semantic.comparisons.length ? (
-                <Empty>No candidate comparisons have been classified yet.</Empty>
-              ) : (
-                <div className="intel-comparisons">
-                  {latest.semantic.comparisons.map((comparison) => (
-                    <article className="proposal" key={comparison.id}>
-                      <div className="intel-row">
-                        <Badge>{comparison.relation || "Awaiting classification"}</Badge>
-                        <Badge>{comparison.status}</Badge>
-                        {comparison.similarity !== null && <span>Similarity {comparison.similarity.toFixed(3)} (not a probability)</span>}
-                      </div>
-                      <div className="intel-comparison-pair">
-                        {[comparison.left, comparison.right].map((statement, index) => statement && (
-                          <blockquote key={statement.id}>
-                            <strong>{index === 0 ? "Statement A" : "Statement B"}{statement.requirement ? ` · ${requirementTitle(statement.requirement)}` : ""}</strong>
-                            <p>“{statement.ref.quote}”</p>
-                            <small>{statement.ref.source}{statement.ref.version ? ` · version ${statement.ref.version}` : ""}{statement.ref.extraction ? ` · extraction ${statement.ref.extraction}` : ""}{statement.ref.segment ? ` · segment ${statement.ref.segment}` : ""} · offsets {statement.ref.start}–{statement.ref.end}</small>
-                          </blockquote>
-                        ))}
-                      </div>
-                      <p>{comparison.explanation || "This candidate pair has not been classified."}</p>
-                      <small>{comparison.method || "pending"}{comparison.model ? ` · ${comparison.model}` : ""}{comparison.prompt_version ? ` · ${comparison.prompt_version}` : ""}{comparison.reasons.length ? ` · retrieved by ${comparison.reasons.join(", ")}` : ""}</small>
-                      {comparison.relation && ["classified", "accepted", "dismissed", "resolved"].includes(comparison.status) && (
-                        <div className="intel-row">
-                          <button disabled={busy || comparison.status === "accepted"} onClick={() => void reviewComparison(latest.run.id, comparison.id, "accept", "")}>Acknowledge</button>
-                          <button disabled={busy || comparison.status === "dismissed"} onClick={() => {
-                            const note = window.prompt("Why should this comparison be dismissed?");
-                            if (note?.trim()) void reviewComparison(latest.run.id, comparison.id, "dismiss", note);
-                          }}>Dismiss</button>
-                          <button disabled={busy || comparison.status === "resolved"} onClick={() => {
-                            const note = window.prompt("How was this comparison resolved?");
-                            if (note?.trim()) void reviewComparison(latest.run.id, comparison.id, "resolve", note);
-                          }}>Resolve</button>
-                          {comparison.review_note && <span className="sub">Review note: {comparison.review_note}</span>}
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-          <section className="panel">
-            <h3>Summary</h3>
-            <div className="intel-summary">
-              {KINDS.map((name) => (
-                <span key={name}>
-                  <strong>{counts?.by_kind[name] || 0}</strong>{" "}
-                  {name.replace("_", " ")}
-                </span>
-              ))}
-              <span>
-                <strong>
-                  {counts?.quality_average === null ||
-                  counts?.quality_average === undefined
-                    ? "—"
-                    : counts.quality_average}
-                </strong>{" "}
-                quality average
-              </span>
-              {SEVERITIES.map((name) => (
-                <span key={name}>
-                  <strong>{counts?.by_severity[name] || 0}</strong> {name.toLowerCase()}
-                </span>
-              ))}
-            </div>
-          </section>
-
+          <Tabs className="intel-tabs" label="Analysis results" items={[
+            { id: "findings", label: `Findings (${openCount} open)`, content: <>
           <section className="panel">
             <h3>Findings</h3>
             <div className="fields">
@@ -399,10 +320,103 @@ export function Intelligence({
           </section>
 
           <section className="panel">
+            <h3>Summary</h3>
+            <div className="intel-summary">
+              {KINDS.map((name) => (
+                <span key={name}>
+                  <strong>{counts?.by_kind[name] || 0}</strong>{" "}
+                  {name.replace("_", " ")}
+                </span>
+              ))}
+              <span>
+                <strong>
+                  {counts?.quality_average === null ||
+                  counts?.quality_average === undefined
+                    ? "—"
+                    : counts.quality_average}
+                </strong>{" "}
+                quality average
+              </span>
+              {SEVERITIES.map((name) => (
+                <span key={name}>
+                  <strong>{counts?.by_severity[name] || 0}</strong> {name.toLowerCase()}
+                </span>
+              ))}
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="intel-row">
+              <Copy text={JSON.stringify(latest.findings, null, 2)} label="Copy findings as JSON" />
+              <span className="sub">
+                Analysis run {latest.run.id.slice(0, 8)} ·{" "}
+                {latest.counts.total} findings ·{" "}
+                {/* Counted from the findings currently loaded, not from the run summary:
+                    the summary is a snapshot of the run and does not move when a reviewer
+                    resolves something. Phase 1.5 fix. */}
+                {findings.filter((finding) => finding.status === "open").length} open
+              </span>
+            </div>
+          </section>
+            </> },
+            ...(latest.semantic ? [{ id: "pairs", label: "Text comparisons", content:
+<section className="panel" aria-live="polite">
+              <h3>Semantic comparisons</h3>
+              <p className="sub">
+                Stage: <Badge>{latest.semantic.stage}</Badge> · {latest.semantic.coverage.classified} of {latest.semantic.coverage.candidates} candidate pairs classified · {latest.semantic.coverage.pending} pending · {latest.semantic.coverage.omitted} statements omitted.
+              </p>
+              {latest.semantic.coverage.warnings.map((warning, index) => (
+                <p className="alert" role="status" key={`${index}-${warning}`}>{warning}</p>
+              ))}
+              {latest.semantic.error && <p className="alert" role="alert">{latest.semantic.error}</p>}
+              {!latest.semantic.comparisons.length ? (
+                <Empty>No candidate comparisons have been classified yet.</Empty>
+              ) : (
+                <div className="intel-comparisons">
+                  {latest.semantic.comparisons.map((comparison) => (
+                    <article className="proposal" key={comparison.id}>
+                      <div className="intel-row">
+                        <Badge>{comparison.relation || "Awaiting classification"}</Badge>
+                        <Badge>{comparison.status}</Badge>
+                        {comparison.similarity !== null && <span>Similarity {comparison.similarity.toFixed(3)} (not a probability)</span>}
+                      </div>
+                      <div className="intel-comparison-pair">
+                        {[comparison.left, comparison.right].map((statement, index) => statement && (
+                          <blockquote key={statement.id}>
+                            <strong>{index === 0 ? "Statement A" : "Statement B"}{statement.requirement ? ` · ${requirementTitle(statement.requirement)}` : ""}</strong>
+                            <p>“{statement.ref.quote}”</p>
+                            {statement.requirement && <button onClick={() => openEvidence(statement.requirement!)}>Open requirement</button>}
+                            <small>{statement.ref.source}{statement.ref.version ? ` · version ${statement.ref.version}` : ""}{statement.ref.extraction ? ` · extraction ${statement.ref.extraction}` : ""}{statement.ref.segment ? ` · segment ${statement.ref.segment}` : ""} · offsets {statement.ref.start}–{statement.ref.end}</small>
+                          </blockquote>
+                        ))}
+                      </div>
+                      <p>{comparison.explanation || "This candidate pair has not been classified."}</p>
+                      <small>{comparison.method || "pending"}{comparison.model ? ` · ${comparison.model}` : ""}{comparison.prompt_version ? ` · ${comparison.prompt_version}` : ""}{comparison.reasons.length ? ` · retrieved by ${comparison.reasons.join(", ")}` : ""}</small>
+                      {comparison.relation && ["classified", "accepted", "dismissed", "resolved"].includes(comparison.status) && (
+                        <div className="intel-row">
+                          <button disabled={busy || comparison.status === "accepted"} onClick={() => void reviewComparison(latest.run.id, comparison.id, "accept", "")}>Acknowledge</button>
+                          <button disabled={busy || comparison.status === "dismissed"} onClick={async () => {
+                            const note = await questionDialog({ title: "Dismiss comparison", action: "Dismiss", input: { label: "Why are you dismissing this comparison?", type: "textarea" } });
+                            if (note?.trim()) void reviewComparison(latest.run.id, comparison.id, "dismiss", note);
+                          }}>Dismiss</button>
+                          <button disabled={busy || comparison.status === "resolved"} onClick={async () => {
+                            const note = await questionDialog({ title: "Resolve comparison", action: "Resolve", input: { label: "How was this comparison resolved?", type: "textarea" } });
+                            if (note?.trim()) void reviewComparison(latest.run.id, comparison.id, "resolve", note);
+                          }}>Resolve</button>
+                          {comparison.review_note && <span className="sub">Review note: {comparison.review_note}</span>}
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+            }] : []),
+            { id: "quality", label: "Quality", content:
+          <section className="panel">
             <h3>Requirement quality</h3>
             <p className="sub">
-              A deterministic rubric. Every point is attributable, and the score never
-              changes an approval.
+              The score measures how specific and testable each requirement is. Review the deductions to see where wording can improve.
             </p>
             {quality.length === 0 ? (
               <Empty>No requirements were scored in this run.</Empty>
@@ -423,6 +437,8 @@ export function Intelligence({
             )}
           </section>
 
+            },
+            { id: "scope", label: "Scope and risks", content: <>
           <section className="panel">
             <h3>Scope</h3>
             <p className="sub">
@@ -446,12 +462,12 @@ export function Intelligence({
                   <thead>
                     <tr>
                       <th scope="col">Category</th>
-                      <th scope="col">P</th>
-                      <th scope="col">I</th>
+                      <th scope="col">Probability</th>
+                      <th scope="col">Impact</th>
                       <th scope="col">Score</th>
                       <th scope="col">Basis</th>
                       <th scope="col">Mitigation</th>
-                      <th scope="col">Status</th>
+                      <th scope="col">Owner</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -472,19 +488,8 @@ export function Intelligence({
             )}
           </section>
 
-          <section className="panel">
-            <div className="intel-row">
-              <Copy text={JSON.stringify(latest.findings, null, 2)} label="Copy findings as JSON" />
-              <span className="sub">
-                Analysis run {latest.run.id.slice(0, 8)} ·{" "}
-                {latest.counts.total} findings ·{" "}
-                {/* Counted from the findings currently loaded, not from the run summary:
-                    the summary is a snapshot of the run and does not move when a reviewer
-                    resolves something. Phase 1.5 fix. */}
-                {findings.filter((finding) => finding.status === "open").length} open
-              </span>
-            </div>
-          </section>
+            </> },
+          ]} />
         </>
       )}
     </div>

@@ -472,3 +472,12 @@
 .src-historical-notice button:hover {
   text-decoration: underline;
 }
+
+.src .src-back { display: none; }
+
+@media (max-width: 680px) {
+  .src.is-inspecting > .src-index { display: none; }
+  .src .src-back { display: inline-flex; margin-block-end: .75rem; }
+  .src-index :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(7)) { display: none; }
+  .src .tablewrap, .src .src-detail { max-width: 100%; min-width: 0; }
+}

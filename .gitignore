@@ -17,6 +17,9 @@
 secrets/
 credentials.json
 judge-credentials.local.txt
+judge-*-credentials.local.txt
+judge-*-credentials.local.txt.*
+judge-*-credentials.local.txt.lock/
 *.local.txt
 
 # Node.js dependencies

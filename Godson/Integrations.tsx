@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
+import { questionDialog } from "./questionDialog";
 import { apiRequest } from "./api";
 import type { Project } from "../Anushree/compiler";
 type Provider = "github" | "jira";
+type OAuthAttempt = { popup: Window; channel?: BroadcastChannel; timer?: number };
 type Connection = {
   id: string;
   provider: Provider;
@@ -79,14 +81,24 @@ export function Integrations({ p }: { p: Project }) {
   const [data, set] = useState<Panel>(),
     [error, fail] = useState(""),
     [busy, wait] = useState(false),
-    [password, pw] = useState(""),
+    [authorization, setAuthorization] = useState<Provider | null>(null),
     [selection, choose] = useState<Selection>(),
     [preview, show] = useState<Preview>(),
     [destination, dest] = useState(""),
     [requirement, req] = useState(""),
     [notice, say] = useState("");
-  const channel = useRef<BroadcastChannel | null>(null),
-    abort = useRef(new AbortController());
+  const abort = useRef(new AbortController());
+  const oauth = useRef<OAuthAttempt | null>(null);
+  const activeAction = useRef(false);
+  const confirming = useRef(false);
+  function clearAuthorization() {
+    const attempt = oauth.current;
+    if (!attempt) return;
+    oauth.current = null;
+    window.clearInterval(attempt.timer);
+    attempt.channel?.close();
+    attempt.popup.close();
+  }
   const request = (path: string, body?: object) =>
     apiRequest(root + path, body ? "POST" : "GET", body, abort.current.signal);
   const reload = async (cursor = "") =>
@@ -98,65 +110,96 @@ export function Integrations({ p }: { p: Project }) {
     });
     return () => {
       abort.current.abort();
-      channel.current?.close();
+      clearAuthorization();
     };
   }, [root]);
   useEffect(() => {
     show(undefined);
   }, [p.revision]);
   const act = async (fn: () => Promise<void>) => {
+    if (activeAction.current) return;
+    activeAction.current = true;
     wait(true);
     fail("");
     say("");
-    pw("");
     try {
       await fn();
     } catch (e) {
       fail((e as Error).message);
       if (!abort.current.signal.aborted) await reload().catch(() => {});
     } finally {
+      activeAction.current = false;
       wait(false);
     }
   };
-  function start(provider: Provider) {
-    const popup = window.open("about:blank", "_blank");
-    if (!popup) {
-      fail("Allow the authorization window and try again.");
-      return;
-    }
-    popup.opener = null;
-    channel.current?.close();
-    choose(undefined);
-    act(async () => {
-      const x = await request("/start", { provider, password }).catch((e) => {
-        popup.close();
-        throw e;
+  async function reauthenticate(action: string, message: string, perform: (password: string) => unknown) {
+    if (activeAction.current || confirming.current) return;
+    const signal = abort.current.signal;
+    confirming.current = true;
+    try {
+      const password = await questionDialog({
+        title: action,
+        message,
+        action,
+        input: { label: "Your BriefReady password", type: "password", maxLength: 128 },
       });
-      if (abort.current.signal.aborted) {
-        popup.close();
+      if (password && !signal.aborted) await perform(password);
+    } finally {
+      confirming.current = false;
+    }
+  }
+  function start(provider: Provider) {
+    if (oauth.current) return;
+    const name = provider === "github" ? "GitHub" : "Jira";
+    void reauthenticate(`Connect ${name}`, "After confirming your password, authorize BriefReady and choose a destination.", (password) => {
+      const popup = window.open("about:blank", "_blank");
+      if (!popup) {
+        fail("Allow the authorization window and try again.");
         return;
       }
-      const ch = new BroadcastChannel("delivery-" + x.state);
-      channel.current = ch;
-      ch.onmessage = ({ data: m }) => {
-        if (m.provider !== provider || m.state !== x.state) return;
-        ch.close();
-        act(async () => {
-          await request("/finish", m);
-          const page = await request("/destinations", {
-            provider,
-            state: x.state,
-          });
-          choose({ ...page, provider, state: x.state });
-          say(
-            page.items.length
-              ? "Choose a destination."
-              : "No eligible destinations. Check app access and permissions.",
-          );
-        });
-      };
-      popup.location.replace(x.url);
-      say("Authorize in the new window, then return here.");
+      popup.opener = null;
+      const attempt: OAuthAttempt = { popup };
+      oauth.current = attempt;
+      setAuthorization(provider);
+      choose(undefined);
+      return act(async () => {
+        try {
+          const result = await request("/start", { provider, password });
+          if (oauth.current !== attempt || abort.current.signal.aborted) return;
+          const channel = new BroadcastChannel("delivery-" + result.state);
+          attempt.channel = channel;
+          channel.onmessage = ({ data: message }) => {
+            if (oauth.current !== attempt || message?.provider !== provider || message?.state !== result.state) return;
+            clearAuthorization();
+            setAuthorization(null);
+            void act(async () => {
+              await request("/finish", message);
+              const page = await request("/destinations", { provider, state: result.state });
+              choose({ ...page, provider, state: result.state });
+              say(page.items.length ? "Choose a destination." : "No eligible destinations. Check provider permissions and try again.");
+            });
+          };
+          popup.location.replace(result.url);
+          const began = Date.now();
+          let closedAt = 0;
+          attempt.timer = window.setInterval(() => {
+            const now = Date.now();
+            if (popup.closed && !closedAt) closedAt = now;
+            if (closedAt && now - closedAt > 800 || now - began > 5 * 60_000) {
+              clearAuthorization();
+              setAuthorization(null);
+              say(closedAt ? "Authorization window closed. Connect again to retry." : "Authorization expired. Connect again to retry.");
+            }
+          }, 250);
+          say(`Waiting for ${name} authorization…`);
+        } catch (error) {
+          if (oauth.current === attempt) {
+            clearAuthorization();
+            setAuthorization(null);
+          }
+          throw error;
+        }
+      });
     });
   }
   const current = data?.connections.find(
@@ -177,6 +220,8 @@ export function Integrations({ p }: { p: Project }) {
       await reload();
       say("Delivery updated.");
     });
+  const secureRun = (label: string, step: string, connection: Connection, extra: object = {}) =>
+    reauthenticate(label, `Destination: ${connection.label}`, (password) => run(step, connection, { ...extra, password }));
   return (
     <section aria-label="External delivery" className="delivery-panel">
       <div className="delivery-head">
@@ -195,6 +240,13 @@ export function Integrations({ p }: { p: Project }) {
       </div>
       {error && <p role="alert">{error}</p>}
       <p role="status" className="delivery-status">{busy ? "Working…" : notice}</p>
+      {authorization && <button type="button" onClick={() => {
+        clearAuthorization();
+        setAuthorization(null);
+        say("Authorization cancelled. Connect again to retry.");
+      }}>Cancel authorization</button>}
+      {!data && !error && <p role="status">Loading delivery settings…</p>}
+      {!data && error && <button onClick={() => void act(() => reload())}>Retry delivery settings</button>}
       {data && (
         <p>
           {data.scheduler
@@ -210,51 +262,45 @@ export function Integrations({ p }: { p: Project }) {
               Admin role.
             </p>
           )}
-          {data.permissions.publish ? (
-            <label className="delivery-confirm">
-              <span>Confirm your password for connection changes, publishing or retry</span>
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => pw(e.target.value)}
-              />
-            </label>
-          ) : (
-            <p>Only a project Owner can publish or review delivery.</p>
-          )}
+          {!data.permissions.publish && <p>Only a project Owner can publish or review delivery.</p>}
+          <ol className="delivery-steps">
+            <li>Connect a provider and choose a destination.</li>
+            <li>Preview an issue from an approved requirement.</li>
+            <li>Confirm publication and follow updates in linked issues.</li>
+          </ol>
           <div className="delivery-providers">
-            {(["github", "jira"] as const).map((k) => (
+            {(["github", "jira"] as const).map((k) => {
+              const connected = data.connections.some((item) => item.provider === k && item.state === "active");
+              return (
               <div key={k} className="delivery-provider" data-provider={k}>
                 <div className="delivery-provider-head">
                   <span className="delivery-provider-name">{k === "github" ? "GitHub" : "Jira"}</span>
-                  <span className={data.providers[k] ? "br-pill br-pill-ok" : "br-pill br-pill-warn"}>
-                    {data.providers[k] ? "Configured" : "Needs setup"}
+                  <span className={connected ? "br-pill br-pill-ok" : "br-pill br-pill-quiet"}>
+                    {connected ? "Connected" : data.providers[k] ? "Not connected" : "Needs setup"}
                   </span>
                 </div>
                 <p>
                   {data.providers[k]
-                    ? data.scopes[k]
+                    ? (connected ? "Manage connected destinations below." : "Authorize the provider to choose a destination.")
                     : "Provider configuration required on this server."}
                 </p>
                 <button
                   type="button"
                   disabled={
-                    !password || !data.permissions.manage || !data.providers[k]
+                    !!authorization || !data.permissions.manage || !data.providers[k]
                   }
                   onClick={() => start(k)}
                 >
                   Connect {k === "github" ? "GitHub" : "Jira"}
                 </button>
               </div>
-            ))}
+            ); })}
           </div>
           {selection?.items.map((x) => (
             <button
               key={x.choice}
               type="button"
-              disabled={!password}
-              onClick={() =>
+              onClick={() => void reauthenticate("Connect destination", x.label, (password) =>
                 act(async () => {
                   const r = await request("/select", {
                     provider: selection.provider,
@@ -266,7 +312,7 @@ export function Integrations({ p }: { p: Project }) {
                   show(undefined);
                   dest(r.id);
                   await reload();
-                })
+                }))
               }
             >
               Use {x.label}{" "}
@@ -284,13 +330,13 @@ export function Integrations({ p }: { p: Project }) {
           {data.connections.map((d) => (
             <div key={d.id} className="delivery-connection">
               <strong>{d.label}</strong>{" "}
-              <span className={"br-pill " + (d.state === "active" ? "br-pill-ok" : "br-pill-quiet")}>{d.state}</span>{" "}
+              <span className={"br-pill " + (d.state === "active" ? "br-pill-ok" : "br-pill-quiet")}>{d.state === "active" ? "Connected" : d.state === "disconnected" ? "Disconnected" : "Needs attention"}</span>{" "}
               <span className="delivery-issue-type">{d.issue_type}</span>{" "}
               {d.state !== "disconnected" && (
                 <button
                   type="button"
-                  disabled={!password || !data.permissions.manage}
-                  onClick={() => run("disconnect", d, { password })}
+                  disabled={!data.permissions.manage}
+                  onClick={() => secureRun("Disconnect destination", "disconnect", d)}
                 >
                   Disconnect
                 </button>
@@ -301,9 +347,9 @@ export function Integrations({ p }: { p: Project }) {
                   the issue status only and never creates an issue.{" "}
                   <button
                     type="button"
-                    disabled={!password || !data.permissions.manage}
+                    disabled={!data.permissions.manage}
                     onClick={() =>
-                      run("automation", d, { password, enabled: !d.autosync })
+                      secureRun(d.autosync ? "Disable auto-sync" : "Enable auto-sync", "automation", d, { enabled: !d.autosync })
                     }
                   >
                     {d.autosync ? "Disable auto-sync" : "Enable auto-sync"}
@@ -335,18 +381,18 @@ export function Integrations({ p }: { p: Project }) {
                         <>
                           <button
                             type="button"
-                            disabled={!password || !data.permissions.manage}
+                            disabled={!data.permissions.manage}
                             onClick={() =>
-                              run("hook", d, { password, action: "renew" })
+                              secureRun("Renew webhook", "hook", d, { action: "renew" })
                             }
                           >
                             Renew webhook
                           </button>{" "}
                           <button
                             type="button"
-                            disabled={!password || !data.permissions.manage}
+                            disabled={!data.permissions.manage}
                             onClick={() =>
-                              run("hook", d, { password, action: "disable" })
+                              secureRun("Disable webhook", "hook", d, { action: "disable" })
                             }
                           >
                             Disable webhook
@@ -359,9 +405,9 @@ export function Integrations({ p }: { p: Project }) {
                           </p>
                           <button
                             type="button"
-                            disabled={!password || !data.permissions.manage}
+                            disabled={!data.permissions.manage}
                             onClick={() =>
-                              run("hook", d, { password, action: "disable" })
+                              secureRun("Disable webhook", "hook", d, { action: "disable" })
                             }
                           >
                             Disable webhook
@@ -370,9 +416,9 @@ export function Integrations({ p }: { p: Project }) {
                       ) : (
                         <button
                           type="button"
-                          disabled={!password || !data.permissions.manage}
+                          disabled={!data.permissions.manage}
                           onClick={() =>
-                            run("hook", d, { password, action: "enable" })
+                            secureRun("Enable webhook", "hook", d, { action: "enable" })
                           }
                         >
                           Enable webhook
@@ -407,14 +453,13 @@ export function Integrations({ p }: { p: Project }) {
                     r.external_key && (
                       <button
                         type="button"
-                        disabled={!password || !data.permissions.manage}
+                        disabled={!data.permissions.manage}
                         onClick={() => {
                           const d = data.connections.find(
                             (x) => x.id === r.connection_id,
                           );
                           if (d)
-                            run("attach", d, {
-                              password,
+                            secureRun("Verify original issue", "attach", d, {
                               operation: r.operation_id,
                             });
                         }}
@@ -488,27 +533,22 @@ export function Integrations({ p }: { p: Project }) {
                     Check visibility before publishing to {current.label}.
                     Public issues can be read by anyone.
                   </p>
-                  <pre
+                  <pre tabIndex={0} aria-label="Issue payload"
                     style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
                   >
                     {JSON.stringify(preview.payload, null, 2)}
                   </pre>
                   <button
                     type="button"
-                    disabled={!password}
-                    onClick={() => {
-                      show(undefined);
-                      run("publish", current, {
+                    onClick={() => void secureRun("Publish issue", "publish", current, {
                         operation: preview.operation,
                         revision: preview.revision,
                         hash: preview.hash,
                         proof: preview.proof,
                         expires: preview.expires,
                         requirement,
-                        password,
                         confirm: true,
-                      });
-                    }}
+                      })}
                   >
                     Confirm and publish
                   </button>
@@ -524,10 +564,9 @@ export function Integrations({ p }: { p: Project }) {
                 type="button"
                 disabled={!allowed || d.state !== "active"}
                 onClick={() =>
-                  run(path, d, {
-                    operation: l.operation_id,
-                    ...(path === "retry" ? { password } : {}),
-                  })
+                  path === "retry"
+                    ? secureRun(label, path, d, { operation: l.operation_id })
+                    : run(path, d, { operation: l.operation_id })
                 }
               >
                 {label}
@@ -554,6 +593,8 @@ export function Integrations({ p }: { p: Project }) {
                     ? new Date(l.verified * 1000).toLocaleString()
                     : "never"}
                 </p>
+                {l.job === "uncertain" && <p>Publication may have succeeded. Reconcile the original attempt before trying again.</p>}
+                {!l.external_key && l.job === "retryable" && l.due * 1000 > Date.now() && <p>Retry available after {new Date(l.due * 1000).toLocaleString()}.</p>}
                 {["queued", "sending"].includes(l.job) && (
                   <p>Status read pending.</p>
                 )}
@@ -583,7 +624,7 @@ export function Integrations({ p }: { p: Project }) {
                       button(
                         "Retry delivery",
                         "retry",
-                        !!password && data.permissions.publish,
+                        data.permissions.publish && (!l.due || l.due * 1000 <= Date.now()),
                       )}
               </article>
             );

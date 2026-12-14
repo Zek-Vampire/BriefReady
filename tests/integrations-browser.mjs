@@ -16,11 +16,11 @@ import {Integrations} from './Integrations'
 import {apiRequest} from './api'
 const render=createRoot(document.querySelector('main'))
 // Replace only the third-party authorization screen. Exercise the actual callback.
-const original=window.open.bind(window);window.open=()=>({location:{replace(url){
+const original=window.open.bind(window);window.open=()=>{let popup;return {get closed(){return Boolean(popup?.closed)},close(){popup?.close()},location:{replace(url){
  const u=new URL(url)
 
- const popup=original('/api/integrations/callback/github?code=fixture&state='+u.searchParams.get('state'),'_blank')
-}}})
+ popup=original('/api/integrations/callback/github?code=fixture&state='+u.searchParams.get('state'),'_blank')
+}}}}
 async function main(){
  const password='Local-Only-Password!'
  await apiRequest('/api/v1/account/signup','POST',{handle:'browserfixture',password})
@@ -94,7 +94,7 @@ export async function journey(base, dir, approve, closeIssue) {
         await sleep(100);
         if (await run(condition)) return;
       }
-      throw Error(condition + ' ' + (await run('document.body.innerText')).slice(0, 500));
+      throw Error(condition + ' ' + (await run('document.body.innerText')).slice(0, 1400));
     };
     await sleep(500);
     await step('0', '!!window.project');
@@ -102,18 +102,19 @@ export async function journey(base, dir, approve, closeIssue) {
     await step(
       `project.rows[0].lifecycle='Confirmed';display();
 window.press=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(t))?.click()
-window.pass=()=>{const e=document.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Local-Only-Password!');e.dispatchEvent(new Event('input',{bubbles:true}))}
+window.pass=()=>{const e=document.querySelector('dialog[open] input[type=password]');e.value='Local-Only-Password!';e.form.requestSubmit()}
 window.has=t=>document.body.innerText.includes(t)`,
       "has('Connect GitHub') && has('Automatic sync is off')",
     );
     const click = async (t, condition, password = true) => {
+      const press = 'press(' + JSON.stringify(t) + ')';
       if (password) {
-        await run('pass()');
-        await sleep(80);
-      }
-      await step('press(' + JSON.stringify(t) + ')', condition);
+        await step(press, "!!document.querySelector('dialog[open] input[type=password]')");
+        await step('pass()', condition);
+      } else await step(press, condition);
     };
     await click('Connect GitHub', "has('Use org/')");
+    await call('Page.bringToFront');
     await click('Use org/', "has('Preview issue')");
     await run(
       "const select=document.querySelectorAll('select')[1];select.selectedIndex=1;select.dispatchEvent(new Event('change',{bubbles:true}))",
@@ -125,7 +126,7 @@ window.has=t=>document.body.innerText.includes(t)`,
     await click('Sync status', "has('done')", false);
     await click('Enable auto-sync', "has('Automatic status sync: on')");
     await click('Disable auto-sync', "has('Automatic status sync: off')");
-    await click('Disconnect', "has('disconnected')");
+    await click('Disconnect', "has('Disconnected')");
     await step('display(true)', "has('Connect GitHub') && !has('org/') && !document.querySelector('a')");
   } finally {
     const done = once(chrome, 'exit');

@@ -15,10 +15,8 @@ import {
   Sparkles,
   Waypoints,
 } from "lucide-react";
-import { loginHref } from "./routes";
 import {
   Motif,
-  Reveal,
   SectionHead,
   Tabs,
   ThemeToggle,
@@ -38,9 +36,12 @@ function jump(id: string) {
 
 function SectionLink({ id, children }: { id: string; children: React.ReactNode }) {
   return (
-    <button type="button" className="br-nav-link" onClick={() => jump(id)}>
-      {children}
-    </button>
+    <a className="br-nav-link" href={"#" + id} onClick={(event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (location.hash !== "#" + id) history.pushState(null, "", "#" + id);
+      jump(id);
+    }}>{children}</a>
   );
 }
 
@@ -62,13 +63,8 @@ function Preview() {
         <span className="br-pill br-pill-soft">Example workspace</span>
       </div>
       <div className="br-preview-body">
-        <svg className="br-preview-wire" viewBox="0 0 420 330" fill="none" aria-hidden="true">
-          <path d="M28 54h96c26 0 30 44 54 44h22M28 152h60c24 0 30 22 50 22h40M28 254h96c26 0 30-38 54-38h22" stroke="currentColor" strokeWidth="1" opacity=".38" />
-          <path d="M200 98h52M200 174h78M200 216h52" stroke="currentColor" strokeWidth="1" opacity=".5" />
-          <path d="M252 174h58c22 0 22-38 44-38h38" stroke="currentColor" strokeWidth="1" opacity=".55" />
-          <circle cx="200" cy="98" r="3.2" className="br-preview-node" />
-          <circle cx="278" cy="174" r="3.2" className="br-preview-node" />
-          <circle cx="352" cy="136" r="4" className="br-preview-node is-hot" />
+        <svg className="br-preview-wire" viewBox="0 0 21 100" preserveAspectRatio="none" fill="none" aria-hidden="true">
+          <path d="M10 0v100" stroke="currentColor" vectorEffect="non-scaling-stroke" />
         </svg>
         <div className="br-preview-card br-preview-brief">
           <span className="br-preview-label">
@@ -145,14 +141,14 @@ const steps = [
 function Workflow() {
   return (
     <section className="br-section br-workflow" id="how" aria-labelledby="how-title">
-      <Reveal>
+      <div>
         <SectionHead
           eyebrow="How it works"
           id="how-title"
           title="One path from scattered notes to approved delivery."
           copy="The workspace keeps the order of work visible: evidence first, a human decision second, delivery last."
         />
-      </Reveal>
+      </div>
       <ol className="br-steps">
         <svg className="br-beam" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true">
           <path d="M40 20h920" />
@@ -160,8 +156,8 @@ function Workflow() {
           <circle cx="540" cy="20" r="4" />
           <circle cx="960" cy="20" r="4" />
         </svg>
-        {steps.map((step, index) => (
-          <Reveal key={step.n} delay={index * 70} className="br-step-wrap">
+        {steps.map((step) => (
+          <div key={step.n} className="br-step-wrap">
             <li className="br-step">
               <span className="br-step-num">{step.n}</span>
               <span className="br-step-icon" aria-hidden="true">
@@ -170,7 +166,7 @@ function Workflow() {
               <h3>{step.title}</h3>
               <p>{step.copy}</p>
             </li>
-          </Reveal>
+          </div>
         ))}
       </ol>
     </section>
@@ -180,16 +176,16 @@ function Workflow() {
 function Bento() {
   return (
     <section className="br-section" id="features" aria-labelledby="features-title">
-      <Reveal>
+      <div>
         <SectionHead
           eyebrow="Capabilities"
           id="features-title"
           title="Built for the hard part: agreeing on what is true."
           copy="Explore evidence, review decisions and deliver approved work in one workspace."
         />
-      </Reveal>
+      </div>
       <div className="br-bento">
-        <Reveal className="br-bento-wide">
+        <div className="br-bento-wide">
           <article className="br-tile br-tile-semantic">
             <div className="br-tile-head">
               <span className="br-tile-icon">
@@ -214,46 +210,43 @@ function Bento() {
                 <p>“An account is required before payment.”</p>
               </div>
             </div>
-            <Note>Evaluation pending: the 200+ independently labelled pairs are not complete.</Note>
+            <Note>Review suggested comparisons before changing project requirements.</Note>
           </article>
-        </Reveal>
-        <Reveal delay={60}>
+        </div>
+        <div>
           <article className="br-tile">
             <div className="br-tile-head">
               <span className="br-tile-icon">
                 <ShieldCheck size={18} />
               </span>
             </div>
-            <h3>Isolation you can inspect</h3>
+            <h3>Control access to projects</h3>
             <p>
-              Organizations, project roles, same-origin writes and session revocation sit on the
-              server. Audit history records who changed what.
+              Choose who can view or change a project and see changes in its audit history.
             </p>
             <ul className="br-facts">
               <li>
                 <Check size={14} /> Owner, Admin, Member roles
               </li>
               <li>
-                <Check size={14} /> CSRF-protected writes
+                <Check size={14} /> Session controls
               </li>
               <li>
                 <Check size={14} /> Checksummed workspace backup
               </li>
             </ul>
           </article>
-        </Reveal>
-        <Reveal delay={100}>
+        </div>
+        <div>
           <article className="br-tile br-tile-delivery">
             <div className="br-tile-head">
               <span className="br-tile-icon">
                 <GitBranch size={18} />
               </span>
-              <span className="br-pill br-pill-warn">Jira webhooks closed</span>
             </div>
-            <h3>Delivery that keeps its receipt</h3>
+            <h3>Turn approved scope into tasks</h3>
             <p>
-              Publish an approved requirement, preview the exact payload, then confirm with your
-              password. A second click cannot open a second issue.
+              Preview a task before sending it to a connected issue tracker.
             </p>
             <div className="br-issue-row">
               <span className="br-issue-key">#142</span>
@@ -261,12 +254,11 @@ function Bento() {
               <span className="br-issue-state">Open</span>
             </div>
             <Note>
-              Jira webhook receipt stays at 503 until its 3LO authentication is verified. Manual
-              and scheduled reads continue.
+              Review the destination and confirm each delivery before it is sent.
             </Note>
           </article>
-        </Reveal>
-        <Reveal delay={40}>
+        </div>
+        <div>
           <article className="br-tile">
             <span className="br-tile-icon">
               <FileText size={18} />
@@ -277,8 +269,8 @@ function Bento() {
               status and the character span of every quote.
             </p>
           </article>
-        </Reveal>
-        <Reveal delay={80}>
+        </div>
+        <div>
           <article className="br-tile">
             <span className="br-tile-icon">
               <FileJson size={18} />
@@ -289,8 +281,8 @@ function Bento() {
               requirement versions they were built from. Export stays real.
             </p>
           </article>
-        </Reveal>
-        <Reveal delay={120}>
+        </div>
+        <div>
           <article className="br-tile">
             <span className="br-tile-icon">
               <RefreshCw size={18} />
@@ -301,7 +293,7 @@ function Bento() {
               action. No spinner runs forever.
             </p>
           </article>
-        </Reveal>
+        </div>
       </div>
     </section>
   );
@@ -452,108 +444,46 @@ const tour = [
 function Tour() {
   return (
     <section className="br-section br-tour" id="tour" aria-labelledby="tour-title">
-      <Reveal>
+      <div>
         <SectionHead
           eyebrow="Product tour"
           id="tour-title"
-          title="Look inside before you sign in."
-          copy="Three views from the same example project. Use the arrow keys to move between them."
+          title="Explore a sample project."
+          copy="Review the evidence, the scope decision and the delivery task in this read-only storefront example."
         />
-      </Reveal>
-      <Reveal delay={80}>
+      </div>
+      <div>
         <Tabs label="Product tour" items={tour} />
-      </Reveal>
+      </div>
     </section>
   );
 }
 
 function Trust() {
   return (
-    <section className="br-section br-trust" id="security" aria-labelledby="security-title">
-      <div className="br-trust-grid">
-        <Reveal>
-          <SectionHead
-            eyebrow="Trust and limits"
-            id="security-title"
-            title="Honest boundaries are part of the design."
-            copy="BriefReady does not claim certification, perfect accuracy or hosted restore. It shows what the server actually did."
-          />
-          <ul className="br-trust-list">
-            <li>
-              <Lock size={17} />
-              <div>
-                <strong>Organization scope on every request</strong>
-                <p>Membership and role checks run on the server, not in the interface.</p>
-              </div>
-            </li>
-            <li>
-              <ShieldCheck size={17} />
-              <div>
-                <strong>Approval cannot be overwritten by a chat reply</strong>
-                <p>An agreed requirement changes only through its review path.</p>
-              </div>
-            </li>
-            <li>
-              <RefreshCw size={17} />
-              <div>
-                <strong>Backup now, restore locally</strong>
-                <p>
-                  Owners can export a verified workspace archive. Restore is a local operator step,
-                  not hosted self-service.
-                </p>
-              </div>
-            </li>
-            <li>
-              <ScanLine size={17} />
-              <div>
-                <strong>Every evidence link is inspectable</strong>
-                <p>Quotes keep their source version and character range.</p>
-              </div>
-            </li>
-          </ul>
-        </Reveal>
-        <Reveal delay={100}>
-          <aside className="br-status-card">
-            <span className="br-eyebrow">
-              <i aria-hidden="true" />
-              Current gates
-            </span>
-            <h3>What is live, what is local</h3>
-            <ul>
-              <li>
-                <span>Core workspace</span>
-                <span className="br-pill br-pill-ok">Working locally</span>
-              </li>
-              <li>
-                <span>GitHub delivery</span>
-                <span className="br-pill br-pill-ok">Fixture tested</span>
-              </li>
-              <li>
-                <span>Jira delivery</span>
-                <span className="br-pill br-pill-warn">Auth unverified</span>
-              </li>
-              <li>
-                <span>Semantic evaluation</span>
-                <span className="br-pill br-pill-warn">Pending</span>
-              </li>
-              <li>
-                <span>Hosted restore</span>
-                <span className="br-pill br-pill-quiet">Not offered</span>
-              </li>
-            </ul>
-            <p className="br-status-note">
-              <CircleAlert size={14} />
-              Live acceptance needs an operator authorisation and a named test environment.
-            </p>
-          </aside>
-        </Reveal>
-      </div>
+    <section className="br-section br-trust" id="security" aria-label="Security">
+      <h2>Keep control of your project</h2>
+      <ul className="br-trust-list">
+        <li><ScanLine size={17} /><div><strong>Trace each decision</strong><p>Review the original quote and its source version.</p></div></li>
+        <li><ShieldCheck size={17} /><div><strong>Approve changes</strong><p>Review suggested wording before it enters scope.</p></div></li>
+        <li><Lock size={17} /><div><strong>Manage access</strong><p>Use workspace roles and revoke active sessions.</p></div></li>
+        <li><FileJson size={17} /><div><strong>Export a backup</strong><p>Workspace owners can download a verified archive.</p></div></li>
+      </ul>
     </section>
   );
 }
 
 export function Landing({ signedIn }: { signedIn: boolean }) {
   const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    function followSection() {
+      const fragment = location.hash.slice(1);
+      if (["how", "features", "security", "tour", "top"].includes(fragment)) jump(fragment);
+    }
+    followSection();
+    window.addEventListener("hashchange", followSection);
+    return () => window.removeEventListener("hashchange", followSection);
+  }, []);
   useEffect(() => {
     if (!menu) return;
     const close = (event: KeyboardEvent) => {
@@ -562,7 +492,14 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [menu]);
-  const start = signedIn ? "#/library" : loginHref("library", true);
+  const start = signedIn ? "#/library" : "#tour";
+  const startLabel = signedIn ? "Open workspace" : "Try the demo";
+  function openSample(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (signedIn || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (location.hash !== "#tour") history.pushState(null, "", "#tour");
+    jump("tour");
+  }
   return (
     <div className="br-landing">
       <a
@@ -576,19 +513,22 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
         Skip to content
       </a>
       <header className="br-nav">
-        <a className="br-nav-brand" href={signedIn ? "#/library" : "#top"} aria-label="BriefReady home">
+        <a className="br-nav-brand" href="#/" aria-label="BriefReady home" onClick={(event) => {
+          if (location.hash === "#/" || !location.hash) event.preventDefault();
+          jump("top");
+        }}>
           <Wordmark />
         </a>
         <nav className="br-nav-links" aria-label="Public sections">
           <SectionLink id="how">How it works</SectionLink>
           <SectionLink id="features">Features</SectionLink>
           <SectionLink id="security">Security</SectionLink>
-          <a className="br-nav-link" href="#/login">Sign in</a>
+          {!signedIn && <a className="br-nav-link" href="#/login">Sign in</a>}
         </nav>
         <div className="br-nav-actions">
           <ThemeToggle />
-          <a className="br-btn br-btn-primary br-btn-sm" href={start}>
-            {signedIn ? "Open workspace" : "Explore the demo"} <ArrowRight size={15} />
+          <a className="br-btn br-btn-primary br-btn-sm" href={start} onClick={openSample}>
+            {startLabel} <ArrowRight size={15} />
           </a>
           <button
             type="button"
@@ -613,9 +553,9 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
             <button type="button" onClick={() => { setMenu(false); jump("security"); }}>
               Security
             </button>
-            <a href="#/login" onClick={() => setMenu(false)}>Sign in</a>
-            <a className="br-btn br-btn-primary" href={start} onClick={() => setMenu(false)}>
-              {signedIn ? "Open workspace" : "Explore the demo"}
+            {!signedIn && <a href="#/login" onClick={() => setMenu(false)}>Sign in</a>}
+            <a className="br-btn br-btn-primary" href={start} onClick={(event) => { setMenu(false); openSample(event); }}>
+              {startLabel}
             </a>
           </div>
         )}
@@ -629,15 +569,15 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
               Requirements → decisions → delivery
             </span>
             <h1 id="hero-title">
-              From ambiguity to a <span className="br-gradient">build-ready</span> brief.
+              Turn client requests into a <span className="br-gradient">build-ready brief.</span>
             </h1>
             <p className="br-hero-lead">
               Turn scattered requests and source documents into reviewed requirements, technical
               specifications and delivery work.
             </p>
             <div className="br-actions">
-              <a className="br-btn br-btn-primary" href={start}>
-                Explore the demo <ArrowRight size={17} />
+              <a className="br-btn br-btn-primary" href={start} onClick={openSample}>
+                {startLabel} <ArrowRight size={17} />
               </a>
               <a className="br-btn br-btn-secondary" href={signedIn ? "#/new" : "#/register"}>
                 {signedIn ? "Start a project" : "Create an account"}
@@ -668,9 +608,9 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
           </div>
         </section>
 
-        <Reveal>
+        <div>
           <Workflow />
-        </Reveal>
+        </div>
         <Bento />
         <Tour />
         <Trust />
@@ -684,20 +624,16 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
             </span>
             <h2 id="final-title">Try BriefReady with a sample project.</h2>
             <p>
-              Open the prepared commerce example, review a decision and compile the brief. The
-              workspace is separate from the team’s real projects.
+              Explore how a request for guest checkout becomes an agreed requirement and a delivery task.
             </p>
             <div className="br-actions">
-              <a className="br-btn br-btn-light" href={start}>
-                Explore the demo <ArrowRight size={17} />
+              <a className="br-btn br-btn-light" href={start} onClick={openSample}>
+                {startLabel} <ArrowRight size={17} />
               </a>
               <a className="br-btn br-btn-ghost-light" href={signedIn ? "#/library" : "#/register"}>
                 {signedIn ? "Open your library" : "Create an account"}
               </a>
             </div>
-            <p className="br-final-note">
-              Judge access uses the prepared credentials supplied with the submission.
-            </p>
           </div>
         </section>
       </main>
@@ -706,8 +642,7 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
         <div className="br-footer-brand">
           <Wordmark />
           <p>
-            A requirements workspace with a visible evidence trail. Built by Team Ghouls for
-            CodeAstra Round 3.
+            A requirements workspace with a clear evidence trail from the first request to delivery.
           </p>
         </div>
         <nav aria-label="Product">
@@ -718,9 +653,10 @@ export function Landing({ signedIn }: { signedIn: boolean }) {
         </nav>
         <nav aria-label="Workspace">
           <h2>Workspace</h2>
-          <a href="#/login">Sign in</a>
-          <a href="#/register">Create account</a>
-          {signedIn && <a href="#/library">Project library</a>}
+          {signedIn ? <a href="#/library">Project library</a> : <>
+            <a href="#/login">Sign in</a>
+            <a href="#/register">Create account</a>
+          </>}
         </nav>
         <nav aria-label="Project">
           <h2>Project</h2>

@@ -9,8 +9,8 @@
  * conflicting statements, approved decisions, criteria, an artifact, an analysis
  * run and history. Credentials go to an ignored local file, never to git or chat.
  */
-import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 const args = process.argv.slice(2);
@@ -18,12 +18,30 @@ function arg(name, fallback = "") {
   const index = args.indexOf("--" + name);
   return index >= 0 ? args[index + 1] : fallback;
 }
-const base = (arg("url", process.env.BRIEFREADY_URL || "http://127.0.0.1:8787")).replace(/\/$/, "");
-const handle = arg("handle", process.env.JUDGE_HANDLE || "judge");
-const credentialsPath = resolve(arg("credentials", "Siddharth/judge-credentials.local.txt"));
-const previous = existsSync(credentialsPath) ? readFileSync(credentialsPath, "utf8") : "";
-const storedPassword = /^Password:\s*(\S+)$/m.exec(previous)?.[1] || "";
-const password = arg("password", process.env.JUDGE_PASSWORD || storedPassword || "Jr3-" + randomBytes(12).toString("base64url") + "!aA1");
+const target = new URL(arg("url", process.env.BRIEFREADY_URL || "http://127.0.0.1:8787"));
+if (target.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(target.hostname) ||
+  target.pathname !== "/" || target.username || target.password || target.search || target.hash) {
+  throw new Error("The sample seeder requires a local HTTP Worker origin.");
+}
+const base = target.origin;
+const handle = arg("handle", process.env.JUDGE_HANDLE || "sample");
+const seedId = createHash("sha256").update(JSON.stringify([base, handle])).digest("hex").slice(0, 12);
+const credentialsPath = resolve(arg("credentials", `Siddharth/judge-${seedId}-credentials.local.txt`));
+const sampleName = "Commerce platform · Sample v1";
+const artifactTitle = "Commerce platform — requirements";
+let password;
+
+function writeCredentials(lines = []) {
+  const temp = credentialsPath + "." + randomUUID();
+  writeFileSync(temp, [
+    "BriefReady sample workspace",
+    `URL: ${base}/#/login`,
+    `Handle: ${handle}`,
+    `Password: ${password}`,
+    ...lines,
+  ].join("\n") + "\n", { mode: 0o600, flag: "wx" });
+  renameSync(temp, credentialsPath);
+}
 
 const SOURCE = [
   "We need a commerce platform for our retail brand.",
@@ -81,6 +99,7 @@ async function api(path, { method = "GET", body, raw = false, headers = {} } = {
   }
   const response = await fetch(base + path, {
     method,
+    redirect: "error",
     headers: requestHeaders,
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
@@ -118,10 +137,18 @@ async function main() {
   }
   csrf = "";
 
-  let project = await api("/api/projects", {
+  const projects = await api("/api/v1/account/projects");
+  const candidates = projects.filter((item) => item.role === "Owner" && (item.name === sampleName || item.name === "Commerce platform"));
+  const existing = [];
+  for (const item of candidates) {
+    const project = await api(`/api/projects/${encodeURIComponent(item.token)}`);
+    if (project.source === SOURCE && project.project_type === "E-commerce") existing.push(project);
+  }
+  if (existing.length > 1) throw new Error("Multiple matching sample projects exist. This run did not select or remove any of them.");
+  let project = existing[0] ?? await api("/api/projects", {
     method: "POST",
     body: {
-      name: "Commerce platform",
+      name: sampleName,
       project_type: "E-commerce",
       use_groq: false,
       allow_local_fallback: true,
@@ -129,20 +156,30 @@ async function main() {
     },
   });
   const token = project.token;
-  console.log("created project", token, "·", project.rows.length, "decisions");
+  const projectPath = `/api/v1/projects/${encodeURIComponent(token)}`;
+  console.log(existing.length ? "Resuming sample project." : "Created sample project.");
+  writeCredentials([`Project: ${token}`, "Status: Project created"]);
 
-  await api(
-    `/api/v1/projects/${encodeURIComponent(token)}/sources?filename=commerce-policy.md&label=Commerce%20policy&revision=${project.revision}`,
-    {
+  const sources = await api(projectPath + "/sources");
+  const policySources = sources.sources.filter((source) => source.label === "Commerce policy");
+  if (policySources.length > 1) throw new Error("Multiple policy sources exist. The sample did not change them.");
+  if (policySources.length) {
+    const version = policySources[0].current;
+    if (!version) throw new Error("The existing policy source is missing its current version.");
+    const saved = await api(projectPath + `/sources/${encodeURIComponent(policySources[0].id)}/versions/${encodeURIComponent(version.id)}/text`);
+    if (String(saved.text).replaceAll("\r\n", "\n").trim() !== POLICY.trim()) {
+      throw new Error("The sample policy differs from the seed text. The existing source was preserved.");
+    }
+    console.log("Skipped policy upload. The source is already present.");
+  } else {
+    await api(projectPath + `/sources?filename=commerce-policy.md&label=Commerce%20policy&revision=${project.revision}`, {
       method: "POST",
       raw: true,
       headers: { "Content-Type": "application/octet-stream" },
       body: POLICY,
-    },
-  );
-  console.log("uploaded conflicting policy source");
-
-  const decisions = [];
+    });
+  }
+  project = await api(`/api/projects/${encodeURIComponent(token)}`);
   const approve = async (id, pattern, answer, owner) => {
     const row =
       project.rows.find((candidate) => candidate.id === id) ||
@@ -157,7 +194,6 @@ async function main() {
       method: "PUT",
       body: { answer, owner, origin: "Human approval", revision: project.revision },
     });
-    decisions.push({ id: row.id, title: row.title, answer });
     console.log("approved", row.id);
   };
   await approve("checkout", /account|checkout/i, "Guest checkout. Shoppers pay without an account; order lookup uses a signed receipt link.", "Commerce lead");
@@ -169,6 +205,7 @@ async function main() {
   const primary = confirmed[0] || project.rows[0];
 
   async function entry(value, fields) {
+    if (project.records.some((record) => record.kind === fields.kind && record.title === value)) return;
     project = await api(`/api/projects/${encodeURIComponent(token)}/work/entry`, {
       method: "POST",
       body: { revision: project.revision, key: "", value, fields },
@@ -217,54 +254,69 @@ async function main() {
     reason: "The request names one provider but no commercial agreement is recorded.",
   });
 
-  const artifact = await api(`/api/v1/projects/${encodeURIComponent(token)}/studio/artifacts`, {
+  let existingArtifact;
+  for (let offset = 0; ; offset += 80) {
+    const board = await api(projectPath + `/studio?offset=${offset}`);
+    existingArtifact = board.items.find((item) => item.kind === "Artifact" && item.body?.title === artifactTitle);
+    if (existingArtifact || offset + 80 >= board.total) break;
+  }
+  const artifact = existingArtifact ?? await api(projectPath + "/studio/artifacts", {
     method: "POST",
     body: {
       kind: "Requirements specification",
-      title: "Commerce platform — requirements",
+      title: artifactTitle,
       requirements: confirmed.map((row) => row.id).slice(0, 6),
       notes: "Synthetic judge sample. Generated from approved decisions only.",
     },
   });
-  console.log("generated artifact", artifact.id);
-
-  const run = await api(`/api/v1/projects/${encodeURIComponent(token)}/analysis`, {
-    method: "POST",
-    body: { revision: project.revision, mode: "deterministic" },
+  console.log(existingArtifact ? "Skipped artifact generation. A sample artifact exists." : "Generated sample artifact.");
+  let latest = await api(projectPath + "/analysis/latest").catch((error) => {
+    if (error.status === 404) return null;
+    throw error;
   });
-  console.log("analysis", run.run.status);
-
-  const latest = await api(`/api/v1/projects/${encodeURIComponent(token)}/analysis/latest`);
+  if (latest?.run?.status !== "succeeded" || latest.stale) {
+    latest = await api(projectPath + "/analysis", {
+      method: "POST",
+      body: { revision: project.revision, mode: "deterministic" },
+    });
+  }
+  if (latest.run?.status !== "succeeded") throw new Error("Sample analysis did not complete.");
   const history = await api(`/api/projects/${encodeURIComponent(token)}/work/history`);
-
-  mkdirSync(dirname(credentialsPath), { recursive: true });
-  const stamp = new Date().toISOString();
-  const body = [
-    "BriefReady · Round 3 judge access",
-    "Local disposable workspace. Synthetic data only.",
-    "",
-    `URL: ${base}/#/login?demo=1`,
-    `Handle: ${handle}`,
-    `Password: ${password}`,
-    "",
-    `Project: Commerce platform (${token})`,
-    `Confirmed decisions: ${project.rows.filter((row) => row.lifecycle === "Confirmed").length}`,
+  if (!confirmed.length || !artifact.id || !history.events.length) throw new Error("The sample is incomplete.");
+  writeCredentials([
+    `Project: ${token}`,
+    `Open project: ${base}/#${token}/analysis`,
+    "Status: Verified seed",
+    `Confirmed decisions: ${confirmed.length}`,
     `Open decisions: ${project.queue.length}`,
-    `Criteria and assumptions: ${project.records.filter((record) => ["Criterion", "Assumption"].includes(record.kind)).length}`,
     `Artifact: ${artifact.id}`,
-    `Analysis: ${latest?.run?.status || "none"} · ${latest?.findings?.length || 0} findings`,
     `History events: ${history.events.length}`,
-    "",
-    "Reset: stop the local Worker, delete the disposable persist directory, apply migrations, run scripts/seed-judge.mjs again.",
-    `Created: ${stamp}`,
-  ].join("\n") + "\n";
-  writeFileSync(credentialsPath, body, { mode: 0o600 });
-  chmodSync(credentialsPath, 0o600);
-  console.log("wrote", credentialsPath);
-  console.log("handle", handle, "· confirmed", body.match(/Confirmed decisions: (\d+)/)[1], "· open", project.queue.length);
+  ]);
+  console.log("Sample verified. Credentials stored in", credentialsPath);
 }
 
-main().catch((error) => {
-  console.error(error.stack || error);
+async function provision() {
+  mkdirSync(dirname(credentialsPath), { recursive: true });
+  const lock = credentialsPath + ".lock";
+  mkdirSync(lock, { mode: 0o700 });
+  try {
+    const previous = existsSync(credentialsPath) ? readFileSync(credentialsPath, "utf8") : "";
+    const priorOrigin = /^URL: (.+)$/m.exec(previous)?.[1];
+    const priorHandle = /^Handle: (.+)$/m.exec(previous)?.[1];
+    if (previous && (!priorOrigin || new URL(priorOrigin).origin !== base || priorHandle !== handle)) {
+      throw new Error("The credential file belongs to a different origin or account.");
+    }
+    const storedPassword = /^Password: (.+)$/m.exec(previous)?.[1];
+    password = arg("password", process.env.JUDGE_PASSWORD || storedPassword || "Sample-" + randomBytes(18).toString("base64url") + "!1");
+    if (previous) chmodSync(credentialsPath, 0o600);
+    else writeCredentials(["Status: Ready to provision"]);
+    await main();
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+provision().catch((error) => {
+  console.error(error.message);
   process.exitCode = 1;
 });

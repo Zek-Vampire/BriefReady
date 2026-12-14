@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useId, useRef, useState, useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 
 /**
@@ -35,21 +35,44 @@ export function Motif({ className = "" }: { className?: string }) {
   );
 }
 
+function getTheme() {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+function applyTheme(theme: "dark" | "light") {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#151224" : "#f4f0f8");
+  window.dispatchEvent(new Event("briefready:theme"));
+}
+
+function subscribeTheme(listener: () => void) {
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  function updateSystem() {
+    try { if (localStorage.getItem("br-theme")) return; } catch {}
+    applyTheme(system.matches ? "dark" : "light");
+  }
+  function syncStorage(event: StorageEvent) {
+    if (event.key !== "br-theme" && event.key !== null) return;
+    if (event.newValue === "dark" || event.newValue === "light") applyTheme(event.newValue);
+    else updateSystem();
+  }
+  window.addEventListener("briefready:theme", listener);
+  window.addEventListener("storage", syncStorage);
+  system.addEventListener("change", updateSystem);
+  return () => {
+    window.removeEventListener("briefready:theme", listener);
+    window.removeEventListener("storage", syncStorage);
+    system.removeEventListener("change", updateSystem);
+  };
+}
+
 export function useTheme() {
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    try {
-      const saved = localStorage.getItem("br-theme");
-      if (saved === "dark" || saved === "light") return saved;
-    } catch {}
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem("br-theme", theme);
-    } catch {}
-  }, [theme]);
-  return [theme, () => setTheme((value) => (value === "dark" ? "light" : "dark"))] as const;
+  const theme = useSyncExternalStore(subscribeTheme, getTheme);
+  return [theme, () => {
+    const next = getTheme() === "dark" ? "light" : "dark";
+    try { localStorage.setItem("br-theme", next); } catch {}
+    applyTheme(next);
+  }] as const;
 }
 
 export function ThemeToggle({ className = "" }: { className?: string }) {
@@ -61,49 +84,14 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
   );
 }
 
-/**
- * Reveals its children once when they enter the viewport. It adds the animation class at
- * runtime, so content stays visible when JavaScript or IntersectionObserver is unavailable.
- */
-export function Reveal({
-  children,
-  delay = 0,
-  className = "",
-}: {
-  children: React.ReactNode;
-  delay?: number;
-  className?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node || !("IntersectionObserver" in window)) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-         node.classList.add("br-reveal", "is-in");
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "0px 0px -8% 0px", threshold: 0.08 },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <div ref={ref} className={className} style={{ "--reveal-delay": delay + "ms" } as React.CSSProperties}>
-      {children}
-    </div>
-  );
-}
-
 export type TabItem = { id: string; label: string; content: React.ReactNode };
 
 /** Accessible tabs with arrow-key movement. No autoplay, no motion delay before text. */
 export function Tabs({ label, items, className = "" }: { label: string; items: TabItem[]; className?: string }) {
-  const [active, setActive] = useState(0);
+  const scope = useId();
+  const [selected, setActive] = useState(items[0]?.id);
+  const match = items.findIndex((item) => item.id === selected);
+  const active = match === -1 ? 0 : match;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   function move(event: React.KeyboardEvent, index: number) {
     const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
@@ -111,9 +99,10 @@ export function Tabs({ label, items, className = "" }: { label: string; items: T
     event.preventDefault();
     const next =
       event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + items.length) % items.length;
-    setActive(next);
+    setActive(items[next].id);
     refs.current[next]?.focus();
   }
+  if (!items.length) return null;
   return (
     <div className={"br-tabs " + className}>
       <div role="tablist" aria-label={label} className="br-tablist">
@@ -124,11 +113,11 @@ export function Tabs({ label, items, className = "" }: { label: string; items: T
               refs.current[index] = node;
             }}
             role="tab"
-            id={"br-tab-" + item.id}
+            id={scope + "-tab-" + item.id}
             aria-selected={active === index}
-            aria-controls={"br-panel-" + item.id}
+            aria-controls={scope + "-panel-" + item.id}
             tabIndex={active === index ? 0 : -1}
-            onClick={() => setActive(index)}
+            onClick={() => setActive(item.id)}
             onKeyDown={(event) => move(event, index)}
             className={active === index ? "is-active" : ""}
           >
@@ -140,8 +129,8 @@ export function Tabs({ label, items, className = "" }: { label: string; items: T
         <div
           key={item.id}
           role="tabpanel"
-          id={"br-panel-" + item.id}
-          aria-labelledby={"br-tab-" + item.id}
+          id={scope + "-panel-" + item.id}
+          aria-labelledby={scope + "-tab-" + item.id}
           hidden={active !== index}
           tabIndex={0}
           className="br-tabpanel"

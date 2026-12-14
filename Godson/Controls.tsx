@@ -1,17 +1,26 @@
-import React, { useState } from "react";
-export function Field({
-  label,
-  children,
-}: {
+import React, { useEffect, useId, useState } from "react";
+export function Field({ label, children, help, error }: {
   label: string;
   children: React.ReactNode;
+  help?: string;
+  error?: string;
 }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
+  const generated = useId();
+  if (!React.isValidElement(children) || !["input", "select", "textarea"].includes(String(children.type))) {
+    return <label className="field"><span>{label}</span>{children}</label>;
+  }
+  const id = children.props.id || generated;
+  const describedBy = [children.props["aria-describedby"], help && id + "-help", error && id + "-error"].filter(Boolean).join(" ");
+  return <div className="field">
+    <label htmlFor={id}>{label}</label>
+    {React.cloneElement(children as React.ReactElement<any>, {
+      id,
+      "aria-describedby": describedBy || undefined,
+      "aria-invalid": error ? true : children.props["aria-invalid"],
+    })}
+    {help && <small id={id + "-help"}>{help}</small>}
+    {error && <small id={id + "-error"} role="alert">{error}</small>}
+  </div>;
 }
 export function Pick({
   label,
@@ -42,9 +51,15 @@ export function Copy({
   label?: string;
 }) {
   const [msg, set] = useState("");
+  useEffect(() => {
+    if (!msg) return;
+    const timer = setTimeout(() => set(""), 3500);
+    return () => clearTimeout(timer);
+  }, [msg, text]);
   return (
     <>
       <button
+        type="button"
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(text);
@@ -60,17 +75,20 @@ export function Copy({
     </>
   );
 }
+const badgeTones: Record<string, string> = {
+  approved: "confirmed", confirmed: "confirmed", ready: "confirmed", reviewed: "confirmed",
+  succeeded: "confirmed", accepted: "confirmed", resolved: "confirmed",
+  critical: "critical", failed: "critical", rejected: "critical",
+  high: "high", pending: "high", proposed: "high", deferred: "high", stale: "high",
+  open: "open", running: "open", cancelled: "cancelled",
+};
+
 export function Badge({ children }: { children: React.ReactNode }) {
-  return (
-    <span
-      className={"badge " + String(children).toLowerCase().replace(/ /g, "-")}
-    >
-      {children}
-    </span>
-  );
+  const key = typeof children === "string" ? children.toLowerCase() : "";
+  return <span className={`badge ${badgeTones[key] ?? ""}`}>{children}</span>;
 }
 export function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="empty">{children}</p>;
+  return <div className="empty">{children}</div>;
 }
 export function download(text: string, name: string) {
   const url = URL.createObjectURL(

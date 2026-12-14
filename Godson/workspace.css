@@ -454,38 +454,6 @@ pre {
     font-size: 31px;
   }
 }
-@media print {
-  .app-shell {
-    display: block;
-  }
-  .rail,
-  .topline,
-  .hero,
-  .projecthead,
-  .notices,
-  footer,
-  .pagepanel > * {
-    display: none !important;
-  }
-  .pagepanel,
-  .app-shell main {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    box-shadow: none;
-  }
-  .pagepanel .print-only,
-  .pagepanel details:has(.printable),
-  .pagepanel .printable {
-    display: block !important;
-  }
-  .pagepanel details:has(.printable) > *:not(.printable) {
-    display: none !important;
-  }
-  .pagepanel details:has(.printable) {
-    border: 0;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  apiV1,
   Project,
   Row,
   Ref,
@@ -12,20 +13,25 @@ export function Evidence({
   p,
   act,
   onReview,
+  initialRequirement,
 }: {
   p: Project;
   act: Mutate;
   onReview: (id: string) => void;
+  initialRequirement: string;
 }) {
   const [term, search] = useState(""),
     [category, filter] = useState("All categories"),
     [sort, order] = useState("Category"),
-    [id, select] = useState(""),
-    [idx, setIdx] = useState(0);
+    [id, select] = useState(initialRequirement),
+    [reference, setReference] = useState({ row: "", index: 0 }),
+    [showDetail, setShowDetail] = useState(Boolean(initialRequirement)),
+    [status, setStatus] = useState("All states");
   const rows = p.allRows
     .filter(
       (r) =>
         (category === "All categories" || r.category === category) &&
+        (status === "All states" || r.lifecycle === status) &&
         (r.title + " " + r.evidence + " " + r.lifecycle)
           .toLowerCase()
           .includes(term.toLowerCase()),
@@ -44,11 +50,10 @@ export function Evidence({
           .flatMap((x) => x.refs),
       ]
     : [];
-  const ref = allRefs[idx] || allRefs[0];
-  const source =
-    ref?.source === "original"
-      ? p.source
-      : p.records.find((e) => e.id === ref?.source)?.title || p.source;
+  const ref = allRefs[reference.row === r?.id ? reference.index : 0] || allRefs[0];
+  const response = p.records.find((entry) => entry.id === ref?.source && entry.kind === "Client response");
+  const source = ref?.source === "original" ? p.source : response?.title;
+  const missingSelection = initialRequirement && !p.allRows.some((row) => row.id === initialRequirement);
   return (
     <>
       <div className="fields">
@@ -68,6 +73,7 @@ export function Evidence({
           value={category}
           onChange={filter}
         />
+        <Pick label="Review state" options={["All states", ...states]} value={status} onChange={setStatus} />
         <Pick
           label="Sort by"
           options={["Category", "Title"]}
@@ -75,7 +81,9 @@ export function Evidence({
           onChange={order}
         />
       </div>
-      <div className="explorer">
+      <p role="status">{rows.length} matching {rows.length === 1 ? "requirement" : "requirements"}</p>
+      {missingSelection && <p className="alert">The linked requirement is unavailable. Choose a requirement below.</p>}
+      <div className={"explorer br-evidence" + (showDetail && r ? " is-detail" : "")}>
         <div className="recordlist">
           {rows.map((x, i) => (
             <React.Fragment key={x.id}>
@@ -87,7 +95,9 @@ export function Evidence({
                 aria-current={r?.id === x.id ? "true" : undefined}
                 onClick={() => {
                   select(x.id);
-                  setIdx(0);
+                  setReference({ row: x.id, index: 0 });
+                  setShowDetail(true);
+                  requestAnimationFrame(() => document.getElementById("evidence-heading")?.focus());
                 }}
               >
                 {x.title}
@@ -99,8 +109,12 @@ export function Evidence({
           ))}
         </div>
         {r ? (
-          <section key={r.id}>
-            <h3>{r.title}</h3>
+          <section key={r.id} className="br-evidence-detail">
+            <button className="br-evidence-back" onClick={() => {
+              setShowDetail(false);
+              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".recordlist .chosen")?.focus());
+            }}>Back to requirements</button>
+            <h3 id="evidence-heading" tabIndex={-1}>{r.title}</h3>
             <div className="chips">
               {[r.category, r.intent, r.origin, r.severity].map((x) => (
                 <Badge key={x}>{x}</Badge>
@@ -113,19 +127,21 @@ export function Evidence({
                 <Field label="Evidence reference">
                   <select
                     value={allRefs.indexOf(ref)}
-                    onChange={(e) => setIdx(+e.target.value)}
+                    onChange={(e) => setReference({ row: r.id, index: Number(e.target.value) })}
                   >
                     {allRefs.map((x, i) => (
                       <option value={i} key={i}>
                         {x.source === "original"
                           ? "Original request"
-                          : "Client response"}{" "}
+                          : x.version ? `Document version ${x.version}`
+                            : p.records.some((entry) => entry.kind === "Client response" && entry.id === x.source)
+                              ? "Client response" : "Unresolved source"}{" "}
                         · characters {x.start + 1}–{x.end}
                       </option>
                     ))}
                   </select>
                 </Field>
-                <Highlighted source={source} reference={ref} />
+                <Highlighted key={JSON.stringify(ref)} token={p.token} source={source} reference={ref} />
                 {r.refs.length > 1 && r.refs.includes(ref) && (
                   <button
                     onClick={() =>
@@ -153,21 +169,51 @@ export function Evidence({
     </>
   );
 }
-function Highlighted({
-  source,
-  reference: r,
-}: {
-  source: string;
+function Highlighted({ token, source, reference: ref }: {
+  token: string;
+  source?: string;
   reference: Ref;
 }) {
-  const chars = Array.from(source);
-  return (
+  const [documentText, setDocumentText] = useState<string>();
+  const [loading, setLoading] = useState(Boolean(ref.version && ref.extraction));
+  useEffect(() => {
+    if (!ref.version || !ref.extraction) return;
+    const controller = new AbortController();
+    const [sourceId, version, extraction] = [ref.source, ref.version, ref.extraction].map(encodeURIComponent);
+    const path = `/projects/${encodeURIComponent(token)}/sources/${sourceId}/versions/${version}/extractions/${extraction}/text`;
+    apiV1(path, "GET", undefined, controller.signal)
+      .then((data) => {
+        if (["ok", "warning"].includes(data.status) && typeof data.text === "string") setDocumentText(data.text);
+      })
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [ref.source, ref.version, ref.extraction, token]);
+  if (loading) return <p role="status">Loading cited document version…</p>;
+  const text = ref.version ? documentText : source;
+  if (!text || !ref.quote || !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end)
+    || ref.start < 0 || ref.end <= ref.start || text.slice(ref.start, ref.end) !== ref.quote) {
+    return <p className="alert">This citation could not be resolved to matching text.</p>;
+  }
+  const start = Math.max(0, ref.start - 140);
+  const end = Math.min(text.length, ref.end + 140);
+  return <>
     <blockquote className="source-text">
-      {chars.slice(0, r.start).join("")}
-      <mark key={r.start}>{chars.slice(r.start, r.end).join("")}</mark>
-      {chars.slice(r.end).join("")}
+      {start > 0 ? "…" : ""}{text.slice(start, ref.start)}
+      <mark>{ref.quote}</mark>
+      {text.slice(ref.end, end)}{end < text.length ? "…" : ""}
     </blockquote>
-  );
+    {ref.version && <p className="sub">
+      Version {ref.version}{ref.segment ? ` · Segment ${ref.segment}` : ""}{" "}
+      <a href={`#${token}/sources?${new URLSearchParams({
+        source: ref.source, version: ref.version, extraction: ref.extraction ?? "",
+      })}`}>Open cited version</a>
+    </p>}
+    {(start > 0 || end < text.length) && <details>
+      <summary>Show full source context</summary>
+      <blockquote className="source-text">{text.slice(0, ref.start)}<mark>{ref.quote}</mark>{text.slice(ref.end)}</blockquote>
+    </details>}
+  </>;
 }
 export function RequirementForm({
   row,

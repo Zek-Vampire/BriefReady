@@ -2,6 +2,9 @@ import { apiRequest, apiUploadRequest } from "../Godson/api";
 
 export interface Ref {
   source: string;
+  version?: string;
+  extraction?: string;
+  segment?: string | null;
   quote: string;
   start: number;
   end: number;
@@ -48,6 +51,7 @@ export interface Project {
   token: string;
   name: string;
   project_type: string;
+  organization_id?: string | null;
   use_groq: boolean;
   revision: number;
   updated: string;
@@ -301,12 +305,7 @@ export function compile(p: Project) {
 }
 /* ---------------------------------------------------------------- intelligence (v1) types */
 
-export interface FindingEvidence {
-  source: string;
-  quote: string;
-  start: number;
-  end: number;
-}
+export type FindingEvidence = Ref;
 export interface Deduction {
   rule_id: string;
   points: number;
@@ -573,13 +572,14 @@ export function apiUpload(
   file: File,
   params: Record<string, string> = {},
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ) {
   const query = new URLSearchParams({ filename: file.name, ...params });
-  return apiUploadRequest(`/api/v1${path}?${query.toString()}`, file, onProgress);
+  return apiUploadRequest(`/api/v1${path}?${query.toString()}`, file, onProgress, signal);
 }
 
-export async function apiV1(path: string, method = "GET", data?: unknown) {
-  return apiRequest("/api/v1" + path, method, data);
+export async function apiV1(path: string, method = "GET", data?: unknown, signal?: AbortSignal) {
+  return apiRequest("/api/v1" + path, method, data, signal);
 }
 
 export async function api(path: string, method = "GET", data?: unknown) {

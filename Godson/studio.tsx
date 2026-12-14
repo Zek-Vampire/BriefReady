@@ -1,3 +1,4 @@
+import { confirmAction } from "./questionDialog";
 import React, {
   lazy,
   Suspense,
@@ -29,11 +30,9 @@ import {
 } from "lucide-react";
 import {
   api,
-  compile,
   Project,
   Row,
   Mutate,
-  checks,
 } from "../Anushree/compiler";
 import { Assistant, Recommendation, Turn } from "./Assistant";
 
@@ -41,18 +40,14 @@ import { Evidence } from "./Evidence";
 import { Sources } from "./Sources";
 import { Intelligence } from "./Intelligence";
 import { Clarify } from "./Clarify";
-import { Registers } from "./Registers";
-import { Badge, Empty, Field, Pick } from "./Controls";
-import "./studio.css";
-import "./workspace.css";
-import "./folio.css";
-import "./desk.css";
-import "./night.css";
+import { Registers, type RecordDraft } from "./Registers";
+import { Empty, Field, Pick } from "./Controls";
+import "./legacy.css";
 import "./aurora.css";
 import "./aurora-refinement.css";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { Account, User, request } from "./Account";
-import { Motif, ThemeToggle, Wordmark } from "./ui";
+import { ThemeToggle, Wordmark } from "./ui";
 import { readPath, type Page } from "./routes";
 const History = lazy(() =>
   import("./History").then((m) => ({ default: m.History })),
@@ -121,7 +116,8 @@ type Summary = Pick<
 > & { open: number };
 function recent(): Summary[] {
   try {
-    return JSON.parse(localStorage.getItem("br-library") || "[]");
+    const saved = JSON.parse(localStorage.getItem("br-library") || "[]");
+    return Array.isArray(saved) ? saved.filter((item) => typeof item?.token === "string" && typeof item?.name === "string") : [];
   } catch {
     return [];
   }
@@ -129,8 +125,8 @@ function recent(): Summary[] {
 function route() {
   const path = readPath();
   return path.view === "workspace"
-    ? { token: path.token, page: path.page }
-    : { token: "", page: "library" as Page };
+    ? { token: path.token, page: path.page, requirement: path.requirement }
+    : { token: "", page: "library" as Page, requirement: "" };
 }
 function go(page: Page | string, token = "") {
   location.hash = token + "/" + page;
@@ -170,27 +166,96 @@ class WorkspaceErrorBoundary extends React.Component<
 }
 function App({ user, controls }: { user: User | null; controls: React.ReactNode }) {
   const [path, setPath] = useState(route),
-    [p, setProject] = useState<Project | null>(null),
+    [cachedProject, setProject] = useState<Project | null>(null),
     [projects, setProjects] = useState<Summary[]>(() => (user ? [] : recent()));
+  const [libraryState, setLibraryState] = useState<"loading" | "ready" | "error">(user ? "loading" : "ready");
+  const [libraryAttempt, retryLibrary] = useState(0);
   useEffect(() => {
-    if (user)
-      request("/api/v1/account/projects")
-        .then(setProjects)
-        .catch((e) => fail(e.message));
-  }, [user, path.page]);
+    if (!user || path.page !== "library") return;
+    let live = true;
+    setLibraryState("loading");
+    request("/api/v1/account/projects")
+      .then((items) => {
+        if (!live) return;
+        setProjects(items);
+        setLibraryState("ready");
+      })
+      .catch(() => { if (live) setLibraryState("error"); });
+    return () => { live = false; };
+  }, [user, path.page, libraryAttempt]);
   const [showMenu, menu] = useState(false);
+  const [projectAttempt, retryProject] = useState(0);
+  const [compact, setCompact] = useState(() => matchMedia("(max-width: 1080px)").matches);
+  const drawer = compact && showMenu;
+  const rail = useRef<HTMLElement>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const query = matchMedia("(max-width: 1080px)");
+    const resize = () => { setCompact(query.matches); if (!query.matches) menu(false); };
+    query.addEventListener("change", resize);
+    return () => query.removeEventListener("change", resize);
+  }, []);
+  useEffect(() => {
+    rail.current?.toggleAttribute("inert", compact && !drawer);
+    workspace.current?.toggleAttribute("inert", drawer);
+    if (!drawer) return;
+    const previousOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    rail.current?.querySelector<HTMLButtonElement>(".br-rail-close")?.focus();
+    function controlDrawer(event: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        menu(false);
+      }
+      if (event.key !== "Tab") return;
+      const controls = [...(rail.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), summary, input:not(:disabled), select:not(:disabled)',
+      ) ?? [])].filter((control) => control.getClientRects().length);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+    document.addEventListener("keydown", controlDrawer);
+    return () => {
+      document.removeEventListener("keydown", controlDrawer);
+      document.documentElement.style.overflow = previousOverflow;
+      workspace.current?.removeAttribute("inert");
+      if (menuTrigger.current?.getClientRects().length) menuTrigger.current.focus();
+    };
+  }, [compact, drawer]);
   const [source, setSource] = useState(""),
     [name, rename] = useState(""),
     [type, choose] = useState(types[0]),
-    [ai, useAI] = useState(true);
-  const [createInOrganization, setCreateInOrganization] = useState("");
+    [ai, useAI] = useState(false);
+  const [organization, setOrganization] = useState({ id: "", name: "" });
+  const [destination, setDestination] = useState({ id: "", name: "" });
+  async function startProject(sample = "", target = p?.organization_id && p.organization_id !== organization.id
+    ? { id: p.organization_id, name: "" }
+    : organization) {
+    if (route().page === "new" && source && !await confirmAction("Replace intake draft?", "Your current request text will be discarded.", "Start new draft")) return;
+    setDestination(target);
+    setSource(sample);
+    rename("");
+    choose(types[0]);
+    useAI(false);
+    go("new");
+  }
   const [id, select] = useState(""),
-    [busy, wait] = useState(false),
+    [operations, setOperations] = useState<string[]>([]),
     [error, fail] = useState(""),
     [notice, notify] = useState(""),
-    [pending, setPending] = useState<string | null>(null);
+    [pendingTurns, setPendingTurns] = useState<Record<string, string>>({});
   const current = useRef<Project | null>(null),
-    work = useRef(false);
+    work = useRef(new Set<string>());
+  const registerDrafts = useRef<Record<string, Record<string, RecordDraft>>>({});
   const accept = useCallback((project: Project) => {
     current.current = project;
     setProject(project);
@@ -201,19 +266,21 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
       updated: project.updated,
       readiness: project.readiness,
       open: project.queue.length,
-      organization_id: (project as any).organization_id,
+      organization_id: project.organization_id ?? undefined,
     };
     if (user) {
       setProjects((old) => [info, ...old.filter((x) => x.token !== project.token)]);
       return;
     }
     const next = [info, ...recent().filter((x) => x.token !== project.token)];
-    localStorage.setItem("br-library", JSON.stringify(next));
+    try { localStorage.setItem("br-library", JSON.stringify(next)); } catch {}
     setProjects(next);
-  }, []);
+  }, [user]);
   useEffect(() => {
     const fn = () => {
-      setPath(route());
+      const next = route();
+      setPath(next);
+      if (next.token !== current.current?.token) select("");
       menu(false);
       fail("");
       notify("");
@@ -222,76 +289,86 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
     return () => window.removeEventListener("hashchange", fn);
   }, []);
   useEffect(() => {
-    if (!showMenu) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") menu(false);
-    };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [showMenu]);
-  useEffect(() => {
     let live = true;
-    if (path.token && path.token !== current.current?.token) {
-      setProject(null);
+    if (path.token && !["library", "new"].includes(path.page)) {
       api("/" + path.token)
         .then((x) => {
-          if (live) accept(x);
+          const active = current.current;
+          if (live && (!active || active.token !== x.token || active.revision <= x.revision)) accept(x);
         })
         .catch((e) => {
           if (!live) return;
-          // A failed load leaves us holding nothing. Without this the ref below still looks
-          // like the previously opened project, so returning to that token skips the fetch
-          // and the page stays on "Opening project…" until a full reload. Phase 1.5 fix.
-          current.current = null;
+          if (current.current?.token === path.token) {
+            current.current = null;
+            setProject(null);
+          }
           fail(e.message);
         });
     }
     return () => {
       live = false;
     };
-  }, [path.token, accept]);
+  }, [path.token, projectAttempt, accept]);
   const page = path.page,
+    projectView = !["new", "library"].includes(page),
+    p = projectView && cachedProject?.token === path.token ? cachedProject : null,
     token = p?.token || "";
-  async function run(fn: () => Promise<void>) {
-    if (work.current) return false;
-    work.current = true;
-    wait(true);
+  const busy = operations.includes(projectView ? token : page);
+  const pending = pendingTurns[token] ?? null;
+  const retainedDrafts = token ? (registerDrafts.current[token] ??= {}) : undefined;
+  const nextDecision = p?.queue.find((key) => p.rows.some((row) => row.id === key));
+  function acceptActive(result: Project) {
+    if (route().token === result.token && (current.current?.token !== result.token || current.current.revision <= result.revision)) accept(result);
+  }
+  async function run(fn: () => Promise<void>, key = projectView ? token : page) {
+    const startedAt = location.hash;
+    if (!key || work.current.has(key)) return false;
+    work.current.add(key);
+    setOperations([...work.current]);
     fail("");
     notify("");
     try {
       await fn();
       return true;
     } catch (e) {
-      fail(e instanceof Error ? e.message : "Request failed. Please retry.");
+      if (location.hash === startedAt || route().token === key) {
+        fail(e instanceof Error ? e.message : "Request failed. Please retry.");
+      }
       return false;
     } finally {
-      work.current = false;
-      wait(false);
+      work.current.delete(key);
+      setOperations([...work.current]);
     }
   }
   const act: Mutate = (action, key = "", value = "", fields = {}) =>
     run(async () => {
-      const project = current.current!;
+      const project = current.current;
+      if (!project || project.token !== token) throw new Error("Open the project again before saving.");
       const result = await api(
         "/" + project.token + "/work/" + action,
         "POST",
         { revision: project.revision, key, value, fields },
       );
       if (action === "restore")
-        localStorage.removeItem("br-draft-" + (user ? user.id + "-" : "") + project.token);
-      accept(result);
-      if (action !== "draft") notify("Project saved.");
+        try { localStorage.removeItem("br-draft-" + (user ? user.id + "-" : "") + project.token); } catch {}
+      acceptActive(result);
+      if (route().token === token && action !== "draft") notify("Project saved.");
     });
   async function fetchTurn(project: Project, message: string) {
-    setPending(message);
+    setPendingTurns((turns) => ({ ...turns, [project.token]: message }));
     try {
       await api("/" + project.token + "/assistant", "POST", { message });
-      accept(await api("/" + project.token));
+      acceptActive(await api("/" + project.token));
     } finally {
-      setPending(null);
+      setPendingTurns((turns) => {
+        const next = { ...turns };
+        delete next[project.token];
+        return next;
+      });
     }
   }
   function analyse() {
+    const startingHash = location.hash;
     void run(async () => {
       const result: Project = await api("", "POST", {
         name,
@@ -299,12 +376,14 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
         project_type: type === types[0] ? "" : type,
         use_groq: ai,
         allow_local_fallback: true,
-        ...(createInOrganization ? { organization_id: createInOrganization } : {}),
+        ...(destination.id ? { organization_id: destination.id } : {}),
       });
+      if (location.hash !== startingHash) return;
       accept(result);
       select("");
       go(result.use_groq ? "assistant" : "analysis", result.token);
-      if (result.use_groq) await fetchTurn(result, "");
+      if (result.use_groq) void run(() => fetchTurn(result, ""), result.token);
+
     });
   }
   async function approve(
@@ -320,21 +399,22 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
         origin,
         revision: p!.revision,
       });
-      accept(result);
-      select(result.queue[0] || "");
-      notify("Decision approved.");
+      acceptActive(result);
+      if (route().token === token) {
+        select(result.queue[0] || "");
+        notify("Decision approved.");
+      }
     });
   }
-  function proposal(rec: Recommendation) {
+  async function proposal(rec: Recommendation) {
     const row = p?.rows.find((r) => r.id === rec.topic);
     if (
       row &&
-      (!row.answer || window.confirm("Replace the previously agreed wording?"))
+      (!row.answer || await confirmAction("Replace approved wording?", `Current decision\n${row.answer}\n\nProposed decision\n${rec.proposal}`, "Approve replacement"))
     )
       void approve(row, rec.proposal, row.owner, "AI suggestion");
   }
-  const title = destinations.find((d) => d[0] === page)![1],
-    projectView = !["new", "library"].includes(page);
+  const title = destinations.find((d) => d[0] === page)![1];
   const turns: Turn[] =
     p?.transcript.map((t) => ({ message: t.user, ...t.assistant })) || [];
   const review = (key: string) => {
@@ -345,6 +425,8 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
     <>
       <a
         className="skip br-skip"
+        tabIndex={drawer ? -1 : 0}
+        aria-hidden={drawer || undefined}
         href="#main-content"
         onClick={(e) => {
           e.preventDefault();
@@ -355,16 +437,22 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
       </a>
       <div className="br-app">
         <div className="br-shell">
-          {showMenu && (
+          {drawer && (
             <button
               className="br-scrim"
+              aria-hidden="true"
+              tabIndex={-1}
               aria-label="Close navigation"
               onClick={() => menu(false)}
             />
           )}
           <aside
             id="br-rail"
-            className={"br-rail" + (showMenu ? " is-open" : "")}
+            ref={rail}
+            role={drawer ? "dialog" : undefined}
+            aria-modal={drawer || undefined}
+            aria-hidden={compact && !drawer || undefined}
+            className={"br-rail" + (drawer ? " is-open" : "")}
             aria-label="Workspace navigation"
           >
             <div className="br-rail-head">
@@ -391,7 +479,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
               </small>
             </div>
             <nav className="br-rail-nav">
-              {groups.map((group) => (
+              {groups.filter((group) => p || group.label === "Workspace").map((group) => (
                 <div className="br-rail-group" key={group.label}>
                   <span>{group.label}</span>
                   {group.keys.map((key) => {
@@ -401,10 +489,10 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                       <button
                         key={key}
                         aria-current={key === page ? "page" : undefined}
-                        disabled={busy || (projectView && !p)}
                         onClick={() => {
                           menu(false);
-                          go(key, key === "library" || key === "new" ? "" : token);
+                          if (key === "new") { if (page !== "new") startProject(); }
+                          else go(key, key === "library" ? "" : token);
                         }}
                       >
                         <Icon size={15} />
@@ -420,9 +508,10 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
               {controls || <span className="br-personal">Personal workspace</span>}
             </div>
           </aside>
-          <div className="br-workspace">
+          <div className="br-workspace" ref={workspace}>
             <header className="br-topbar">
               <button
+                ref={menuTrigger}
                 className="br-menu"
                 aria-label="Open navigation"
                 aria-expanded={showMenu}
@@ -444,13 +533,12 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
               </div>
               <div className="br-top-actions">
                 <span className="br-ai-state">
-                  <i />
-                  {p ? (p.use_groq ? "AI assisted" : "Local analysis") : "Workspace ready"}
+                  {p ? (p.use_groq ? "AI mode" : "Local analysis") : organization.name}
                 </span>
                 <button
                   className="primary"
-                  disabled={busy}
-                  onClick={() => go("new")}
+                  disabled={page === "new"}
+                  onClick={() => startProject()}
                 >
                   <Plus size={15} /> <span className="br-new-label">New project</span>
                 </button>
@@ -477,40 +565,43 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                   {page === "library" ? (
                     <ProjectLibrary
                       projects={projects}
+                      projectState={libraryState}
+                      retryProjects={() => retryLibrary((value) => value + 1)}
+                      selectedOrganization={organization.id}
+                      onOrganization={setOrganization}
                       signedIn={!!user}
                       userId={user?.id ?? null}
                       samples={examples}
                       open={(id) => go("analysis", id)}
                       join={(id) => go("workbench", id)}
-                      start={(sample, organization) => {
-                        if (sample) setSource(sample);
-                        setCreateInOrganization(organization || "");
-                        go("new");
-                      }}
+                      start={startProject}
                     />
                   ) : (
                     <div className="intake-desk">
                       <div className="desk-title">
                         <div>
-                          <span className="kicker">New project</span>
-                          <h1>Start with the client’s words</h1>
+                          <h1>New project</h1>
                           <p className="sub">
-                            Capture the original request, then review every interpretation
-                            before it enters scope.
+                            {destination.name ? `Destination: ${destination.name}`
+                              : destination.id ? "Destination: the open project’s organization"
+                                : user ? "Destination: your personal workspace" : "Add the original client request to begin analysis."}
                           </p>
                         </div>
-                        <Motif />
                       </div>
-                      <div className="layout">
+                      <div className="br-intake-form">
                         <section className="panel">
-                          <div className="sectionIcon">
-                            <NotebookPen />
+                          <Field label="Client request (required)">
+                            <textarea
+                              value={source}
+                              maxLength={8000}
+                              onChange={(e) => setSource(e.target.value)}
+                              placeholder="What would your client like to build?"
+                            />
+                          </Field>
+                          <div className="fieldmeta">
+                            <span>Remove private details before analysis.</span>
+                            <span>{source.length} / 8000</span>
                           </div>
-                          <h2>Capture the request</h2>
-                          <p className="sub">
-                            Start with the client’s original wording. You’ll review each
-                            decision before it enters scope.
-                          </p>
                           <div className="fields">
                             <Field label="Project name (optional)">
                               <input
@@ -526,18 +617,6 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                               options={types}
                               onChange={choose}
                             />
-                          </div>
-                          <Field label="Client request (required)">
-                            <textarea
-                              value={source}
-                              maxLength={8000}
-                              onChange={(e) => setSource(e.target.value)}
-                              placeholder="What would your client like to build?"
-                            />
-                          </Field>
-                          <div className="fieldmeta">
-                            <span>Remove private details before analysis.</span>
-                            <span>{source.length} / 8000</span>
                           </div>
                           <div className="examples">
                             <span>Try a sample</span>
@@ -573,33 +652,6 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                             <ArrowRight size={16} />
                           </button>
                         </section>
-                        <aside className="panel guidecard">
-                          <span className="kicker">The path</span>
-                          <h2>From request to brief</h2>
-                          {[
-                            "Capture the client’s words",
-                            "Inspect the evidence",
-                            "Resolve scope decisions",
-                            "Compile the handoff",
-                          ].map((s, i) => (
-                            <div className="stage" key={s}>
-                              <span>0{i + 1}</span>
-                              {s}
-                            </div>
-                          ))}
-                          <figure className="br-intake-art">
-                            <img
-                              src="/aurora-layers.jpg"
-                              alt=""
-                              loading="lazy"
-                              width="1100"
-                              height="818"
-                            />
-                            <figcaption>
-                              Evidence → decision → delivery. One thread stays visible.
-                            </figcaption>
-                          </figure>
-                        </aside>
                       </div>
                     </div>
                   )}
@@ -615,8 +667,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                       <h1>{title}</h1>
                       <p>{p.name}</p>
                     </div>
-                    <Motif />
-                    <div className="br-page-head-side">
+                    {(page === "analysis" || page === "clarify") && <div className="br-page-head-side">
                       <div className="score">
                         <strong>{p.readiness}%</strong>
                         <small>Decisions approved</small>
@@ -626,7 +677,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                           aria-label="Decisions approved"
                         />
                       </div>
-                    </div>
+                    </div>}
                   </section>
                   <fieldset
                     disabled={busy && page !== "assistant" && page !== "brief"}
@@ -652,13 +703,13 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                                 Review potential contradictions in scope decisions
                               </button>
                             )}
-                            <Evidence p={p} act={act} onReview={review} />
+                            <Evidence key={path.requirement} p={p} act={act} onReview={review} initialRequirement={path.requirement} />
                             <button
                               className="primary"
                               style={{ marginTop: 14 }}
-                              onClick={() => review(p.queue[0])}
+                              onClick={() => nextDecision ? review(nextDecision) : go("brief", token)}
                             >
-                              Review decisions
+                              {nextDecision ? "Review decisions" : "Open brief"}
                             </button>
                           </>
                         )}
@@ -666,7 +717,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                           <Workbench
                             p={p}
                             onChanged={() => {
-                              void api("/" + token).then(accept);
+                              void api("/" + token).then(acceptActive).catch((error) => fail(error.message));
                             }}
                           />
                         )}
@@ -674,7 +725,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                         {page === "intelligence" && (
                           <Intelligence
                             p={p}
-                            openEvidence={() => go("analysis", token)}
+                            openEvidence={(id) => go("analysis?requirement=" + encodeURIComponent(id), token)}
                           />
                         )}
                         {page === "assistant" && (
@@ -697,13 +748,14 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                                 }
                               />
                             ) : (
-                              <Empty>
-                                This project uses local analysis. Review suggested
-                                interpretations in Clarification.
-                              </Empty>
+                              <section className="panel">
+                                <h2>Review suggestions from local analysis</h2>
+                                <p>Open the evidence and clarify suggested requirements using this project's original request.</p>
+                                <button onClick={() => go("analysis", token)}>Review evidence</button>
+                              </section>
                             )}
-                            <button onClick={() => review(p.queue[0])}>
-                              Review decisions
+                            <button onClick={() => nextDecision ? review(nextDecision) : go("brief", token)}>
+                              {nextDecision ? "Review decisions" : "Open brief"}
                             </button>
                           </>
                         )}
@@ -715,6 +767,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                             select={select}
                             approve={approve}
                             finish={() => go("brief", token)}
+                            openSources={() => go("sources", token)}
                           />
                         )}
                         {page === "scope" && (
@@ -735,6 +788,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                             <Registers
                               p={p}
                               act={act}
+                              retainedDrafts={retainedDrafts}
                               kinds={[
                                 "Assumption",
                                 "Exclusion",
@@ -746,10 +800,10 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                           </>
                         )}
                         {page === "planning" && (
-                          <Planning p={p} act={act} acceptance={false} />
+                          <Planning p={p} act={act} acceptance={false} retainedDrafts={retainedDrafts} />
                         )}
                         {page === "acceptance" && (
-                          <Planning p={p} act={act} acceptance />
+                          <Planning p={p} act={act} acceptance retainedDrafts={retainedDrafts} />
                         )}
                         {page === "brief" && <Draft p={p} act={act} userId={user?.id} />}
                         {page === "history" && <History p={p} act={act} />}
@@ -758,13 +812,16 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                   </fieldset>
                 </>
               ) : (
-                !error && <p role="status">Opening project…</p>
+                !path.token ? <Empty>
+                  <p>Open a project to use {title.toLowerCase()}.</p>
+                  <a href="#/library">Project library</a>
+                </Empty> : error ? <button onClick={() => { fail(""); retryProject(projectAttempt + 1); }}>Retry opening project</button>
+                  : <p role="status">Opening project…</p>
               )}
               <footer>
                 <span>
                   <AudioLines size={14} /> BriefReady Studio
                 </span>
-                <span>Team Ghouls</span>
               </footer>
             </main>
           </div>

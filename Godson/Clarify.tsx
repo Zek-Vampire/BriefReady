@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { api, Project, Mutate, questionnaire, Row } from "../Anushree/compiler";
 import { Badge, Copy, Empty, Field } from "./Controls";
+import { confirmAction } from "./questionDialog";
 import { RequirementForm } from "./Evidence";
 export function Clarify({
   p,
@@ -9,6 +10,7 @@ export function Clarify({
   select,
   approve,
   finish,
+  openSources,
 }: {
   p: Project;
   act: Mutate;
@@ -16,46 +18,81 @@ export function Clarify({
   select: (s: string) => void;
   approve: (r: Row, a: string, o: string) => Promise<boolean>;
   finish: () => void;
+  openSources: () => void;
 }) {
   const [response, setResponse] = useState("");
+  const drafts = useRef<Record<string, { answer: string; owner: string }>>({});
+  const queue = [...new Set(p.queue)].filter((key) => p.rows.some((r) => r.id === key));
   const row =
     p.rows.find((r) => r.id === id) ||
-    p.rows.find((r) => r.id === p.queue[0]) ||
+    p.rows.find((r) => r.id === queue[0]) ||
     p.rows[0];
+  if (!row) return <Empty>
+    <h2>No active decisions</h2>
+    <p>Add source material or open the brief to review the current scope.</p>
+    <div className="choices">
+      <button onClick={openSources}>Open source library</button>
+      <button onClick={finish}>Open brief</button>
+    </div>
+  </Empty>;
   return (
     <>
-      <Field label="Decision to review">
-        <select
-          id="decision"
-          value={row.id}
-          onChange={(e) => select(e.target.value)}
-        >
-          {[
-            ...p.queue,
-            ...p.rows.filter((r) => !p.queue.includes(r.id)).map((r) => r.id),
-          ].map((k) => (
-            <option value={k} key={k}>
-              {p.rows.find((r) => r.id === k)!.title}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Decision
-        key={row.id + p.revision}
-        row={row}
-        p={p}
-        act={act}
-        approve={approve}
-        finish={finish}
-      />
+      <div className="br-clarify-grid">
+        <nav className="br-decision-queue" aria-label="Clarification queue">
+          <p className="sub">{queue.length ? `${queue.length} decisions awaiting review` : "All active decisions reviewed."}</p>
+          <div className="br-decision-select">
+            <Field label="Decision to review">
+              <select id="decision" value={row.id} onChange={(event) => select(event.target.value)}>
+                {[...queue, ...p.rows.filter((item) => !queue.includes(item.id)).map((item) => item.id)].map((key) => (
+                  <option value={key} key={key}>{p.rows.find((item) => item.id === key)?.title}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="br-decision-links">
+            {queue.map((key) => <button type="button" key={key} aria-current={row.id === key ? "true" : undefined}
+              onClick={() => {
+                select(key);
+                requestAnimationFrame(() => document.getElementById("decision-question")?.focus());
+              }}>
+              {p.rows.find((item) => item.id === key)?.title}
+            </button>)}
+            {p.rows.some((item) => !queue.includes(item.id)) && <details open={Boolean(!queue.includes(row.id))}>
+              <summary>Other decisions</summary>
+              {p.rows.filter((item) => !queue.includes(item.id)).map((item) => (
+                <button type="button" key={item.id} aria-current={row.id === item.id ? "true" : undefined}
+                  onClick={() => {
+                    select(item.id);
+                    requestAnimationFrame(() => document.getElementById("decision-question")?.focus());
+                  }}>{item.title}</button>
+              ))}
+            </details>}
+          </div>
+        </nav>
+        <section className="br-decision-review" aria-labelledby="decision-question">
+          <Decision
+            key={row.id}
+            draft={drafts.current[row.id]}
+            onDraft={(draft) => {
+              if (draft) drafts.current[row.id] = draft;
+              else delete drafts.current[row.id];
+            }}
+            row={row}
+            p={p}
+            act={act}
+            approve={approve}
+            finish={finish}
+          />
+        </section>
+      </div>
       <details>
         <summary>
-          Client questionnaire · {p.queue.length} open decisions
+          Client questionnaire · {queue.length} open decisions
         </summary>
-        <pre className="printable">{questionnaire(p)}</pre>
+        <pre className="source-text">{questionnaire(p)}</pre>
         <Copy label="Copy questionnaire" text={questionnaire(p)} />
         <button onClick={() => window.print()}>Print questionnaire</button>
-        {p.queue.map((id) => {
+        {queue.map((id) => {
           const r = p.rows.find((x) => x.id === id)!;
           return (
             <p key={id}>
@@ -65,6 +102,7 @@ export function Clarify({
         })}
       </details>
       <h3>Review a client response</h3>
+      <pre className="print-only">{questionnaire(p)}</pre>
       <Field label="Paste the client’s reply">
         <textarea
           value={response}
@@ -182,18 +220,30 @@ function Decision({
   act,
   approve,
   finish,
+  draft,
+  onDraft,
 }: {
   row: Row;
   p: Project;
   act: Mutate;
   approve: (r: Row, a: string, o: string) => Promise<boolean>;
   finish: () => void;
+  draft?: { answer: string; owner: string };
+  onDraft: (draft?: { answer: string; owner: string }) => void;
 }) {
-  const [answer, set] = useState(row.answer),
-    [owner, setOwner] = useState(row.owner),
+  const [answer, set] = useState(draft?.answer ?? row.answer),
+    [owner, setOwner] = useState(draft?.owner ?? row.owner),
     [question, ask] = useState(""),
     [reply, respond] = useState(""),
     [loading, wait] = useState(false);
+  function changeAnswer(value: string) {
+    set(value);
+    onDraft({ answer: value, owner });
+  }
+  function changeOwner(value: string) {
+    setOwner(value);
+    onDraft({ answer, owner: value });
+  }
   const children = p.allRows.filter((r) => r.parent === row.id);
   return (
     <>
@@ -201,7 +251,7 @@ function Decision({
         <Badge>{row.lifecycle}</Badge>
         <Badge>{row.severity}</Badge>
       </div>
-      <h3>{row.question}</h3>
+      <h2 id="decision-question" tabIndex={-1}>{row.question}</h2>
       <p>{row.priorityReason}</p>
       {row.evidence && <blockquote>{row.evidence}</blockquote>}
       {children.length > 0 && (
@@ -219,7 +269,7 @@ function Decision({
       )}
       <div className="choices">
         {row.choices.map((c) => (
-          <button key={c} aria-pressed={answer === c} onClick={() => set(c)}>
+          <button key={c} aria-pressed={answer === c} onClick={() => changeAnswer(c)}>
             {c}
           </button>
         ))}
@@ -234,25 +284,29 @@ function Decision({
         </p>
       )}
       <Field label="Agreed wording">
-        <input
+        <textarea rows={3}
           value={answer}
           readOnly={row.id === "accounts"}
           maxLength={1000}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => changeAnswer(e.target.value)}
         />
       </Field>
       <Field label="Decision owner (optional)">
         <input
           value={owner}
           maxLength={100}
-          onChange={(e) => setOwner(e.target.value)}
+          onChange={(e) => changeOwner(e.target.value)}
         />
       </Field>
       <div className="choices">
         <button
           className="primary"
           disabled={!answer.trim()}
-          onClick={() => approve(row, answer, owner)}
+          onClick={async () => {
+            if (row.lifecycle === "Confirmed" && row.answer !== answer &&
+              !await confirmAction("Update approved wording?", `Current wording\n${row.answer}\n\nNew wording\n${answer}`, "Approve updated wording")) return;
+            if (await approve(row, answer, owner)) onDraft();
+          }}
         >
           Approve decision
         </button>

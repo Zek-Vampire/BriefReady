@@ -1,16 +1,26 @@
 import { ArrowRight, Check, Eye, EyeOff, Loader2 } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Field } from "./Controls";
-import { apiRequest } from "./api";
+import { apiRequest, SESSION_CHECK_EVENT } from "./api";
 import { Landing } from "./Landing";
-import { loginHref, readPath, type Path } from "./routes";
+import { loginHref, nextPath, readPath, type Path } from "./routes";
 import { Motif, ThemeToggle, Wordmark } from "./ui";
 import "./aurora.css";
 import "./landing.css";
 
 export type User = { id: string; handle: string };
+type Session = { mode: "team" | "personal"; user: User | null };
 export async function request(path: string, method = "GET", body?: unknown) {
   return apiRequest(path, method, body);
+}
+
+async function readSession(): Promise<Session> {
+  const data = await request("/api/v1/account/session");
+  if (!data || (data.mode !== "team" && data.mode !== "personal") ||
+      (data.user !== null && (typeof data.user?.id !== "string" || typeof data.user?.handle !== "string"))) {
+    throw new Error("The workspace session response could not be read.");
+  }
+  return data;
 }
 
 function AccountSecurity({ user }: { user: User }) {
@@ -26,6 +36,7 @@ function AccountSecurity({ user }: { user: User }) {
       setError(String(e));
     }
   }
+  useEffect(() => { void loadSessions(); }, []);
   async function issueCodes(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -74,18 +85,7 @@ function AccountSecurity({ user }: { user: User }) {
     URL.revokeObjectURL(url);
   }
   return (
-    <details
-      className="account-security"
-      onToggle={(e) => {
-        if ((e.currentTarget as HTMLDetailsElement).open) void loadSessions();
-        else {
-          setCodes([]);
-          e.currentTarget.querySelectorAll("form").forEach((form) => form.reset());
-        }
-      }}
-    >
-      <summary>Security settings</summary>
-      <div>
+    <div className="account-security-content">
         <h3>Active sessions</h3>
         <div className="choices">
           <button onClick={() => void loadSessions()}>Refresh sessions</button>
@@ -180,9 +180,25 @@ function AccountSecurity({ user }: { user: User }) {
           <button disabled={busy}>Change password</button>
         </form>
         {error && <p role="alert">{error}</p>}
-      </div>
-    </details>
+    </div>
   );
+}
+
+function SecuritySettings({ user }: { user: User }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open) dialog.current?.showModal();
+  }, [open]);
+  return <>
+    <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Security settings</button>
+    <dialog ref={dialog} className="br-dialog account-security" aria-labelledby="security-heading" onClose={() => setOpen(false)}>
+      <header><h2 id="security-heading">Security settings</h2>
+        <button type="button" onClick={() => dialog.current?.close()}>Close</button>
+      </header>
+      {open && <AccountSecurity user={user} />}
+    </dialog>
+  </>;
 }
 
 function Boot({ message, retry }: { message: string; retry?: () => void }) {
@@ -207,11 +223,13 @@ function AuthPage({
   next,
   demo,
   onSignedIn,
+  expired = false,
 }: {
   mode: "signin" | "signup";
   next: string;
   demo: boolean;
   onSignedIn: (user: User) => void;
+  expired?: boolean;
 }) {
   const [handle, setHandle] = useState(""),
     [password, setPassword] = useState(""),
@@ -227,6 +245,8 @@ function AuthPage({
     location.hash = (register ? "#/login" : "#/register") + (query ? "?" + query : "");
     setError("");
     setNotice("");
+    setPassword("");
+    setVisible(false);
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -251,7 +271,6 @@ function AuthPage({
   return (
     <main className="br-auth">
       <section className="br-auth-art" aria-label="About BriefReady">
-        <img className="br-auth-art-img" src="/aurora-layers.jpg" alt="" aria-hidden="true" />
         <Wordmark />
         <div className="br-auth-message">
           <span className="br-eyebrow" style={{ color: "#d3c7ec" }}>
@@ -276,7 +295,7 @@ function AuthPage({
             </li>
           </ul>
         </div>
-        <span style={{ fontSize: 11, color: "#a99cc4" }}>Team Ghouls · CodeAstra Round 3</span>
+        <span style={{ fontSize: 11, color: "#a99cc4" }}>Requirements, evidence and delivery in one workspace.</span>
       </section>
       <section className="br-auth-form-side">
         <div style={{ width: "min(420px,100%)" }}>
@@ -290,17 +309,19 @@ function AuthPage({
                 ? "Choose a handle. Your personal workspace opens with an empty project library."
                 : "Open your projects and continue where you left off."}
             </p>
-            {demo && !register && (
+            {!register && (
               <div className="br-auth-demo">
-                <strong>Judge demo</strong>
-                Sign in with the handle and password supplied with the Round 3 submission. Open the Commerce platform project in the library to begin.
+                <strong>{demo ? "Sample workspace" : "Exploring BriefReady?"}</strong>
+                <a href="#tour">Explore the sample project</a>
               </div>
             )}
+            {expired && <p role="status">Session expired. Sign in again to continue.</p>}
             <form onSubmit={submit}>
               <Field label="Account handle">
                 <input
                   required
                   name="handle"
+                  aria-describedby={error ? "account-form-error" : undefined}
                   minLength={3}
                   maxLength={48}
                   pattern="[A-Za-z0-9_.\-]+"
@@ -309,10 +330,13 @@ function AuthPage({
                   onChange={(e) => setHandle(e.target.value)}
                 />
               </Field>
-              <Field label="Password (12 characters or more)">
+              <div className="field">
+                <label htmlFor="account-password">Password (12 characters or more)</label>
                 <div className="br-password">
                   <input
                     required
+                    id="account-password"
+                    aria-describedby={error ? "account-form-error" : undefined}
                     name="password"
                     type={visible ? "text" : "password"}
                     minLength={12}
@@ -331,15 +355,15 @@ function AuthPage({
                     {visible ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-              </Field>
-              {error && <p className="br-auth-error" role="alert">{error}</p>}
+              </div>
+              {error && <p id="account-form-error" className="br-auth-error" role="alert">{error}</p>}
               <button className="primary" disabled={busy || !handle.trim() || !password}>
                 {busy ? <Loader2 size={16} className="br-spin" aria-hidden="true" /> : null}
                 {busy ? (register ? "Creating account…" : "Signing in…") : (register ? "Register" : "Sign in")}
                 {!busy && <ArrowRight size={16} aria-hidden="true" />}
               </button>
             </form>
-            <button type="button" className="br-auth-switch access-switch" onClick={switchMode}>
+            <button type="button" className="br-auth-switch access-switch" disabled={busy} onClick={switchMode}>
               {register ? "Use existing account" : "Create account"}
             </button>
             {!register && (
@@ -348,7 +372,10 @@ function AuthPage({
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    const data = Object.fromEntries(new FormData(e.currentTarget));
+                    if (busy) return;
+                    const form = e.currentTarget;
+                    const data = Object.fromEntries(new FormData(form));
+                    setBusy(true);
                     try {
                       await request("/api/v1/account/recovery/reset", "POST", data);
                       setError("");
@@ -357,6 +384,9 @@ function AuthPage({
                       );
                     } catch (err) {
                       setError(String(err));
+                    } finally {
+                      form.reset();
+                      setBusy(false);
                     }
                   }}
                 >
@@ -382,7 +412,7 @@ function AuthPage({
                       autoComplete="new-password"
                     />
                   </Field>
-                  <button className="primary">Reset password</button>
+                  <button className="primary" disabled={busy}>{busy ? "Submitting…" : "Reset password"}</button>
                 </form>
               </details>
             )}
@@ -406,13 +436,48 @@ export function Account({
 }: {
   children: (u: User | null, controls: React.ReactNode) => React.ReactNode;
 }) {
-  const [state, set] = useState<{ mode: string; user: User | null } | null>(null),
+  const [state, set] = useState<Session | null>(null),
     [path, setPath] = useState<Path>(readPath),
     [error, fail] = useState(""),
-    [signOutError, setSignOutError] = useState("");
+    [signOutError, setSignOutError] = useState(""),
+    [expired, setExpired] = useState(false);
+  const check = useRef(false);
+  const checkedUser = state?.user;
+  useEffect(() => {
+    if (!checkedUser) return;
+    let active = true;
+    const revalidate = async () => {
+      if (check.current) return;
+      check.current = true;
+      try {
+        const session = await readSession();
+        if (active && session.user?.id !== checkedUser.id) {
+          setExpired(!session.user);
+          set(session);
+          const current = readPath();
+          if (!session.user && current.view === "workspace") {
+            const next = nextPath(current);
+            location.replace(loginHref(next));
+          }
+        }
+      } catch {
+        // A network failure does not establish that the session ended.
+      } finally {
+        check.current = false;
+      }
+    };
+    window.addEventListener(SESSION_CHECK_EVENT, revalidate);
+    window.addEventListener("focus", revalidate);
+    return () => {
+      active = false;
+      window.removeEventListener(SESSION_CHECK_EVENT, revalidate);
+      window.removeEventListener("focus", revalidate);
+    };
+  }, [checkedUser]);
+
   function load() {
     fail("");
-    return request("/api/v1/account/session")
+    return readSession()
       .then(set)
       .catch((e) => fail(e.message));
   }
@@ -424,16 +489,17 @@ export function Account({
     window.addEventListener("hashchange", fn);
     return () => window.removeEventListener("hashchange", fn);
   }, []);
+  if (!state && path.view === "landing") return <Landing signedIn={false} />;
   if (!state) return <Boot message={error || "Opening workspace…"} retry={error ? load : undefined} />;
   const user = state.user,
     authenticated = Boolean(user) || state.mode === "personal";
-  const signIn = (signedIn: User) => set({ mode: state.mode, user: signedIn });
+  const signIn = (signedIn: User) => { setExpired(false); set({ mode: state.mode, user: signedIn }); };
   if (authenticated) {
     if (path.view === "workspace") {
       const controls = user ? (
         <div className="accountbar">
           <span>{user.handle}</span>
-          <AccountSecurity user={user} />
+          <SecuritySettings user={user} />
           <button
             onClick={async () => {
               try {
@@ -452,7 +518,7 @@ export function Account({
       ) : null;
       return <>{children(user, controls)}</>;
     }
-    if (path.view === "landing" && state.mode === "personal") {
+    if (path.view === "landing") {
       return <Landing signedIn />;
     }
     const target = path.view === "login" || path.view === "register" ? path.next : "";
@@ -465,16 +531,18 @@ export function Account({
         mode={path.view === "register" ? "signup" : "signin"}
         next={path.next}
         demo={path.demo}
+        expired={expired}
+        key={path.view}
         onSignedIn={signIn}
       />
     );
   }
   if (path.view !== "workspace") return <Redirect to="#/library" />;
-  const next = `${path.token ? path.token + "/" : ""}${path.page}`;
+  const next = nextPath(path);
   return (
     <>
       <Redirect to={loginHref(next)} />
-      <AuthPage mode="signin" next={next} demo={false} onSignedIn={signIn} />
+      <AuthPage mode="signin" next={next} demo={false} expired={expired} onSignedIn={signIn} />
     </>
   );
 }
