@@ -17,7 +17,7 @@ Set the JSON webhook URL to `<DELIVERY_ORIGIN>/api/integrations/webhooks/github`
 
 Use a repository administrator who can see the installation. The [user token flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) uses PKCE. The Worker uses the client ID as JWT issuer, RS256, one minute of skew and an eight-minute forward lifetime. [Installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) are narrowed to one repository and Issues write. The [REST version](https://docs.github.com/en/rest/about-the-rest-api/api-versions) is 2026-03-10.
 
-Verify [webhook signatures](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) with a real test delivery. Check GitHub delivery results. GitHub [does not automatically redeliver failures](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks). Use the provider's redelivery UI within its supported window or explicit Sync status. A webhook queues work. No background consumer runs.
+Verify [webhook signatures](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) with a real test delivery. Check GitHub delivery results. GitHub [does not automatically redeliver failures](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks). Use the provider's redelivery UI within its supported window or explicit Sync status. A webhook queues work. The background consumer exists but is off by default: it needs `DELIVERY_AUTOSYNC_ENABLED=1`, an approved Cron Trigger and a per-connection grant. Until all three exist, use Sync status.
 
 ## Jira Cloud
 
@@ -35,7 +35,7 @@ On disconnect the credentials are deleted at once. Remove any remaining remote r
 
 Automatic sync is off by default. To enable it for one connection, open Workbench → Delivery, confirm your password and press Enable auto-sync. The Worker stores a read-only grant from a project Owner who is also an organization Owner or Admin. The grant ends on any role change, member removal, password or recovery reset, archive, connection change or disconnect, and re-enabling needs the same action again.
 
-A deployment needs `DELIVERY_AUTOSYNC_ENABLED=1` and an approved Cron Trigger. The optional five-minute trigger is 288 ticks a day; it is a comment in both Wrangler files and must stay inactive until approval. A tick handles one due read or one expiring Jira registration renewal. The rolling limits are 40 read attempts per project and 400 globally per day, shared with manual reads, and three attempts per job. Renewal uses every twelfth slot.
+A deployment needs `DELIVERY_AUTOSYNC_ENABLED=1` and an approved Cron Trigger. Neither Wrangler file contains a trigger, so it must stay inactive until approval. The optional five-minute trigger is 288 ticks a day. A tick handles one due read or one expiring Jira registration renewal, and a disabled flag or a missing grant makes it idle. To roll back, remove the flag first, then the trigger, then revoke the grant. A cancelled read after a disconnect returns through one explicit Sync status after reconnect; it never recreates the issue. The rolling limits are 40 read attempts per project and 400 globally per day, shared with manual reads, and three attempts per job. Renewal uses every twelfth slot.
 
 Check the Delivery panel for the scheduler state, last verified time, pending or failed read, retry time and the manual Sync status button. Turn the grant off before an incident, or remove the member or connection. To stop all background work, remove the flag. No issue is ever created by the scheduler.
 
@@ -50,4 +50,18 @@ Open the Delivery panel of a restored project. Restored mappings appear with the
 3. Change status externally. For GitHub check the verified receipt and queued state, then Sync status. For Jira use Sync status and record the webhook gate as blocked. Check that wording, approval, estimates and criteria remain unchanged. Reapprove edited wording and verify drift with no second create.
 4. On rate limit, wait for cooldown. On uncertain outcome, use Reconcile and inspect the original operation marker. If results are missing or multiple, stop and investigate manually. Do not delete a remote issue, clear a reservation or repeatedly publish. A 404 can mean access loss. Restore access before reconnecting.
 5. Capture sanitized CPU, memory, D1 reads, writes, storage and subrequests for sign-in, reauthentication, publish, callback, sync and backup. Stop if Free limits are exceeded. No automatic upgrades. Independent human evaluation and owner review remain gates.
-6. Disconnect in BriefReady, revoke Jira authorization and GitHub user access, uninstall the test App and remove disposable secrets according to the approved cleanup plan. Preserve only approved sanitized evidence. For encryption-key rotation, disconnect all affected connections first, let pending authorizations expire, rotate key and key ID together, then explicitly reconnect. Lost keys or interrupted token rotation require fresh authorization. Keep CSRF keys independent.
+6. Remove the Cron Trigger and `DELIVERY_AUTOSYNC_ENABLED`, then delete the test D1 database and any test App. Disconnect in BriefReady, revoke Jira authorization and GitHub user access, uninstall the test App and remove disposable secrets according to the approved cleanup plan. Preserve only approved sanitized evidence. For encryption-key rotation, disconnect all affected connections first, let pending authorizations expire, rotate key and key ID together, then explicitly reconnect. Lost keys or interrupted token rotation require fresh authorization. Keep CSRF keys independent.
+
+## External actions still required
+
+Local work is complete. These steps need separate approval for a named test environment.
+
+1. A disposable HTTPS Worker with its own D1 database, and migrations applied through 0018 there only.
+2. A GitHub App owned by the operator, installed on one disposable private repository, with the callback and webhook URL from this runbook.
+3. A Jira Free site and one project, with a 3LO app and the callback URL. Stay at ten or fewer users.
+4. Worker secrets by name: `BRIEFREADY_CSRF_SECRET`, `DELIVERY_KEY`, `DELIVERY_KEY_ID`, `DELIVERY_ORIGIN`, `GH_CLIENT_ID`, `GH_CLIENT_SECRET`, `GH_WEBHOOK_SECRET`, `GH_PRIVATE_KEY`, `JIRA_CLIENT_ID`, `JIRA_CLIENT_SECRET`. Never send the values.
+5. One synthetic requirement and one approved publication per provider, so real issue creation can be observed once.
+6. A five-minute test Cron Trigger with `DELIVERY_AUTOSYNC_ENABLED=1`, then one grant per connection.
+7. One genuine Jira webhook delivery from an approved site, kept as sanitized evidence, to establish the 3LO claim profile. Until then the receiver stays closed.
+8. Deployed CPU, D1 read, write and storage measurements against the Free limits.
+9. Cleanup: the steps in item 6 of the checklist above, plus evidence retention review.

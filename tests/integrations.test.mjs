@@ -657,6 +657,38 @@ print(json.dumps(out))`,
     );
     assert.equal(await get('PRAGMA foreign_key_check'), null);
   });
+  await t.test('a cancelled read resumes only through one explicit read after reconnect', async () => {
+    await run("DELETE FROM auth_rate_limits WHERE scope_key LIKE 'delivery:%'")
+    const old = await get("SELECT id,version FROM delivery_connections WHERE provider='jira'")
+    const link = await get(
+      "SELECT operation_id,external_key FROM delivery_links WHERE connection_id=? AND state='linked' AND external_id IS NOT NULL",
+      old.id,
+    )
+    await run("UPDATE delivery_connections SET state='active' WHERE id=?", old.id)
+    await run("UPDATE delivery_jobs SET state='queued',due=0 WHERE operation_id=?", link.operation_id)
+    await post('disconnect', { ...jira, connection: old.id, version: old.version, password })
+    assert.equal(
+      (await get('SELECT state FROM delivery_jobs WHERE operation_id=?', link.operation_id)).state,
+      'cancelled',
+    )
+    // The scheduler never revives cancelled work, even when it is due.
+    assert.equal((await tick()).requests, 0)
+    const created = creates
+    await connect('jira')
+    const version = (await get('SELECT version FROM delivery_connections WHERE id=?', old.id)).version
+    const command = { connection: old.id, version, operation: link.operation_id, password }
+    const read = await post('sync', command)
+    assert.equal(read.key, link.external_key)
+    const job = await get('SELECT state,kind FROM delivery_jobs WHERE operation_id=?', link.operation_id)
+    assert.equal(job.state, 'linked')
+    assert.equal(job.kind, 'sync')
+    assert.equal(creates, created)
+    assert.equal(
+      (await get('SELECT count(*) n FROM delivery_links WHERE operation_id=?', link.operation_id)).n,
+      1,
+    )
+    await run("DELETE FROM auth_rate_limits WHERE scope_key LIKE 'delivery:%'")
+  });
   await t.test('export contains historical mappings without runtime secrets', async () => {
     const path = '/api/v1/organizations/' + p.organization_id + '/backups';
     const job = await call(path, { password }, 201);

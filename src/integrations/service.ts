@@ -271,7 +271,9 @@ export async function processJob(
   check(l.due <= now, 'Wait for provider cooldown.', 429);
   const guards = [version(c), service?delegation(c,principal.generation):permission(c.project, principal, create ? 'publish' : sync ? 'sync' : 'review')];
   if(sync){
-   check(l.state==='linked'&&l.kind==='sync'&&l.job!=='cancelled'&&(!service||l.job!=='failed'&&l.attempt<3),'No eligible read.',409)
+   // A disconnect cancels pending work. Reconnect keeps the original link, so one
+   // explicit manual read may resume a cancelled read. Service work never revives it.
+   check(l.state==='linked'&&l.kind==='sync'&&(!service||l.job!=='cancelled'&&l.job!=='failed'&&l.attempt<3),'No eligible read.',409)
    guards.push({sql:"SELECT 1 FROM delivery_links WHERE operation_id=? AND connection_id=? AND project=? AND state='linked' AND external_id=? AND external_key=?",values:[op,c.id,c.project,l.external_id,l.external_key]})
   }
   const task = JSON.parse(l.snapshot) as ApprovedTask;

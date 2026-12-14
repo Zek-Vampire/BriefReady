@@ -1,6 +1,6 @@
 # Phase 8 local progress
 
-Baseline 386b735, schema 17, updated locally to schema 18. The Worker uses atomicMutation with authorizationGuard, auditStatement and the existing project middleware. The browser uses Strict cookies. OAuth requires a same-origin continuation to retain that protection. No live operations authorized.
+Current baseline e63458f, schema 18, 114 routes. Stage history starts at 386b735 (schema 17), updated locally to schema 18. The Worker uses atomicMutation with authorizationGuard, auditStatement and the existing project middleware. The browser uses Strict cookies. OAuth requires a same-origin continuation to retain that protection. No live operations authorized.
 
 ## Local ledger
 
@@ -12,7 +12,8 @@ Baseline 386b735, schema 17, updated locally to schema 18. The Worker uses atomi
 - Stage B added the Jira registration lifecycle on POST `/integrations/hook` and the receiver on POST `/api/integrations/webhooks/jira`. Both fail closed: `jiraProfile()` returns no verifier, so they answer 503 in production. The fixture harness supplies a signed verifier and covers registration, inventory matching, renewal, removal, uncertainty, caps, duplicate deliveries and replay.
 - Stage C added the revocable read-sync grant, the shared claim and read routine and the optional scheduled handler behind `DELIVERY_AUTOSYNC_ENABLED`. A tick handles one due read or one renewal. Manual and automatic reads share the lease and the 40/400 daily limits.
 - Stage D added schema 18 restore intents, the publish block, verified attachment and the Python importer keys. Archives keep the original operation ID and no runtime secret. Schema 16 and 17 archives stay importable.
-- Stage E updated the Delivery panel with auto-sync, Jira webhook state and expiry, restored mappings, pending and failed read states and the manual fallback. Both Wrangler files document the optional five-minute trigger as an inactive comment.
+- Stage E updated the Delivery panel with auto-sync, Jira webhook state and expiry, restored mappings, pending and failed read states and the manual fallback. Neither Wrangler file contains a trigger or a comment; the optional five-minute trigger is documented in [delivery behavior](PHASE_8_INTEGRATIONS.md) only, because the Worker test parses those files as strict JSON.
+- Stage F recorded the Jira 3LO authentication table. Atlassian documents a bearer token signed with the app client secret but not the algorithm, claims or body coverage, so `jiraProfile()` stays `undefined` and the receiver stays 503. It also resumed one explicit read for a cancelled read job after reconnect, and the scheduler still never revives it.
 - The protected SQLite digest before and after was 7e2cb7b7b61d2db9420b3850fc64d764e6ff29b7d8c5f787f34539cb385572b9.
 
 ## Offline evaluation

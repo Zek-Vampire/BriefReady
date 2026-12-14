@@ -40,7 +40,33 @@ GitHub signs raw bytes. The Worker checks size and HMAC before it classifies the
 
 Jira follows the same receipt helper through a separate verifier. The receiver checks the Authorization header length and shape, then verifies a signed bearer through an injected `JiraWebhookVerifier` before it parses the body. It needs one exact routing identifier, one active registration for the exact site, destination and callback, and expiry in the future. It also needs `matchedWebhookIds` equal to that registration and the issue project equal to the stored destination. Valid but irrelevant events are acknowledged. Issue updates and deletes queue one authoritative read. A provider 404 is not proof of deletion.
 
+### Jira webhook authentication: documented contract
+
 The production verifier is closed. `jiraProfile()` returns no verifier, so `/api/integrations/webhooks/jira` returns 503 and the registration route returns 503. Atlassian documents a bearer token signed with the app client secret and recommends a JWT library, but the exact claim profile needs live evidence. No environment value opens this gate. Local tests replace the verifier with a signed fixture. Fixture success does not prove Jira authenticity, and manual sync stays available.
+
+Sources: [webhooks guide](https://developer.atlassian.com/cloud/jira/platform/webhooks/), [webhooks REST API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-webhooks/), [3LO apps](https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/). The table separates what Atlassian states from what this Worker does and what remains unproven.
+
+| Property | Official evidence | Local rule | Status |
+|---|---|---|---|
+| Authentication scheme | "Webhooks for OAuth 2.0 apps are secured by bearer authentication." | One `Authorization: Bearer` header, header cap 8192 bytes | Documented |
+| Signing secret | "The token is present in the `Authorization` header and is signed with the app's client secret." | Verifier receives the token and the raw body only | Documented |
+| Token format | "The use of a library to verify the token is recommended", with a link to jwt.io | Three dot-separated parts required before parse | Documented; JWT shape is inference |
+| Algorithm | Not stated for 3LO deliveries | Fixture uses HS256 and rejects HS384 | UNRESOLVED |
+| Claims `iss`, `aud`, `iat`, `exp`, `qsh`, `sub` | Not stated for 3LO deliveries | Fixture requires site, registration, route, digest and a future `exp` | UNRESOLVED |
+| Body coverage | Not stated | Fixture requires the digest of the exact raw body | UNRESOLVED |
+| Delivery identifier | Not stated | Replay guarded by one receipt per connection and delivery | Local rule only |
+| Tenant binding | Not stated | Site, destination, registration, route and callback must match local rows | Local rule only |
+| `matchedWebhookIds` | Documented root property for REST registrations | Exactly one entry, equal to the stored registration | Documented |
+| Registration call | `POST /rest/api/3/webhook` returns `createdWebhookId` per entry | Enable reads the full inventory and stores only the verified ID | Documented |
+| Expiry | 30 days; `PUT /rest/api/3/webhook` extends it | Renew checks the returned `expirationDate`; the scheduler renews one registration per twelve slots | Documented |
+| Admin HMAC | `X-Hub-Signature` from the webhook `secret` | Not used and not accepted | Separate mechanism |
+| Connect descriptor JWT | `sharedSecret` and descriptor registration | Not used | Separate mechanism |
+
+A production verifier needs the algorithm, claim layout, body coverage and replay identity to be confirmed by a genuine delivery from an approved disposable site. Atlassian does not document them for 3LO apps, so the gate stays closed. The admin HMAC and the Connect JWT are different contracts and never substitute for it.
+
+### Reconnect after disconnect
+
+Disconnect sets the connection to `disconnected`, deletes the credentials, and cancels queued, retryable and in-flight non-read work. Linked issues keep their immutable provider IDs and the original approval hash. A later authorized reconnect keeps the same connection and link. POST `/sync` then performs one explicit read on a cancelled read job and returns it to `linked`; the scheduler never revives cancelled work. No issue is created, so recovery cannot duplicate the original. A cancelled create still needs Reconcile and is never retried automatically.
 
 ## Automatic read-only sync
 
