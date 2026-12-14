@@ -178,10 +178,23 @@ export function Integrations({ p }: { p: Project }) {
       say("Delivery updated.");
     });
   return (
-    <section aria-label="External delivery">
-      <h3>External delivery</h3>
+    <section aria-label="External delivery" className="delivery-panel">
+      <div className="delivery-head">
+        <div>
+          <h3>External delivery</h3>
+          <p>
+            Approved requirements leave the workspace only after a password
+            confirmation. Every external issue keeps a recorded link.
+          </p>
+        </div>
+        {data && (
+          <span className={data.scheduler ? "br-pill br-pill-ok" : "br-pill br-pill-quiet"}>
+            {data.scheduler ? "Read-only sync on" : "Scheduler off"}
+          </span>
+        )}
+      </div>
       {error && <p role="alert">{error}</p>}
-      <p role="status">{busy ? "Working…" : notice}</p>
+      <p role="status" className="delivery-status">{busy ? "Working…" : notice}</p>
       {data && (
         <p>
           {data.scheduler
@@ -190,7 +203,7 @@ export function Integrations({ p }: { p: Project }) {
         </p>
       )}
       {data && (
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy} className="delivery-fieldset">
           {!data.permissions.manage && (
             <p>
               Connecting requires project ownership and an organization Owner or
@@ -198,8 +211,8 @@ export function Integrations({ p }: { p: Project }) {
             </p>
           )}
           {data.permissions.publish ? (
-            <label>
-              Confirm your password for connection changes, publishing or retry
+            <label className="delivery-confirm">
+              <span>Confirm your password for connection changes, publishing or retry</span>
               <input
                 type="password"
                 autoComplete="current-password"
@@ -210,22 +223,32 @@ export function Integrations({ p }: { p: Project }) {
           ) : (
             <p>Only a project Owner can publish or review delivery.</p>
           )}
-          {(["github", "jira"] as const).map((k) => (
-            <div key={k}>
-              <button
-                type="button"
-                disabled={
-                  !password || !data.permissions.manage || !data.providers[k]
-                }
-                onClick={() => start(k)}
-              >
-                Connect {k === "github" ? "GitHub" : "Jira"}
-              </button>{" "}
-              {data.providers[k]
-                ? data.scopes[k]
-                : "Provider configuration required"}
-            </div>
-          ))}
+          <div className="delivery-providers">
+            {(["github", "jira"] as const).map((k) => (
+              <div key={k} className="delivery-provider" data-provider={k}>
+                <div className="delivery-provider-head">
+                  <span className="delivery-provider-name">{k === "github" ? "GitHub" : "Jira"}</span>
+                  <span className={data.providers[k] ? "br-pill br-pill-ok" : "br-pill br-pill-warn"}>
+                    {data.providers[k] ? "Configured" : "Needs setup"}
+                  </span>
+                </div>
+                <p>
+                  {data.providers[k]
+                    ? data.scopes[k]
+                    : "Provider configuration required on this server."}
+                </p>
+                <button
+                  type="button"
+                  disabled={
+                    !password || !data.permissions.manage || !data.providers[k]
+                  }
+                  onClick={() => start(k)}
+                >
+                  Connect {k === "github" ? "GitHub" : "Jira"}
+                </button>
+              </div>
+            ))}
+          </div>
           {selection?.items.map((x) => (
             <button
               key={x.choice}
@@ -259,8 +282,10 @@ export function Integrations({ p }: { p: Project }) {
             </p>
           )}
           {data.connections.map((d) => (
-            <div key={d.id}>
-              <strong>{d.label}</strong> · {d.state} · {d.issue_type}{" "}
+            <div key={d.id} className="delivery-connection">
+              <strong>{d.label}</strong>{" "}
+              <span className={"br-pill " + (d.state === "active" ? "br-pill-ok" : "br-pill-quiet")}>{d.state}</span>{" "}
+              <span className="delivery-issue-type">{d.issue_type}</span>{" "}
               {d.state !== "disconnected" && (
                 <button
                   type="button"
@@ -367,7 +392,7 @@ export function Integrations({ p }: { p: Project }) {
             </div>
           ))}
           {data.restored.length > 0 && (
-            <section>
+            <section className="delivery-restored">
               <h4>Restored mappings</h4>
               <p>
                 Restored history does not authorize publication. Verify the
@@ -509,7 +534,7 @@ export function Integrations({ p }: { p: Project }) {
               </button>
             );
             return (
-              <article key={l.operation_id}>
+              <article key={l.operation_id} className="delivery-link">
                 <h4>
                   {d.label} · {l.requirement_id}
                 </h4>
@@ -571,7 +596,7 @@ export function Integrations({ p }: { p: Project }) {
               More links
             </button>
           )}
-          <details>
+          <details className="delivery-history">
             <summary>Recent delivery history</summary>
             {data.events.map((x, i) => (
               <p key={i}>

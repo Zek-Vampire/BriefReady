@@ -8,13 +8,9 @@ import React, {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity,
   Archive,
   ArrowRight,
   AudioLines,
-  Plus,
-  Menu,
-  BookOpen,
   CheckCheck,
   ChevronRight,
   Files,
@@ -23,10 +19,13 @@ import {
   GitBranch,
   History as HistoryIcon,
   Layers3,
+  Menu,
   MessageSquare,
   NotebookPen,
+  Plus,
   ScanLine,
   ShieldAlert,
+  X,
 } from "lucide-react";
 import {
   api,
@@ -48,8 +47,13 @@ import "./studio.css";
 import "./workspace.css";
 import "./folio.css";
 import "./desk.css";
-import {Wireframe} from "./Wireframe";
 import "./night.css";
+import "./aurora.css";
+import "./aurora-refinement.css";
+import { ProjectLibrary } from "./ProjectLibrary";
+import { Account, User, request } from "./Account";
+import { Motif, ThemeToggle, Wordmark } from "./ui";
+import { readPath, type Page } from "./routes";
 const History = lazy(() =>
   import("./History").then((m) => ({ default: m.History })),
 );
@@ -59,9 +63,10 @@ const Planning = lazy(() =>
 const Draft = lazy(() =>
   import("../Anushree/Draft").then((m) => ({ default: m.Draft })),
 );
-import {ProjectLibrary} from "./ProjectLibrary";
-import {Account,User,request} from "./Account";
-const Workbench=lazy(()=>import("./Workbench").then(m=>({default:m.Workbench})));
+const Workbench = lazy(() =>
+  import("./Workbench").then((m) => ({ default: m.Workbench })),
+);
+
 const destinations = [
   ["library", "Project library", FolderOpen],
   ["new", "New project", NotebookPen],
@@ -75,8 +80,15 @@ const destinations = [
   ["acceptance", "Acceptance", CheckCheck],
   ["brief", "Compiled brief", FileText],
   ["history", "Project history", HistoryIcon],
-  ["workbench","Project workbench",Layers3],
+  ["workbench", "Project workbench", Layers3],
 ] as const;
+const groups: { label: string; keys: Page[] }[] = [
+  { label: "Workspace", keys: ["library", "new"] },
+  { label: "Understand", keys: ["analysis", "sources", "intelligence"] },
+  { label: "Decide", keys: ["assistant", "clarify", "scope"] },
+  { label: "Deliver", keys: ["planning", "acceptance", "brief", "workbench"] },
+  { label: "Review", keys: ["history"] },
+];
 const types = [
   "Detect automatically",
   "Website",
@@ -115,13 +127,12 @@ function recent(): Summary[] {
   }
 }
 function route() {
-  const [token = "", dest = "new"] = location.hash.slice(1).split("/");
-  return {
-    token,
-    page: destinations.some((d) => d[0] === dest) ? dest : "new",
-  };
+  const path = readPath();
+  return path.view === "workspace"
+    ? { token: path.token, page: path.page }
+    : { token: "", page: "library" as Page };
 }
-function go(page: string, token = "") {
+function go(page: Page | string, token = "") {
   location.hash = token + "/" + page;
 }
 class WorkspaceErrorBoundary extends React.Component<
@@ -129,24 +140,50 @@ class WorkspaceErrorBoundary extends React.Component<
   { error: boolean }
 > {
   state = { error: false };
-  static getDerivedStateFromError() { return { error: true }; }
-  componentDidCatch(error: Error) { console.error("BriefReady view failed", error); }
+  static getDerivedStateFromError() {
+    return { error: true };
+  }
+  componentDidCatch(error: Error) {
+    console.error("BriefReady view failed", error);
+  }
   render() {
-    if (this.state.error) return <section role="alert" className="panel"><h2>This view could not load</h2><p>Your project is still saved. Reload this view or return to the project library.</p><button onClick={() => this.setState({ error: false })}>Try again</button><button onClick={() => { this.setState({ error: false }); go("library"); }}>Project library</button></section>;
+    if (this.state.error)
+      return (
+        <section role="alert" className="panel">
+          <h2>This view could not load</h2>
+          <p>Your project is still saved. Reload this view or return to the project library.</p>
+          <div className="choices">
+            <button onClick={() => this.setState({ error: false })}>Try again</button>
+            <button
+              onClick={() => {
+                this.setState({ error: false });
+                go("library");
+              }}
+            >
+              Project library
+            </button>
+          </div>
+        </section>
+      );
     return this.props.children;
   }
 }
-function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
+function App({ user, controls }: { user: User | null; controls: React.ReactNode }) {
   const [path, setPath] = useState(route),
     [p, setProject] = useState<Project | null>(null),
-    [projects, setProjects] = useState<Summary[]>(()=>user?[]:recent());
-  useEffect(()=>{if(user)request("/api/v1/account/projects").then(setProjects).catch(e=>fail(e.message))},[user,path.page]);
+    [projects, setProjects] = useState<Summary[]>(() => (user ? [] : recent()));
+  useEffect(() => {
+    if (user)
+      request("/api/v1/account/projects")
+        .then(setProjects)
+        .catch((e) => fail(e.message));
+  }, [user, path.page]);
   const [showMenu, menu] = useState(false);
   const [source, setSource] = useState(""),
     [name, rename] = useState(""),
     [type, choose] = useState(types[0]),
     [ai, useAI] = useState(true);
-  const [createInOrganization,setCreateInOrganization]=useState("");
+  const [createInOrganization, setCreateInOrganization] = useState("");
   const [id, select] = useState(""),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
@@ -166,7 +203,10 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
       open: project.queue.length,
       organization_id: (project as any).organization_id,
     };
-    if(user){setProjects(old=>[info,...old.filter(x=>x.token!==project.token)]);return}
+    if (user) {
+      setProjects((old) => [info, ...old.filter((x) => x.token !== project.token)]);
+      return;
+    }
     const next = [info, ...recent().filter((x) => x.token !== project.token)];
     localStorage.setItem("br-library", JSON.stringify(next));
     setProjects(next);
@@ -181,6 +221,14 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
     window.addEventListener("hashchange", fn);
     return () => window.removeEventListener("hashchange", fn);
   }, []);
+  useEffect(() => {
+    if (!showMenu) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") menu(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [showMenu]);
   useEffect(() => {
     let live = true;
     if (path.token && path.token !== current.current?.token) {
@@ -230,7 +278,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
         { revision: project.revision, key, value, fields },
       );
       if (action === "restore")
-        localStorage.removeItem("br-draft-" + (user ? user.id+"-" : "") + project.token);
+        localStorage.removeItem("br-draft-" + (user ? user.id + "-" : "") + project.token);
       accept(result);
       if (action !== "draft") notify("Project saved.");
     });
@@ -251,7 +299,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
         project_type: type === types[0] ? "" : type,
         use_groq: ai,
         allow_local_fallback: true,
-        ...(createInOrganization?{organization_id:createInOrganization}:{}),
+        ...(createInOrganization ? { organization_id: createInOrganization } : {}),
       });
       accept(result);
       select("");
@@ -282,7 +330,8 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
     if (
       row &&
       (!row.answer || window.confirm("Replace the previously agreed wording?"))
-    ) void approve(row, rec.proposal, row.owner, "AI suggestion");
+    )
+      void approve(row, rec.proposal, row.owner, "AI suggestion");
   }
   const title = destinations.find((d) => d[0] === page)![1],
     projectView = !["new", "library"].includes(page);
@@ -295,7 +344,7 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
   return (
     <>
       <a
-        className="skip"
+        className="skip br-skip"
         href="#main-content"
         onClick={(e) => {
           e.preventDefault();
@@ -304,290 +353,430 @@ function App({user,controls}:{user:User|null;controls:React.ReactNode}) {
       >
         Skip to content
       </a>
-      <div className="app-shell night-workspace" onPointerMove={e=>{
-        if(e.pointerType !== "mouse" || !(e.target instanceof Element))return;
-        const card=e.target.closest<HTMLElement>(".ledger,.proposal,.record,.libraryrow");
-        if(!card)return;
-        const box=card.getBoundingClientRect();
-        card.style.setProperty("--glow-x",(e.clientX-box.left)+"px");
-        card.style.setProperty("--glow-y",(e.clientY-box.top)+"px");
-      }}>
-        <header className="deskbar">
-          <a className="desk-brand" href="#/library"><span className="desk-mark" aria-hidden="true"><Layers3 size={21}/></span>BriefReady</a>
-          <button className="desk-menu" aria-label="Workspace menu" aria-expanded={showMenu} aria-controls="workspace-links" onClick={()=>menu(!showMenu)}><Menu size={20}/></button>
-          <nav id="workspace-links" className={'desk-links '+(showMenu?'is-open':'')} aria-label="Workspace navigation">
-            {destinations.slice(0,2).map(([key,label,Icon])=><button key={key} aria-current={key===page?'page':undefined} disabled={busy} onClick={()=>{menu(false);go(key)}}><Icon size={16}/>{label}</button>)}
-            {p&&<div className="desk-tools">{destinations.slice(2).map(([key,label,Icon])=><button key={key} aria-current={key===page?'page':undefined} disabled={busy} onClick={()=>{menu(false);go(key,token)}}><Icon size={15}/>{label}</button>)}</div>}
-          </nav>
-          <div className="desk-account">{controls||<span>Personal workspace</span>}</div>
-        </header>
-        <main id="main-content" tabIndex={-1}>
-          {error && (
-            <p className="alert" role="alert">
-              {error}{" "}
-              {page === "new" && ai
-                ? "You can uncheck Groq and analyse locally."
-                : ""}
-            </p>
+      <div className="br-app">
+        <div className="br-shell">
+          {showMenu && (
+            <button
+              className="br-scrim"
+              aria-label="Close navigation"
+              onClick={() => menu(false)}
+            />
           )}
-          <div className="notices" role="status">
-            {busy
-              ? pending !== null
-                ? "Preparing recommendations…"
-                : "Saving or loading project…"
-              : notice}
-          </div>
-          {!projectView ? (
-            <>
-              {page === "library" ? (
-                <ProjectLibrary projects={projects} signedIn={!!user} userId={user?.id??null} samples={examples}
-                  open={id=>go("analysis",id)} join={id=>go("workbench",id)}
-                  start={(sample,organization)=>{if(sample)setSource(sample);setCreateInOrganization(organization||"");go("new")}}/>
-              ) : (
-                <div className="intake-desk"><div className="desk-title"><h1>New project</h1><div className="route-art"><Wireframe variant="new"/></div></div><div className="layout">
-                  <section className="panel">
-                    <div className="sectionIcon">
-                      <NotebookPen />
-                    </div>
-                    <h2>Capture the request</h2>
-                    <p className="sub">
-                      Start with the client’s original wording. You’ll review
-                      each decision before it enters scope.
-                    </p>
-                    <div className="fields">
-                      <Field label="Project name (optional)">
-                        <input
-                          maxLength={100}
-                          value={name}
-                          onChange={(e) => rename(e.target.value)}
-                          placeholder="e.g. Studio storefront"
-                        />
-                      </Field>
-                      <Pick
-                        label="Project type"
-                        value={type}
-                        options={types}
-                        onChange={choose}
-                      />
-                    </div>
-                    <Field label="Client request (required)">
-                      <textarea
-                        value={source}
-                        maxLength={8000}
-                        onChange={(e) => setSource(e.target.value)}
-                        placeholder="What would your client like to build?"
-                      />
-                    </Field>
-                    <div className="fieldmeta">
-                      <span>Remove private details before analysis.</span>
-                      <span>{source.length} / 8000</span>
-                    </div>
-                    <div className="examples">
-                      <span>Try a sample</span>
-                      {examples.map(([n, s]) => (
-                        <button key={n} onClick={() => setSource(s)}>
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                    <label className="toggle">
-                      <input
-                        type="checkbox"
-                        checked={ai}
-                        onChange={(e) => useAI(e.target.checked)}
-                      />{" "}
-                      Use Groq for this project
-                    </label>
-                    <p className="risk">
-                      {ai
-                        ? "Groq receives the request, relevant decisions and recent chat. Local analysis is available if Groq cannot respond."
-                        : "Analysis stays on this server. Local rules suggest topics to clarify."}
-                    </p>
-                    <button
-                      className="primary"
-                      disabled={busy || !source.trim()}
-                      onClick={analyse}
-                    >
-                      {ai ? "Start AI conversation" : "Analyse request"}
-                      <ArrowRight size={16} />
-                    </button>
-                  </section>
-                  <aside className="panel guidecard">
-                    <Activity />
-                    <h2>From request to brief</h2>
-                    {[
-                      "Capture the client’s words",
-                      "Inspect the evidence",
-                      "Resolve scope decisions",
-                      "Compile the handoff",
-                    ].map((s, i) => (
-                      <div className="stage" key={s}>
-                        <span>0{i + 1}</span>
-                        {s}
-                      </div>
-                    ))}
-                  </aside>
-                </div></div>
-              )}
-            </>
-          ) : p ? (
-            <>
-              <section className="desk-project-title" key={page}>
-                <div>
-                  <span className="kicker">
-                    {p.project_type} /{" "}
-                    {p.use_groq ? "Groq assisted" : "Local analysis"}
-                  </span>
-                  <h1>{title}</h1>
-                  <p>{p.name}</p>
-                </div>
-                <div className="route-art"><Wireframe variant={page}/></div>
-                <div className="score">
-                  <strong>{p.readiness}%</strong>
-                  <small>Decisions approved</small>
-                  <progress value={p.readiness} max={100} />
-                </div>
-              </section>
-              <fieldset
-                disabled={busy && page !== "assistant" && page !== "brief"}
-                className="pagepanel"
-                key={p.token + page}
+          <aside
+            id="br-rail"
+            className={"br-rail" + (showMenu ? " is-open" : "")}
+            aria-label="Workspace navigation"
+          >
+            <div className="br-rail-head">
+              <a href="#/library" aria-label="BriefReady project library">
+                <Wordmark />
+              </a>
+              <button
+                className="br-rail-close"
+                aria-label="Close navigation"
+                onClick={() => menu(false)}
               >
-                <WorkspaceErrorBoundary key={p.token + page}>
-                <Suspense fallback={<p role="status">Loading workspace…</p>}>
-                  {page === "analysis" && (
-                    <>
-                      {p.warning && (
-                        <p role="status" className="empty">
-                          {p.warning}
-                        </p>
-                      )}
-                      {p.records.some(
-                        (e) => e.kind === "Conflict" && e.state === "Proposed",
-                      ) && (
-                        <button
-                          className="conflict-link"
-                          onClick={() => go("scope", token)}
-                        >
-                          Review potential contradictions in scope decisions
-                        </button>
-                      )}
-                      <Evidence p={p} act={act} onReview={review} />
+                <X size={16} />
+              </button>
+            </div>
+            <div className="br-context">
+              <span>{p ? "Open project" : "Workspace"}</span>
+              <strong>{p?.name || "Project library"}</strong>
+              <small>
+                {p
+                  ? p.use_groq
+                    ? "AI-assisted analysis"
+                    : "Local analysis"
+                  : "Requests, decisions and handoffs"}
+              </small>
+            </div>
+            <nav className="br-rail-nav">
+              {groups.map((group) => (
+                <div className="br-rail-group" key={group.label}>
+                  <span>{group.label}</span>
+                  {group.keys.map((key) => {
+                    const item = destinations.find((d) => d[0] === key)!;
+                    const Icon = item[2];
+                    return (
                       <button
-                        className="primary"
-                        onClick={() => review(p.queue[0])}
+                        key={key}
+                        aria-current={key === page ? "page" : undefined}
+                        disabled={busy || (projectView && !p)}
+                        onClick={() => {
+                          menu(false);
+                          go(key, key === "library" || key === "new" ? "" : token);
+                        }}
                       >
-                        Review decisions
+                        <Icon size={15} />
+                        {item[1]}
                       </button>
-                    </>
-                  )}
-                  {page==="workbench"&&(
-                    <Workbench
-                      p={p}
-                      onChanged={() => {
-                        void api("/" + token).then(accept);
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+            <div className="br-rail-foot">
+              <ThemeToggle />
+              {controls || <span className="br-personal">Personal workspace</span>}
+            </div>
+          </aside>
+          <div className="br-workspace">
+            <header className="br-topbar">
+              <button
+                className="br-menu"
+                aria-label="Open navigation"
+                aria-expanded={showMenu}
+                aria-controls="br-rail"
+                onClick={() => menu(true)}
+              >
+                <Menu size={18} />
+              </button>
+              <div className="br-crumbs">
+                <span>BriefReady</span>
+                <ChevronRight size={13} />
+                <strong>{p?.name || title}</strong>
+                {p && (
+                  <>
+                    <ChevronRight size={13} />
+                    <span>{title}</span>
+                  </>
+                )}
+              </div>
+              <div className="br-top-actions">
+                <span className="br-ai-state">
+                  <i />
+                  {p ? (p.use_groq ? "AI assisted" : "Local analysis") : "Workspace ready"}
+                </span>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => go("new")}
+                >
+                  <Plus size={15} /> <span className="br-new-label">New project</span>
+                </button>
+              </div>
+            </header>
+            <main id="main-content" className="br-main" tabIndex={-1}>
+              {error && (
+                <p className="alert" role="alert">
+                  {error}{" "}
+                  {page === "new" && ai
+                    ? "You can uncheck Groq and analyse locally."
+                    : ""}
+                </p>
+              )}
+              <div className="notices" role="status">
+                {busy
+                  ? pending !== null
+                    ? "Preparing recommendations…"
+                    : "Saving or loading project…"
+                  : notice}
+              </div>
+              {!projectView ? (
+                <>
+                  {page === "library" ? (
+                    <ProjectLibrary
+                      projects={projects}
+                      signedIn={!!user}
+                      userId={user?.id ?? null}
+                      samples={examples}
+                      open={(id) => go("analysis", id)}
+                      join={(id) => go("workbench", id)}
+                      start={(sample, organization) => {
+                        if (sample) setSource(sample);
+                        setCreateInOrganization(organization || "");
+                        go("new");
                       }}
                     />
-                  )}
-                  {page === "sources" && <Sources token={token} project={p} />}
-                  {page === "intelligence" && (
-                    <Intelligence
-                      p={p}
-                      openEvidence={() => go("analysis", token)}
-                    />
-                  )}
-                  {page === "assistant" && (
-                    <>
-                      {p.use_groq ? (
-                        <Assistant
-                          project={p}
-                          turns={turns}
-                          pending={pending}
-                          busy={busy}
-                          send={(msg) => run(() => fetchTurn(p, msg))}
-                          approve={proposal}
-                          reject={(rec) =>
-                            void act("entry", "", rec.proposal, {
-                              kind: "AI suggestion",
-                              reason: rec.reason,
-                              state: "Rejected",
-                              related: rec.topic,
-                            })
-                          }
-                        />
-                      ) : (
-                        <Empty>
-                          This project uses local analysis. Review suggested
-                          interpretations in Clarification.
-                        </Empty>
-                      )}
-                      <button onClick={() => review(p.queue[0])}>
-                        Review decisions
-                      </button>
-                    </>
-                  )}
-                  {page === "clarify" && (
-                    <Clarify
-                      p={p}
-                      act={act}
-                      id={id}
-                      select={select}
-                      approve={approve}
-                      finish={() => go("brief", token)}
-                    />
-                  )}
-                  {page === "scope" && (
-                    <>
-                      <details>
-                        <summary>
-                          Decision register · {p.allRows.length}
-                        </summary>
-                        {p.allRows.map((r) => (
-                          <p key={r.id}>
-                            <b>{r.title}</b> · {r.lifecycle} · {r.phase} ·{" "}
-                            {r.owner || "Owner TBC"}
-                            <br />
-                            {r.answer || r.evidence || r.question}
+                  ) : (
+                    <div className="intake-desk">
+                      <div className="desk-title">
+                        <div>
+                          <span className="kicker">New project</span>
+                          <h1>Start with the client’s words</h1>
+                          <p className="sub">
+                            Capture the original request, then review every interpretation
+                            before it enters scope.
                           </p>
-                        ))}
-                      </details>
-                      <Registers
-                        p={p}
-                        act={act}
-                        kinds={[
-                          "Assumption",
-                          "Exclusion",
-                          "Constraint",
-                          "Conflict",
-                          "AI suggestion",
-                        ]}
-                      />
-                    </>
+                        </div>
+                        <Motif />
+                      </div>
+                      <div className="layout">
+                        <section className="panel">
+                          <div className="sectionIcon">
+                            <NotebookPen />
+                          </div>
+                          <h2>Capture the request</h2>
+                          <p className="sub">
+                            Start with the client’s original wording. You’ll review each
+                            decision before it enters scope.
+                          </p>
+                          <div className="fields">
+                            <Field label="Project name (optional)">
+                              <input
+                                maxLength={100}
+                                value={name}
+                                onChange={(e) => rename(e.target.value)}
+                                placeholder="e.g. Studio storefront"
+                              />
+                            </Field>
+                            <Pick
+                              label="Project type"
+                              value={type}
+                              options={types}
+                              onChange={choose}
+                            />
+                          </div>
+                          <Field label="Client request (required)">
+                            <textarea
+                              value={source}
+                              maxLength={8000}
+                              onChange={(e) => setSource(e.target.value)}
+                              placeholder="What would your client like to build?"
+                            />
+                          </Field>
+                          <div className="fieldmeta">
+                            <span>Remove private details before analysis.</span>
+                            <span>{source.length} / 8000</span>
+                          </div>
+                          <div className="examples">
+                            <span>Try a sample</span>
+                            {examples.map(([n, s]) => (
+                              <button key={n} onClick={() => setSource(s)}>
+                                {n}
+                              </button>
+                            ))}
+                          </div>
+                          <label className="toggle">
+                            <input
+                              type="checkbox"
+                              checked={ai}
+                              onChange={(e) => useAI(e.target.checked)}
+                            />{" "}
+                            Use Groq for this project
+                          </label>
+                          <p className="risk">
+                            {ai
+                              ? "Groq receives the request, relevant decisions and recent chat. Local analysis is available if Groq cannot respond."
+                              : "Analysis stays on this server. Local rules suggest topics to clarify."}
+                          </p>
+                          <button
+                            className="primary"
+                            disabled={busy || !source.trim()}
+                            onClick={analyse}
+                          >
+                            {busy
+                              ? "Starting…"
+                              : ai
+                                ? "Start AI conversation"
+                                : "Analyse request"}
+                            <ArrowRight size={16} />
+                          </button>
+                        </section>
+                        <aside className="panel guidecard">
+                          <span className="kicker">The path</span>
+                          <h2>From request to brief</h2>
+                          {[
+                            "Capture the client’s words",
+                            "Inspect the evidence",
+                            "Resolve scope decisions",
+                            "Compile the handoff",
+                          ].map((s, i) => (
+                            <div className="stage" key={s}>
+                              <span>0{i + 1}</span>
+                              {s}
+                            </div>
+                          ))}
+                          <figure className="br-intake-art">
+                            <img
+                              src="/aurora-layers.jpg"
+                              alt=""
+                              loading="lazy"
+                              width="1100"
+                              height="818"
+                            />
+                            <figcaption>
+                              Evidence → decision → delivery. One thread stays visible.
+                            </figcaption>
+                          </figure>
+                        </aside>
+                      </div>
+                    </div>
                   )}
-                  {page === "planning" && (
-                    <Planning p={p} act={act} acceptance={false} />
-                  )}
-                  {page === "acceptance" && (
-                    <Planning p={p} act={act} acceptance />
-                  )}
-                  {page === "brief" && <Draft p={p} act={act} userId={user?.id} />}
-                  {page === "history" && <History p={p} act={act} />}
-                </Suspense>
-                </WorkspaceErrorBoundary>
-              </fieldset>
-            </>
-          ) : (
-            !error && <p role="status">Opening project…</p>
-          )}
-          <footer>
-            <span>
-              <AudioLines size={15} /> BriefReady Studio
-            </span>
-            <span>Team Ghouls</span>
-          </footer>
-        </main>
+                </>
+              ) : p ? (
+                <>
+                  <section className="br-page-head" key={page}>
+                    <div>
+                      <span className="kicker">
+                        {p.project_type || "Project"} /{" "}
+                        {p.use_groq ? "Groq assisted" : "Local analysis"}
+                      </span>
+                      <h1>{title}</h1>
+                      <p>{p.name}</p>
+                    </div>
+                    <Motif />
+                    <div className="br-page-head-side">
+                      <div className="score">
+                        <strong>{p.readiness}%</strong>
+                        <small>Decisions approved</small>
+                        <progress
+                          value={p.readiness}
+                          max={100}
+                          aria-label="Decisions approved"
+                        />
+                      </div>
+                    </div>
+                  </section>
+                  <fieldset
+                    disabled={busy && page !== "assistant" && page !== "brief"}
+                    className="pagepanel"
+                    key={p.token + page}
+                  >
+                    <WorkspaceErrorBoundary key={p.token + page}>
+                      <Suspense fallback={<p role="status">Loading workspace…</p>}>
+                        {page === "analysis" && (
+                          <>
+                            {p.warning && (
+                              <p role="status" className="empty">
+                                {p.warning}
+                              </p>
+                            )}
+                            {p.records.some(
+                              (e) => e.kind === "Conflict" && e.state === "Proposed",
+                            ) && (
+                              <button
+                                className="conflict-link"
+                                onClick={() => go("scope", token)}
+                              >
+                                Review potential contradictions in scope decisions
+                              </button>
+                            )}
+                            <Evidence p={p} act={act} onReview={review} />
+                            <button
+                              className="primary"
+                              style={{ marginTop: 14 }}
+                              onClick={() => review(p.queue[0])}
+                            >
+                              Review decisions
+                            </button>
+                          </>
+                        )}
+                        {page === "workbench" && (
+                          <Workbench
+                            p={p}
+                            onChanged={() => {
+                              void api("/" + token).then(accept);
+                            }}
+                          />
+                        )}
+                        {page === "sources" && <Sources token={token} project={p} />}
+                        {page === "intelligence" && (
+                          <Intelligence
+                            p={p}
+                            openEvidence={() => go("analysis", token)}
+                          />
+                        )}
+                        {page === "assistant" && (
+                          <>
+                            {p.use_groq ? (
+                              <Assistant
+                                project={p}
+                                turns={turns}
+                                pending={pending}
+                                busy={busy}
+                                send={(msg) => run(() => fetchTurn(p, msg))}
+                                approve={proposal}
+                                reject={(rec) =>
+                                  void act("entry", "", rec.proposal, {
+                                    kind: "AI suggestion",
+                                    reason: rec.reason,
+                                    state: "Rejected",
+                                    related: rec.topic,
+                                  })
+                                }
+                              />
+                            ) : (
+                              <Empty>
+                                This project uses local analysis. Review suggested
+                                interpretations in Clarification.
+                              </Empty>
+                            )}
+                            <button onClick={() => review(p.queue[0])}>
+                              Review decisions
+                            </button>
+                          </>
+                        )}
+                        {page === "clarify" && (
+                          <Clarify
+                            p={p}
+                            act={act}
+                            id={id}
+                            select={select}
+                            approve={approve}
+                            finish={() => go("brief", token)}
+                          />
+                        )}
+                        {page === "scope" && (
+                          <>
+                            <details>
+                              <summary>
+                                Decision register · {p.allRows.length}
+                              </summary>
+                              {p.allRows.map((r) => (
+                                <p key={r.id}>
+                                  <b>{r.title}</b> · {r.lifecycle} · {r.phase} ·{" "}
+                                  {r.owner || "Owner TBC"}
+                                  <br />
+                                  {r.answer || r.evidence || r.question}
+                                </p>
+                              ))}
+                            </details>
+                            <Registers
+                              p={p}
+                              act={act}
+                              kinds={[
+                                "Assumption",
+                                "Exclusion",
+                                "Constraint",
+                                "Conflict",
+                                "AI suggestion",
+                              ]}
+                            />
+                          </>
+                        )}
+                        {page === "planning" && (
+                          <Planning p={p} act={act} acceptance={false} />
+                        )}
+                        {page === "acceptance" && (
+                          <Planning p={p} act={act} acceptance />
+                        )}
+                        {page === "brief" && <Draft p={p} act={act} userId={user?.id} />}
+                        {page === "history" && <History p={p} act={act} />}
+                      </Suspense>
+                    </WorkspaceErrorBoundary>
+                  </fieldset>
+                </>
+              ) : (
+                !error && <p role="status">Opening project…</p>
+              )}
+              <footer>
+                <span>
+                  <AudioLines size={14} /> BriefReady Studio
+                </span>
+                <span>Team Ghouls</span>
+              </footer>
+            </main>
+          </div>
+        </div>
       </div>
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<Account>{(user,controls)=><App user={user} controls={controls} key={user?.id||"personal"}/>}</Account>);
+createRoot(document.getElementById("root")!).render(
+  <Account>
+    {(user, controls) => (
+      <App user={user} controls={controls} key={user?.id || "personal"} />
+    )}
+  </Account>,
+);

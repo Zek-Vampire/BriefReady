@@ -36,6 +36,19 @@ function bytes(size: number) {
   return `${(size / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function sourceLimits(limits: any): string {
+  const parts: string[] = [];
+  if (Number.isFinite(limits?.upload_bytes)) parts.push(`${bytes(limits.upload_bytes)} per file`);
+  if (Number.isFinite(limits?.extracted_characters))
+    parts.push(`${Number(limits.extracted_characters).toLocaleString()} extracted characters`);
+  if (Number.isFinite(limits?.pdf_pages)) parts.push(`${Number(limits.pdf_pages)} PDF pages`);
+  if (Number.isFinite(limits?.sheet_rows))
+    parts.push(`${Number(limits.sheet_rows).toLocaleString()} rows per sheet`);
+  if (Number.isFinite(limits?.csv_rows))
+    parts.push(`${Number(limits.csv_rows).toLocaleString()} CSV rows`);
+  return parts.length ? parts.join(", ") : "no additional limits are reported by this server";
+}
+
 function when(iso: string) {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
@@ -515,7 +528,7 @@ export function Sources({ token, project }: { token: string; project: Project })
                       {current?.extraction ? (
                         <>
                           <Badge>{current.extraction.status}</Badge>{" "}
-                          {current.extraction.char_count.toLocaleString()} chars
+                          {Number(current.extraction.char_count ?? 0).toLocaleString()} chars
                         </>
                       ) : current?.error ? (
                         <span className="src-bad">{current.error.code}</span>
@@ -669,7 +682,7 @@ export function Sources({ token, project }: { token: string; project: Project })
                         <td>
                           <Badge>{item.status}</Badge>
                         </td>
-                        <td>{item.char_count.toLocaleString()}</td>
+                        <td>{Number(item.char_count ?? 0).toLocaleString()}</td>
                         <td>
                           {usable ? (
                             <span>
@@ -886,7 +899,7 @@ export function Sources({ token, project }: { token: string; project: Project })
             ) : text ? (
               <>
                 <p className="src-count">
-                  {text.char_count.toLocaleString()} characters · offsets are Unicode code
+                  {Number(text.char_count ?? 0).toLocaleString()} characters · offsets are Unicode code
                   points
                 </p>
                 <pre className="src-text">{text.text}</pre>
@@ -919,10 +932,7 @@ export function Sources({ token, project }: { token: string; project: Project })
             ))}
           </ul>
           <p className="sub">
-            Limits: {bytes(listing.limits.upload_bytes)} per file,{" "}
-            {listing.limits.extracted_characters.toLocaleString()} extracted characters,{" "}
-            {listing.limits.pdf_pages} PDF pages, {listing.limits.sheet_rows.toLocaleString()}{" "}
-            rows per sheet, {listing.limits.csv_rows.toLocaleString()} CSV rows.
+            Limits: {sourceLimits(listing.limits)}.
           </p>
         </details>
       )}

@@ -16,6 +16,8 @@
 *.pfx
 secrets/
 credentials.json
+judge-credentials.local.txt
+*.local.txt
 
 # Node.js dependencies
 node_modules/

@@ -7,7 +7,7 @@ import { useFindingSummary } from "../Godson/useProject";
 export function Draft({ p, act, userId }: { p: Project; act: Mutate; userId?:string }) {
   const findings = useFindingSummary(p.token, p.revision);
   const key = "br-draft-" + (userId ? userId+"-" : "") + p.token,
-    base = p.draft ?? compile(p);
+    base = p.draft?.trim() ? p.draft : compile(p);
   const [text, set] = useState(() => localStorage.getItem(key) ?? base),
     [copied, copy] = useState(false),
     [status, note] = useState("");

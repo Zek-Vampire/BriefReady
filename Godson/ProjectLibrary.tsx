@@ -2,7 +2,7 @@ import React, {useEffect,useRef,useState} from "react";
 import {ArrowRight, ArrowUpRight, FileText, FolderOpen, Layers3, Plus, Search, Workflow} from "lucide-react";
 import {Invitation,OrganizationInvitation,request} from "./Account";
 import "./library.css";
-import {Wireframe} from "./Wireframe";
+
 
 type Entry = {token:string; name:string; updated:string; project_type:string;organization_id?:string};
 type Org = {id:string;name:string;role:"Owner"|"Admin"|"Member"};
@@ -126,7 +126,7 @@ export function ProjectLibrary({projects,signedIn,userId,samples,open,join,start
  const shownAudit=auditFor===activeOrganization?audit:[];
 
  return <section className="atlas">
-   <div className="atlas-heading"><div><h1>Project library</h1><p>Your requests, decisions, and handoffs in one workspace.</p></div><button className="atlas-primary" onClick={()=>start(undefined,activeOrganization||undefined)}><Plus size={16}/>New project</button></div>
+       <div className="atlas-heading"><div><span className="kicker">Workspace</span><h1>Your workspace</h1><p>Requests, decisions and handoffs for {currentOrg?.name||"your projects"}.</p></div><button className="atlas-primary" onClick={()=>start(undefined,activeOrganization||undefined)}><Plus size={16}/>New project</button></div>
    {signedIn&&<section className="organization-panel">
      <div className="org-switch"><label>Organization<select aria-label="Active organization" value={activeOrganization} onChange={event=>{setOrganization(event.target.value);setAuditCursor(null);setAuditHistory([])}}>{visibleOrganizations.map(org=><option key={org.id} value={org.id}>{org.name} · {org.role}</option>)}</select></label>
        <button onClick={async()=>{const name=window.prompt("Organization name");if(!name?.trim())return;try{const org=await request("/api/v1/organizations","POST",{name});await refreshOrganizations(org.id);setOrgError("")}catch(error){setOrgError(String(error))}}}>Create organization</button>
@@ -158,18 +158,21 @@ export function ProjectLibrary({projects,signedIn,userId,samples,open,join,start
        <OrganizationInvitation joined={async organizationId=>{try{await refreshOrganizations(organizationId);setOrgError("")}catch(error){setOrgError(String(error))}}}/>
      </div></details>{orgError&&<p role="alert">{orgError}</p>}
    </section>}
+   <section className="project-index"><div className="index-head"><h2>Your projects <span>{entries.length}</span></h2>{projects.length>0&&<label className="index-search"><Search size={16}/><input aria-label="Find a project" placeholder="Find a project…" value={query} onChange={event=>search(event.target.value)}/></label>}</div>
+     {entries.length?entries.map(project=><button className="index-row" key={project.token} onClick={()=>open(project.token)}><span className="index-icon"><FileText size={20}/></span><strong>{project.name}</strong><span>{project.project_type}</span><time>{new Date(project.updated).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</time><ArrowRight size={17}/></button>):
+       <div className="index-empty"><span className="index-icon"><FolderOpen size={22}/></span><div><strong>{projects.length?"No matching projects":"No projects yet"}</strong><p>{projects.length?"Try another name or project type.":"Start with a client request or try the sample below."}</p></div></div>}
+   </section>
    <section className="demo-surface" aria-label="Interactive project example">
-     <div className="demo-story"><span className="demo-caption"><Workflow size={16}/>Workflow preview</span><h2>Inside a brief.</h2>
+     <div className="demo-story"><span className="demo-caption"><Workflow size={16}/>Workflow preview · illustrative sample</span><h2>Inside a brief.</h2>
        <label className="demo-select">Sample project<select value={sample} onChange={event=>{select(Number(event.target.value));step(0)}}>{samples.map(([name],index)=><option value={index} key={name}>{name}</option>)}</select></label>
        <div className="sequence" aria-label="Preview stage">{stageNames.map((name,index)=><button key={name} onClick={()=>step(index)} aria-pressed={index===stage}>{name}</button>)}</div>
        <p className="sample-copy" key={sample+":"+stage} aria-live="polite">{previews[sample][stage]}</p>
        <button className="sample-start" onClick={()=>start(samples[sample][1],activeOrganization||undefined)}>Use this request <ArrowUpRight size={16}/></button>
      </div>
-     <div className="prism-field"><div className="prism-halo"/><Wireframe stage={stage}/><div className="prism-legend" aria-hidden="true"><span/> {stageNames[stage]} layer</div></div>
-   </section>
-   <section className="project-index"><div className="index-head"><h2>Your projects <span>{entries.length}</span></h2>{entries.length>0&&<label className="index-search"><Search size={16}/><input aria-label="Find a project" placeholder="Find a project…" value={query} onChange={event=>search(event.target.value)}/></label>}</div>
-     {entries.length?entries.map(project=><button className="index-row" key={project.token} onClick={()=>open(project.token)}><span className="index-icon"><FileText size={20}/></span><strong>{project.name}</strong><span>{project.project_type}</span><time>{new Date(project.updated).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</time><ArrowRight size={17}/></button>):
-       <div className="index-empty"><span className="index-icon"><FolderOpen size={22}/></span><div><strong>{projects.length?"No matching projects":"No projects yet"}</strong><p>{projects.length?"Try another name or project type.":"Start with a client request or try the sample above."}</p></div></div>}
+     <figure className="demo-art">
+       <img src="/aurora-layers.jpg" alt="" width="1100" height="818" loading="lazy"/>
+       <figcaption><span>{stageNames[stage]} layer</span> · evidence, decision and delivery stay connected</figcaption>
+     </figure>
    </section>
    {signedIn&&<div className="index-invite"><Layers3 size={16}/><Invitation open={join}/></div>}
  </section>;
