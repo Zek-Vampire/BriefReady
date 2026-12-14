@@ -42,6 +42,9 @@ const Planning = lazy(() =>
 const Draft = lazy(() =>
   import("../Anushree/Draft").then((m) => ({ default: m.Draft })),
 );
+const Integrations = lazy(() =>
+  import("./Integrations").then((m) => ({ default: m.Integrations })),
+);
 const Workbench = lazy(() =>
   import("./Workbench").then((m) => ({ default: m.Workbench })),
 );
@@ -60,12 +63,13 @@ const destinations = [
   ["brief", "Compiled brief", "file"],
   ["history", "Project history", "clock"],
   ["workbench", "Project workbench", "box"],
+  ["integrations", "GitHub & Jira", "link"],
 ] as const;
 const groups: { label: string; keys: Page[] }[] = [
   { label: "Workspace", keys: ["library", "new"] },
   { label: "Understand", keys: ["analysis", "sources", "intelligence"] },
   { label: "Decide", keys: ["assistant", "clarify", "scope"] },
-  { label: "Deliver", keys: ["planning", "acceptance", "brief", "workbench"] },
+  { label: "Deliver", keys: ["planning", "acceptance", "brief", "workbench", "integrations"] },
   { label: "Review", keys: ["history"] },
 ];
 const types = [
@@ -519,7 +523,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                 </span>
                 <button
                   className="btn primary"
-                  disabled={page === "new"}
+                  disabled={page === "new" || user?.id === "briefready-public-demo-v1"}
                   onClick={() => startProject()}
                 >
                   <Plus size={15} /> <span className="br-new-label">New project</span>
@@ -700,6 +704,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                             </button>
                           </>
                         )}
+                        {page === "integrations" && <Integrations key={token} p={p} />}
                         {page === "workbench" && (
                           <Workbench
                             p={p}
@@ -805,12 +810,10 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                 </Empty> : error ? <button onClick={() => { fail(""); retryProject(projectAttempt + 1); }}>Retry opening project</button>
                   : <p role="status">Opening project…</p>
               )}
-              <footer className="workspace-footer">
-                <span>
-                  <AudioLines size={14} /> BriefReady Studio
-                </span>
-              </footer>
             </main>
+            <footer className="workspace-footer">
+              <span><AudioLines size={14} /> BriefReady Studio</span>
+            </footer>
           </div>
         </div>
       </div>

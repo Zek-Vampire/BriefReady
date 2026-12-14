@@ -217,11 +217,6 @@ function workspaceHash(value: string): string {
   return clean.includes("/") ? "#" + clean : "#/" + clean.replace(/^\//, "");
 }
 
-const publicDemo = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env;
-const publicDemoHandle = publicDemo.VITE_PUBLIC_DEMO_HANDLE ?? "";
-const publicDemoPassword = publicDemo.VITE_PUBLIC_DEMO_PASSWORD ?? "";
-const demoConfigured = Boolean(publicDemoHandle && publicDemoPassword);
-
 function AuthPage({
   mode,
   next,
@@ -232,7 +227,7 @@ function AuthPage({
   mode: "signin" | "signup";
   next: string;
   demo: boolean;
-  onSignedIn: (user: User) => void;
+  onSignedIn: (user: User, destination: string) => void;
   expired?: boolean;
 }) {
   const [handle, setHandle] = useState(""),
@@ -264,8 +259,7 @@ function AuthPage({
         { handle: handle.trim(), password },
       );
       setPassword("");
-      onSignedIn(signedIn as User);
-      location.hash = workspaceHash(next || "library");
+      onSignedIn(signedIn as User, workspaceHash(next || "library"));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -282,15 +276,20 @@ function AuthPage({
           <h1>{register ? "Start with clarity." : "Welcome back."}</h1>
           <p>{register ? "Create your BriefReady account." : "Continue from request to decision."}</p>
           {!register && <div className="demo-box">
-            <div><b>{demo ? "Explore the interactive demo" : "Demo access"}</b>
-              <small>{demoConfigured ? "Sign in to the operator-provisioned sample account." : "Open the read-only sample walkthrough."}</small>
-            </div>
-            {demoConfigured ? <button type="button" className="btn secondary" disabled={busy} onClick={() => {
-              setHandle(publicDemoHandle);
-              setPassword(publicDemoPassword);
-              setVisible(false);
+            <div><b>Explore a sample project</b><small>The demo opens a read-only storefront project.</small></div>
+            <button type="button" className="btn secondary" disabled={busy} onClick={async () => {
+              setBusy(true);
               setError("");
-            }}>Fill demo credentials</button> : <a className="btn secondary" href="#sample">Read-only walkthrough</a>}
+              try {
+                const account = await request("/api/v1/account/demo", "POST", {});
+                onSignedIn(account, workspaceHash(account.project + "/analysis"));
+              } catch (error) {
+                setError(error instanceof Error ? error.message : "Unable to open the demo.");
+              } finally {
+                setBusy(false);
+              }
+            }}>Use demo account</button>
+            <a className="demo-walkthrough" href="#sample">Read-only walkthrough</a>
           </div>}
             {expired && <p role="status">Session expired. Sign in again to continue.</p>}
             <form onSubmit={submit}>
@@ -340,9 +339,12 @@ function AuthPage({
                 {!busy && <ArrowRight size={16} aria-hidden="true" />}
               </button>
             </form>
-            <button type="button" className="btn auth-switch access-switch" disabled={busy} onClick={switchMode}>
-              {register ? "Use existing account" : "Create account"}
-            </button>
+            <p className="auth-switch">
+              {register ? "Already have an account?" : "New to BriefReady?"}{" "}
+              <button type="button" className="access-switch" disabled={busy} onClick={switchMode}>
+                {register ? "Sign in" : "Create account"}
+              </button>
+            </p>
             {!register && (
               <details className="account-recovery">
                 <summary>Reset with a recovery code</summary>
@@ -473,19 +475,25 @@ export function Account({
   if (!state) return <Boot message={error || "Opening workspace…"} retry={error ? load : undefined} />;
   const user = state.user,
     authenticated = Boolean(user) || state.mode === "personal";
-  const signIn = (signedIn: User) => { setExpired(false); set({ mode: state.mode, user: signedIn }); };
+  const signIn = (signedIn: User, destination: string) => {
+    location.hash = destination;
+    setPath(readPath());
+    setExpired(false);
+    set({ mode: state.mode, user: signedIn });
+  };
   if (authenticated) {
     if (path.view === "workspace") {
       const controls = user ? (
         <div className="accountbar">
           <span>{user.handle}</span>
-          <SecuritySettings user={user} />
+          {user.id !== "briefready-public-demo-v1" && <SecuritySettings user={user} />}
           <button
             onClick={async () => {
               try {
                 await request("/api/v1/account/signout", "POST", {});
-                set({ mode: state.mode, user: null });
                 location.hash = "#/login";
+                setPath(readPath());
+                set({ mode: state.mode, user: null });
               } catch (e) {
                 setSignOutError(String(e));
               }

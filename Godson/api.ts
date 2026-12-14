@@ -16,6 +16,7 @@ export function invalidateSessionSecurity() {
 const PUBLIC_CREDENTIAL_PATHS = new Set([
   "/api/v1/account/signup",
   "/api/v1/account/signin",
+  "/api/v1/account/demo",
   "/api/v1/account/recovery/reset",
 ]);
 const ROTATES_SESSION_PATHS = new Set([

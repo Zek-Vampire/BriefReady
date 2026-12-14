@@ -1,7 +1,6 @@
 import { confirmAction } from "./questionDialog";
 import { WorkbenchRecord } from "./WorkbenchRecord";
 import { Coverage, Discovery, Impact, Precedence, Readiness, Refine, ScenarioCompare, Traceability } from "./WorkbenchAnalysis";
-import {Integrations} from "./Integrations";
 import React, { useEffect, useState } from "react";
 import { Project } from "../Anushree/compiler";
 import { request } from "./Account";
@@ -140,7 +139,7 @@ export function Workbench({
       <div className="tabs segmented work-tabs">
         {modes.map((t) => (
           <button
-            className={tab === t ? "selected" : undefined}
+            className="workbench-segment"
             aria-pressed={tab === t}
             key={t}
             onClick={() => {
@@ -149,17 +148,20 @@ export function Workbench({
               fail("");
             }}
           >
-            {t}{categories[t].length > 0 && <small> {board.items.filter((item) => categories[t].includes(item.kind)).length}</small>}
+            <span>{t}</span>
+            {board.items.some((item) => categories[t].includes(item.kind)) && <small>
+              {board.items.filter((item) => categories[t].includes(item.kind)).length}
+            </small>}
           </button>
         ))}
       </div>
       {err && <p role="alert">{err}</p>}
       <p role="status">{busy ? "Saving or analysing…" : msg}</p>
       <fieldset className="bench" disabled={busy}>
-        <h2>{tab}</h2>
+        <h2 className="workbench-title">{tab}</h2>
         {tab === "Delivery" && (
           <>
-            <Integrations key={p.token} p={p} />
+            <section className="panel"><h3>External delivery</h3><p>Connect a provider and send approved requirements to your issue tracker.</p><a className="btn secondary" href={`#${p.token}/integrations`}>Open GitHub &amp; Jira</a></section>
             <Impact p={p} base={base} run={run} />
             <ScenarioCompare base={base} board={board} run={run} />
           </>
@@ -202,6 +204,7 @@ export function Workbench({
         )}
         {tab === "Collaboration" && (
           <>
+            <section className="panel workbench-members">
             <h3>Project members</h3>
             {board.members.map((m) => (
               <div className="line" key={m.id}>
@@ -276,6 +279,7 @@ export function Workbench({
                 <input readOnly value={code} />
               </Field>
             )}
+            </section>
           </>
         )}
         {tab !== "Activity" && (
@@ -386,7 +390,7 @@ function Composer({
   const [kind, set] = useState(options[0] || "");
   if (!kind) return null;
   return (
-    <details open>
+    <details className="panel workbench-composer">
       <summary>Create a project record</summary>
       <Pick label="Record type" options={options} value={kind} onChange={set} />
       <form

@@ -44,9 +44,9 @@ function jsonError(status: number, message: string, code?: string, field?: strin
   return Response.json(body, { status });
 }
 
-function cookieHeaderValue(raw: string, requestUrl: string): string {
+function cookieHeaderValue(raw: string, requestUrl: string, maxAge = SESSION_TTL_SECONDS): string {
   const secure = new URL(requestUrl).protocol === 'https:';
-  return `${COOKIE}=${raw}; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; SameSite=Strict; Path=/${secure ? '; Secure' : ''}`;
+  return `${COOKIE}=${raw}; Max-Age=${maxAge}; HttpOnly; SameSite=Strict; Path=/${secure ? '; Secure' : ''}`;
 }
 
 function parseCookie(cookieHeader: string | null, name: string): string | undefined {
@@ -258,6 +258,12 @@ function matchDecisionTopic(value: string, rows: Row[]): Row[] {
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
+const DEMO_ID = 'briefready-public-demo-v1';
+const DEMO_HANDLE = 'briefready-public-demo';
+const DEMO_COOKIE_PREFIX = 'demo_';
+const DEMO_PROJECT = 'briefready-storefront-sample';
+const DEMO_ORGANIZATION = 'personal:' + DEMO_ID;
+
 // Security headers + API cache-control
 app.use('*', secureHeaders({
   xContentTypeOptions: 'nosniff',
@@ -297,6 +303,7 @@ app.use('/api/*', async (c, next) => {
     const publicCredential = new Set([
       '/api/v1/account/signup',
       '/api/v1/account/signin',
+      '/api/v1/account/demo',
       '/api/v1/account/recovery/reset',
     ]).has(new URL(c.req.url).pathname);
     const sessionCookie = parseCookie(c.req.header('Cookie') || '', COOKIE);
@@ -309,6 +316,18 @@ app.use('/api/*', async (c, next) => {
       const key = await crypto.subtle.importKey('raw',Uint8Array.from(secret.match(/../g)!, (pair) => Number.parseInt(pair,16)),{name:'HMAC',hash:'SHA-256'},false,['verify']);
       const valid = await crypto.subtle.verify('HMAC',key,suppliedBytes,new TextEncoder().encode('briefready:csrf:v1:'+await sha256Hex(sessionCookie)));
       if (!valid) return jsonError(403,'This action needs a valid session security token.','csrf_invalid');
+    }
+  }
+
+  const pathname = new URL(c.req.url).pathname;
+  const readOnly = ['GET','HEAD','OPTIONS'].includes(method);
+  const guarded = pathname.startsWith('/api/v1/account/sessions') || (!readOnly &&
+    !['/api/v1/account/signout','/api/v1/account/signin','/api/v1/account/signup','/api/v1/account/demo','/api/v1/account/recovery/reset'].includes(pathname));
+  if (guarded) {
+    const cookie = parseCookie(c.req.header('Cookie') || '', COOKIE);
+    if (cookie?.startsWith(DEMO_COOKIE_PREFIX) && await c.env.DB.prepare('SELECT 1 FROM sessions WHERE digest=? AND user_id=? AND expires>?')
+      .bind(await sha256Hex(cookie),DEMO_ID,now).first()) {
+      return jsonError(403,'The demo workspace is read-only. Sign in with your own account to make changes.','demo_read_only');
     }
   }
 
@@ -339,13 +358,14 @@ const projectGuard = async (c: Context<{ Bindings: Env; Variables: AppVariables 
 
   if (isProtected) {
     user = await requireAuth(c.env.DB, cookie ?? '');
+    if (user.id === DEMO_ID && (token !== DEMO_PROJECT || projectOrg.organization_id !== DEMO_ORGANIZATION)) return jsonError(404, 'Project unavailable.');
     const organizationMember = await c.env.DB.prepare(`SELECT 1 FROM organization_members om JOIN organizations o ON o.id=om.organization_id
       WHERE om.organization_id=? AND om.user_id=? AND o.archived_at IS NULL AND o.kind<>'quarantine'`)
       .bind(projectOrg.organization_id, user.id).first();
     if (!organizationMember) return jsonError(404, 'Project unavailable.');
     const foundRole = await roleOf(c.env.DB, token, user.id);
     if (!foundRole) return jsonError(404, 'Project unavailable.');
-    role = foundRole;
+    role = user.id === DEMO_ID ? 'Viewer' : foundRole;
   } else {
     if (projectOrg.kind !== 'personal' || projectOrg.organization_id !== `local:${token}`) return jsonError(404,'Project unavailable.');
     user = await getIdentity(c.env.DB, cookie ?? '');
@@ -408,6 +428,7 @@ app.post('/api/v1/account/signup', async (c) => {
   const signupScope = 'signup-ip:'+await sha256Hex(signupIp);
   if (!(await consumeAuthRateLimit(env.DB,signupScope,10,900))) return jsonError(429, 'Too many account creation attempts. Try again later.');
   const handle = body.handle.toLowerCase();
+  if (handle === DEMO_HANDLE) return jsonError(409, 'Choose a different handle.');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const encoded = await hashPassword(body.password, salt);
   const userId = uid();
@@ -433,6 +454,71 @@ app.post('/api/v1/account/signup', async (c) => {
   return c.json({ id: userId, handle }, 201);
 });
 
+app.post('/api/v1/account/demo', async (c) => {
+  const { DB: db, BRIEFREADY_MODE: mode, BRIEFREADY_CSRF_SECRET: csrf } = c.env;
+  if (!isShared(mode) || !/^[a-f0-9]{64}$/i.test(csrf || '')) {
+    return jsonError(503, 'The demo account is unavailable on this installation.');
+  }
+  const ip = (c.req.header('cf-connecting-ip') || 'local').slice(0,80);
+  if (!await consumeAuthRateLimit(db,'demo-ip:'+await sha256Hex(ip),12,3600) ||
+      !await consumeAuthRateLimit(db,'demo-global',250,3600)) {
+    return jsonError(429, 'Too many demo sign-ins. Try again later.');
+  }
+  const demoAccount = () => db.prepare(`SELECT u.security_version FROM users u
+    JOIN members m ON m.user_id=u.id AND m.role='Viewer'
+    JOIN projects p ON p.token=m.project AND p.organization_id=?
+    JOIN organizations o ON o.id=p.organization_id AND o.archived_at IS NULL AND o.kind='personal'
+    JOIN organization_members om ON om.organization_id=o.id AND om.user_id=u.id AND om.role='Member'
+    WHERE u.id=? AND u.handle=? AND p.token=?
+      AND (SELECT count(*) FROM members WHERE user_id=u.id)=1
+      AND (SELECT count(*) FROM organization_members WHERE user_id=u.id)=1`)
+    .bind(DEMO_ORGANIZATION,DEMO_ID,DEMO_HANDLE,DEMO_PROJECT).first<{security_version:number}>();
+  let account = await demoAccount();
+  if (!account) {
+    const source = 'Build a storefront for a ceramics studio. Guests can check out without an account. Send customers a receipt by email. Publish delivery and return policies before launch.';
+    const rows: Row[] = [];
+    extract(source,rows,'E-commerce');
+    const stamp = nowIso();
+    // The shared demo never exposes a usable password. Each visitor receives a
+    // separate short-lived session scoped to the same read-only sample.
+    const credential = await sha256Hex(randomToken());
+    try {
+      await saveProject(db,{
+        token:DEMO_PROJECT,organization_id:DEMO_ORGANIZATION,name:'Ceramics storefront demo',
+        project_type:'E-commerce',source,use_groq:false,draft:'',revision:0,
+        rows,records:analyse(source,rows,'E-commerce'),transcript:[],
+      },'Demo project created','','',undefined,{
+        preStatements:[
+          db.prepare('INSERT INTO users(id,handle,password_hash,created) VALUES(?,?,?,?)').bind(DEMO_ID,DEMO_HANDLE,credential,stamp),
+          db.prepare("INSERT INTO organizations(id,name,kind,created) VALUES(?,?,'personal',?)").bind(DEMO_ORGANIZATION,'BriefReady demo',stamp),
+          db.prepare("INSERT INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,'Member',?)").bind(DEMO_ORGANIZATION,DEMO_ID,stamp),
+        ],
+        statements:[db.prepare("INSERT INTO members(project,user_id,role) VALUES(?,?,'Viewer')").bind(DEMO_PROJECT,DEMO_ID)],
+        preconditions:[
+          { sql:'SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM users WHERE id=? OR handle=?)',values:[DEMO_ID,DEMO_HANDLE] },
+          { sql:'SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM organizations WHERE id=?)',values:[DEMO_ORGANIZATION] },
+        ],
+      });
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 409)) throw error;
+    }
+    account = await demoAccount();
+  }
+  if (!account) return jsonError(503, 'The demo workspace is unavailable.');
+  const raw = DEMO_COOKIE_PREFIX + randomToken();
+  const digest = await sha256Hex(raw);
+  const now = nowUnix();
+  const stamp = nowIso();
+  const demoSessionTtl = 30 * 60;
+  await db.batch([
+    db.prepare('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE user_id=? AND expires<=? LIMIT 100)').bind(DEMO_ID,now),
+    db.prepare('INSERT INTO sessions(digest,user_id,expires,id,created,last_seen,security_version) VALUES(?,?,?,?,?,?,?)')
+      .bind(digest,DEMO_ID,now+demoSessionTtl,uid(),stamp,stamp,account.security_version),
+  ]);
+  c.header('Set-Cookie',cookieHeaderValue(raw,c.req.url));
+  return c.json({id:DEMO_ID,handle:DEMO_HANDLE,project:DEMO_PROJECT});
+});
+
 app.post('/api/v1/account/signin', async (c) => {
   const env = c.env;
   const body = await jsonObject<{ handle: string; password: string }>(c.req);
@@ -447,6 +533,7 @@ app.post('/api/v1/account/signin', async (c) => {
   if(!ipAllowed||!accountAllowed)return jsonError(429,'Too many sign-in attempts. Try again later.');
   const row = await env.DB.prepare('SELECT id, handle, password_hash,security_version FROM users WHERE handle = ?')
     .bind(body.handle.toLowerCase()).first<{ id: string; handle: string; password_hash: string; security_version:number }>();
+  if (row?.id === DEMO_ID) return jsonError(401, 'Use the demo account button to open the sample.');
   let verification: { valid: boolean; needsRehash: boolean } = { valid: false, needsRehash: false };
   if (row) {
     verification = await verifyPassword(body.password, row.password_hash);

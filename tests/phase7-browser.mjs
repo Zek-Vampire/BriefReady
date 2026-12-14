@@ -75,6 +75,19 @@ await step('0',"!!document.querySelector('.access-switch')");
 await run(setup);
 await step("el('.demo-box a').click()", "location.hash==='#sample' && document.activeElement.id==='sample'");
 await step("location.hash='#/library'", "!!el('.access-switch')");
+await step("press('Use demo account')", "document.body.innerText.includes('Ceramics storefront demo') && location.hash.endsWith('/analysis')");
+const demoChecks = await run(`(async()=>{
+  const projects=await (await fetch('/api/v1/account/projects')).json();
+  const csrf=(await (await fetch('/api/v1/account/csrf')).json()).token;
+  const write=await fetch('/api/projects',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({source:'Do not create this project.'})});
+  const sessions=await fetch('/api/v1/account/sessions');
+  return [projects.length,projects[0]?.name,write.status,(await write.json()).code,sessions.status]
+})()`);
+assert.deepEqual(demoChecks,[1,'Ceramics storefront demo',403,'demo_read_only',403]);
+await step("press('GitHub & Jira')", "!!el('[data-provider=github]') && !!el('[data-provider=jira]')");
+assert.equal(await run("[...document.querySelectorAll('.delivery-provider button')].every(button=>button.disabled)"),true);
+await step("press('Sign out')", "!!el('.access-switch')");
+console.log('Seeded demo project and read-only account restrictions passed');
 await step("press('Create account')","document.body.innerText.includes('Register')");
 await step(`fill('[name=handle]','${user}');fill('[name=password]','${pw}');press('Register')`,"!!el('.account-security')");
 await call('Emulation.setDeviceMetricsOverride',{width:1920,height:900,deviceScaleFactor:1,mobile:false});

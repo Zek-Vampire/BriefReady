@@ -223,7 +223,7 @@ export function Integrations({ p }: { p: Project }) {
   const secureRun = (label: string, step: string, connection: Connection, extra: object = {}) =>
     reauthenticate(label, `Destination: ${connection.label}`, (password) => run(step, connection, { ...extra, password }));
   return (
-    <section aria-label="External delivery" className="delivery-panel">
+    <section aria-label="External delivery" className="delivery-panel panel">
       <div className="delivery-head">
         <div>
           <h3>External delivery</h3>
@@ -245,7 +245,7 @@ export function Integrations({ p }: { p: Project }) {
         setAuthorization(null);
         say("Authorization cancelled. Connect again to retry.");
       }}>Cancel authorization</button>}
-      {!data && !error && <p role="status">Loading delivery settings…</p>}
+      {!data && !error && <p role="status">Checking GitHub and Jira availability…</p>}
       {!data && error && <button onClick={() => void act(() => reload())}>Retry delivery settings</button>}
       {data && (
         <p>
@@ -268,7 +268,7 @@ export function Integrations({ p }: { p: Project }) {
             <li>Preview an issue from an approved requirement.</li>
             <li>Confirm publication and follow updates in linked issues.</li>
           </ol>
-          <div className="delivery-providers">
+          <div className="delivery-providers integration-grid">
             {(["github", "jira"] as const).map((k) => {
               const connected = data.connections.some((item) => item.provider === k && item.state === "active");
               return (
@@ -282,10 +282,11 @@ export function Integrations({ p }: { p: Project }) {
                 <p>
                   {data.providers[k]
                     ? (connected ? "Manage connected destinations below." : "Authorize the provider to choose a destination.")
-                    : "Provider configuration required on this server."}
+                    : "An operator must configure this provider before you can connect it."}
                 </p>
                 <button
                   type="button"
+                  className="btn secondary"
                   disabled={
                     !!authorization || !data.permissions.manage || !data.providers[k]
                   }

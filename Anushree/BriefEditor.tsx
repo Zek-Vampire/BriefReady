@@ -14,8 +14,8 @@ export function BriefEditor({draft,copied,onEdit,onCopy}:EditorProps) {
   return <section aria-label="Compiled brief">
     <div className="brief-toolbar">
       <div className="segmented">
-      <button type="button" className={!editing ? "selected" : undefined} aria-pressed={!editing} onClick={() => setEditing(false)}>Preview</button>
-      <button type="button" className={editing ? "selected" : undefined} aria-pressed={editing} onClick={() => setEditing(true)}>Edit brief</button>
+      <button type="button" className="brief-segment" aria-pressed={!editing} onClick={() => setEditing(false)}>Preview</button>
+      <button type="button" className="brief-segment" aria-pressed={editing} onClick={() => setEditing(true)}>Edit brief</button>
       </div>
       <button type="button" className="btn primary" onClick={onCopy}>{copied ? "Copied" : "Copy brief"}</button>
     </div>

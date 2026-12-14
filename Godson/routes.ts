@@ -13,6 +13,7 @@ export const PAGES = [
   "brief",
   "history",
   "workbench",
+  "integrations",
 ] as const;
 export type Page = (typeof PAGES)[number];
 

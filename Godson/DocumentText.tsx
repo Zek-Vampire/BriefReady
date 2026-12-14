@@ -35,7 +35,11 @@ export function DocumentText({ text, brief = false }: { text: string; brief?: bo
       while (index < lines.length && !/^```\s*$/.test(lines[index])) code.push(lines[index++]);
       if (index < lines.length) index++;
       content.push(<pre key={key}><code>{code.join("\n")}</code></pre>);
-    } else if ((brief && (briefHeadings.has(line) || line.startsWith("PROJECT BRIEF — "))) || /^#{1,6}\s/.test(line)) {
+    } else if (brief && line.startsWith("PROJECT BRIEF — ")) {
+      content.push(<h1 key={key}>{inline(line)}</h1>);
+    } else if (brief && briefHeadings.has(line)) {
+      content.push(<h2 key={key}>{inline(line)}</h2>);
+    } else if (/^#{1,6}\s/.test(line)) {
       content.push(<h3 key={key}>{inline(line.replace(/^#{1,6}\s+/, ""))}</h3>);
     } else if (orderedItem.test(line) || unorderedItem.test(line)) {
       const ordered = orderedItem.test(line);

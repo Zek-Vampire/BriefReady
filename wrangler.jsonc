@@ -3,6 +3,13 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
+  "vars": {
+    "DELIVERY_AUTOSYNC_ENABLED": "1",
+    "DELIVERY_KEY_ID": "v1",
+    "DELIVERY_ORIGIN": "https://briefready.siddev.workers.dev",
+    "GH_CLIENT_ID": "Iv23liEtqHUi57BcIBf4",
+    "JIRA_CLIENT_ID": "n0rDS5hbLor33Gs1WcdcmiE4tktzJXw0"
+  },
   "ai": { "binding": "AI" },
   "d1_databases": [
     {

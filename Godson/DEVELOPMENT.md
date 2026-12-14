@@ -186,14 +186,15 @@ Open [the Worker preview](http://127.0.0.1:8787) to check the production assets,
 
 ## Redline demo access
 
-The sign-in page links to the read-only sample walkthrough by default. To enable
-**Fill demo credentials** on a dedicated, isolated demo build, supply both
-`VITE_PUBLIC_DEMO_HANDLE` and `VITE_PUBLIC_DEMO_PASSWORD` to the frontend build.
-These values are included in the public JavaScript. Use them only for an account
-deliberately approved for public sharing, with synthetic data and no access to
-customer projects or provider connections. Leave both variables unset for
-privately distributed editable accounts or ordinary deployments.
+**Use demo account** opens the seeded ceramics storefront in team mode. The
+Worker creates the synthetic project on the first successful request and issues
+a separate 30-minute Viewer session per visitor. Shared credentials are never
+embedded in the frontend. The server blocks project and account changes from
+demo sessions. The existing account CSRF secret is required. A read-only public
+walkthrough also remains available.
 
-The button fills the sign-in fields. Authentication uses the same account endpoint
-as manual sign-in. For a local sample account on a disposable Worker, use the
-existing `scripts/seed-judge.mjs` command.
+The original local seeder is still available for a separate editable sample.
+
+GitHub and Jira settings are available from **Deliver → GitHub & Jira** in an
+open project. Owners can connect configured providers. See
+[the operator runbook](../docs/PHASE_8_OPERATOR_RUNBOOK.md) for provider setup.
