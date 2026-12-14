@@ -8,26 +8,7 @@ import React, {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  Archive,
-  ArrowRight,
-  AudioLines,
-  CheckCheck,
-  ChevronRight,
-  Files,
-  FileText,
-  FolderOpen,
-  GitBranch,
-  History as HistoryIcon,
-  Layers3,
-  Menu,
-  MessageSquare,
-  NotebookPen,
-  Plus,
-  ScanLine,
-  ShieldAlert,
-  X,
-} from "lucide-react";
+import { ArrowRight, AudioLines, Plus, X } from "lucide-react";
 import {
   api,
   Project,
@@ -42,9 +23,12 @@ import { Intelligence } from "./Intelligence";
 import { Clarify } from "./Clarify";
 import { Registers, type RecordDraft } from "./Registers";
 import { Empty, Field, Pick } from "./Controls";
-import "./legacy.css";
-import "./aurora.css";
-import "./aurora-refinement.css";
+import "./redline/style.css";
+import "./redline/motion.css";
+import "./redline/production.css";
+import { Atmosphere, MotionToggle } from "./redline/primitives";
+import { Icon as RedlineIcon } from "./redline/icons";
+import { installMotion } from "./redline/motion.js";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { Account, User, request } from "./Account";
 import { ThemeToggle, Wordmark } from "./ui";
@@ -63,19 +47,19 @@ const Workbench = lazy(() =>
 );
 
 const destinations = [
-  ["library", "Project library", FolderOpen],
-  ["new", "New project", NotebookPen],
-  ["analysis", "Evidence explorer", ScanLine],
-  ["sources", "Source library", Files],
-  ["intelligence", "Intelligence", ShieldAlert],
-  ["assistant", "Project assistant", MessageSquare],
-  ["clarify", "Clarification", GitBranch],
-  ["scope", "Scope decisions", Archive],
-  ["planning", "Deliverables", Layers3],
-  ["acceptance", "Acceptance", CheckCheck],
-  ["brief", "Compiled brief", FileText],
-  ["history", "Project history", HistoryIcon],
-  ["workbench", "Project workbench", Layers3],
+  ["library", "Project library", "grid"],
+  ["new", "New project", "plus"],
+  ["analysis", "Evidence explorer", "scan"],
+  ["sources", "Source library", "folder"],
+  ["intelligence", "Intelligence", "spark"],
+  ["assistant", "Project assistant", "chat"],
+  ["clarify", "Clarification", "branch"],
+  ["scope", "Scope decisions", "checkcircle"],
+  ["planning", "Deliverables", "layers"],
+  ["acceptance", "Acceptance", "shield"],
+  ["brief", "Compiled brief", "file"],
+  ["history", "Project history", "clock"],
+  ["workbench", "Project workbench", "box"],
 ] as const;
 const groups: { label: string; keys: Page[] }[] = [
   { label: "Workspace", keys: ["library", "new"] },
@@ -185,13 +169,13 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
   }, [user, path.page, libraryAttempt]);
   const [showMenu, menu] = useState(false);
   const [projectAttempt, retryProject] = useState(0);
-  const [compact, setCompact] = useState(() => matchMedia("(max-width: 1080px)").matches);
+  const [compact, setCompact] = useState(() => matchMedia("(max-width: 950px)").matches);
   const drawer = compact && showMenu;
   const rail = useRef<HTMLElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const query = matchMedia("(max-width: 1080px)");
+    const query = matchMedia("(max-width: 950px)");
     const resize = () => { setCompact(query.matches); if (!query.matches) menu(false); };
     query.addEventListener("change", resize);
     return () => query.removeEventListener("change", resize);
@@ -424,7 +408,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
   return (
     <>
       <a
-        className="skip br-skip"
+        className="skip-link"
         tabIndex={drawer ? -1 : 0}
         aria-hidden={drawer || undefined}
         href="#main-content"
@@ -436,10 +420,10 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
         Skip to content
       </a>
       <div className="br-app">
-        <div className="br-shell">
+        <div className="app">
           {drawer && (
             <button
-              className="br-scrim"
+              className="scrim"
               aria-hidden="true"
               tabIndex={-1}
               aria-label="Close navigation"
@@ -452,42 +436,38 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
             role={drawer ? "dialog" : undefined}
             aria-modal={drawer || undefined}
             aria-hidden={compact && !drawer || undefined}
-            className={"br-rail" + (drawer ? " is-open" : "")}
+            className={"sidebar" + (drawer ? " open" : "")}
             aria-label="Workspace navigation"
           >
-            <div className="br-rail-head">
+            <div className="sidebar-brand">
               <a href="#/library" aria-label="BriefReady project library">
                 <Wordmark />
               </a>
               <button
-                className="br-rail-close"
+                className="br-rail-close icon-btn"
                 aria-label="Close navigation"
                 onClick={() => menu(false)}
               >
                 <X size={16} />
               </button>
             </div>
-            <div className="br-context">
-              <span>{p ? "Open project" : "Workspace"}</span>
-              <strong>{p?.name || "Project library"}</strong>
-              <small>
-                {p
-                  ? p.use_groq
-                    ? "AI-assisted analysis"
-                    : "Local analysis"
-                  : "Requests, decisions and handoffs"}
-              </small>
+            <div className="workspace-label">
+              <span className="workspace-avatar"><RedlineIcon name={p ? "box" : "grid"} /></span>
+              <div><b>{p?.name || "Project library"}</b>
+                <small>{p ? (p.use_groq ? "AI-assisted analysis" : "Local analysis") : "BriefReady workspace"}</small>
+              </div>
             </div>
-            <nav className="br-rail-nav">
+            <nav className="sidebar-scroll">
               {groups.filter((group) => p || group.label === "Workspace").map((group) => (
-                <div className="br-rail-group" key={group.label}>
+                <div className="nav-group" key={group.label}>
                   <span>{group.label}</span>
                   {group.keys.map((key) => {
                     const item = destinations.find((d) => d[0] === key)!;
-                    const Icon = item[2];
+
                     return (
                       <button
                         key={key}
+                        className={"nav-item" + (key === page ? " active" : "")}
                         aria-current={key === page ? "page" : undefined}
                         onClick={() => {
                           menu(false);
@@ -495,7 +475,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                           else go(key, key === "library" ? "" : token);
                         }}
                       >
-                        <Icon size={15} />
+                        <RedlineIcon name={item[2]} size={15} />
                         {item[1]}
                       </button>
                     );
@@ -503,40 +483,42 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                 </div>
               ))}
             </nav>
-            <div className="br-rail-foot">
-              <ThemeToggle />
+            <div className="sidebar-footer">
+              <MotionToggle />
               {controls || <span className="br-personal">Personal workspace</span>}
             </div>
           </aside>
-          <div className="br-workspace" ref={workspace}>
-            <header className="br-topbar">
+          <div className="app-body" ref={workspace}>
+            <header className="topbar">
               <button
                 ref={menuTrigger}
-                className="br-menu"
+                className="mobile-menu icon-btn"
                 aria-label="Open navigation"
                 aria-expanded={showMenu}
                 aria-controls="br-rail"
                 onClick={() => menu(true)}
               >
-                <Menu size={18} />
+                <RedlineIcon name="menu" />
               </button>
-              <div className="br-crumbs">
+              <div className="breadcrumbs">
                 <span>BriefReady</span>
-                <ChevronRight size={13} />
+                <RedlineIcon name="chevron" size={13} />
                 <strong>{p?.name || title}</strong>
                 {p && (
                   <>
-                    <ChevronRight size={13} />
+                    <RedlineIcon name="chevron" size={13} />
                     <span>{title}</span>
                   </>
                 )}
               </div>
-              <div className="br-top-actions">
+              <div className="top-actions">
+                <MotionToggle />
+                <ThemeToggle />
                 <span className="br-ai-state">
                   {p ? (p.use_groq ? "AI mode" : "Local analysis") : organization.name}
                 </span>
                 <button
-                  className="primary"
+                  className="btn primary"
                   disabled={page === "new"}
                   onClick={() => startProject()}
                 >
@@ -544,7 +526,8 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                 </button>
               </div>
             </header>
-            <main id="main-content" className="br-main" tabIndex={-1}>
+            <main id="main-content" className="workspace-main" data-rl-route={path.token + "/" + page} tabIndex={-1}>
+              <Atmosphere />
               {error && (
                 <p className="alert" role="alert">
                   {error}{" "}
@@ -578,9 +561,10 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                     />
                   ) : (
                     <div className="intake-desk">
-                      <div className="desk-title">
+                      <div className="page-heading">
                         <div>
-                          <h1>New project</h1>
+                          <div className="eyebrow"><i /> WORKSPACE / INTAKE</div>
+                          <h1>What are we building?</h1>
                           <p className="sub">
                             {destination.name ? `Destination: ${destination.name}`
                               : destination.id ? "Destination: the open project’s organization"
@@ -588,10 +572,11 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                           </p>
                         </div>
                       </div>
-                      <div className="br-intake-form">
+                      <div className="split intake-grid">
                         <section className="panel">
                           <Field label="Client request (required)">
                             <textarea
+                              className="intake-text"
                               value={source}
                               maxLength={8000}
                               onChange={(e) => setSource(e.target.value)}
@@ -618,7 +603,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                               onChange={choose}
                             />
                           </div>
-                          <div className="examples">
+                          <div className="suggestions">
                             <span>Try a sample</span>
                             {examples.map(([n, s]) => (
                               <button key={n} onClick={() => setSource(s)}>
@@ -640,7 +625,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                               : "Analysis stays on this server. Local rules suggest topics to clarify."}
                           </p>
                           <button
-                            className="primary"
+                            className="btn primary"
                             disabled={busy || !source.trim()}
                             onClick={analyse}
                           >
@@ -652,15 +637,22 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                             <ArrowRight size={16} />
                           </button>
                         </section>
+                        <aside className="intake-side">
+                          <div className="paper-note">
+                            <span className="mono">FROM REQUEST TO BRIEF</span>
+                            <h2>Start with the client’s words.</h2>
+                            <p>Capture the original request, review the evidence, then approve the decisions that enter scope.</p>
+                          </div>
+                        </aside>
                       </div>
                     </div>
                   )}
                 </>
               ) : p ? (
                 <>
-                  <section className="br-page-head" key={page}>
+                  <section className="page-heading" key={page}>
                     <div>
-                      <span className="kicker">
+                      <span className="eyebrow">
                         {p.project_type || "Project"} /{" "}
                         {p.use_groq ? "Groq assisted" : "Local analysis"}
                       </span>
@@ -668,14 +660,9 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                       <p>{p.name}</p>
                     </div>
                     {(page === "analysis" || page === "clarify") && <div className="br-page-head-side">
-                      <div className="score">
-                        <strong>{p.readiness}%</strong>
-                        <small>Decisions approved</small>
-                        <progress
-                          value={p.readiness}
-                          max={100}
-                          aria-label="Decisions approved"
-                        />
+                      <div className="progress-label"><span>Decisions approved</span><b>{p.readiness}%</b></div>
+                      <div className="meter" role="progressbar" aria-label="Decisions approved" aria-valuenow={p.readiness} aria-valuemin={0} aria-valuemax={100}>
+                        <i style={{ width: p.readiness + "%" }} />
                       </div>
                     </div>}
                   </section>
@@ -705,7 +692,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                             )}
                             <Evidence key={path.requirement} p={p} act={act} onReview={review} initialRequirement={path.requirement} />
                             <button
-                              className="primary"
+                              className="btn primary"
                               style={{ marginTop: 14 }}
                               onClick={() => nextDecision ? review(nextDecision) : go("brief", token)}
                             >
@@ -818,7 +805,7 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
                 </Empty> : error ? <button onClick={() => { fail(""); retryProject(projectAttempt + 1); }}>Retry opening project</button>
                   : <p role="status">Opening project…</p>
               )}
-              <footer>
+              <footer className="workspace-footer">
                 <span>
                   <AudioLines size={14} /> BriefReady Studio
                 </span>
@@ -829,6 +816,10 @@ function App({ user, controls }: { user: User | null; controls: React.ReactNode 
       </div>
     </>
   );
+}
+const stopMotion = installMotion();
+if ((import.meta as ImportMeta & { hot?: { dispose: (callback: () => void) => void } }).hot) {
+  (import.meta as ImportMeta & { hot: { dispose: (callback: () => void) => void } }).hot.dispose(stopMotion);
 }
 createRoot(document.getElementById("root")!).render(
   <Account>

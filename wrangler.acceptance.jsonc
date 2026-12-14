@@ -1,0 +1,32 @@
+{
+  "name": "briefready-acceptance",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "ai": {
+    "binding": "AI"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "briefready-acceptance-db",
+      "database_id": "03a42273-80c5-432d-8aa2-50578438f1d9"
+    }
+  ],
+  "assets": {
+    "directory": "./Godson/dist",
+    "not_found_handling": "single-page-application"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    }
+  },
+  "vars": {
+    "BRIEFREADY_MODE": "team",
+    "BRIEFREADY_HTTPS": "1",
+    "DELIVERY_AUTOSYNC_ENABLED": "0"
+  }
+}

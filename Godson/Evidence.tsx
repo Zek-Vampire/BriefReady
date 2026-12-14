@@ -56,7 +56,9 @@ export function Evidence({
   const missingSelection = initialRequirement && !p.allRows.some((row) => row.id === initialRequirement);
   return (
     <>
-      <div className="fields">
+      <div className={"evidence-grid br-evidence" + (showDetail && r ? " is-detail" : "")}>
+        <div className="recordlist list-panel requirement-list">
+      <div className="filter-area">
         <Field label="Search evidence">
           <input
             type="search"
@@ -83,15 +85,14 @@ export function Evidence({
       </div>
       <p role="status">{rows.length} matching {rows.length === 1 ? "requirement" : "requirements"}</p>
       {missingSelection && <p className="alert">The linked requirement is unavailable. Choose a requirement below.</p>}
-      <div className={"explorer br-evidence" + (showDetail && r ? " is-detail" : "")}>
-        <div className="recordlist">
+
           {rows.map((x, i) => (
             <React.Fragment key={x.id}>
               {sort === "Category" && x.category !== rows[i - 1]?.category && (
                 <h3>{x.category}</h3>
               )}
               <button
-                className={r?.id === x.id ? "chosen" : ""}
+                className={"requirement-row" + (r?.id === x.id ? " selected chosen" : "")}
                 aria-current={r?.id === x.id ? "true" : undefined}
                 onClick={() => {
                   select(x.id);
@@ -100,16 +101,16 @@ export function Evidence({
                   requestAnimationFrame(() => document.getElementById("evidence-heading")?.focus());
                 }}
               >
-                {x.title}
+                <div><b>{x.title}</b>
                 <small>
                   {x.lifecycle} · {x.mergedInto ? "Grouped" : x.status}
-                </small>
+                </small></div>
               </button>
             </React.Fragment>
           ))}
         </div>
         {r ? (
-          <section key={r.id} className="br-evidence-detail">
+          <section key={r.id} className="br-evidence-detail detail-panel" data-rl-detail={r.id}>
             <button className="br-evidence-back" onClick={() => {
               setShowDetail(false);
               requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".recordlist .chosen")?.focus());
@@ -198,7 +199,7 @@ function Highlighted({ token, source, reference: ref }: {
   const start = Math.max(0, ref.start - 140);
   const end = Math.min(text.length, ref.end + 140);
   return <>
-    <blockquote className="source-text">
+    <blockquote className="source-text quote">
       {start > 0 ? "…" : ""}{text.slice(start, ref.start)}
       <mark>{ref.quote}</mark>
       {text.slice(ref.end, end)}{end < text.length ? "…" : ""}
@@ -211,7 +212,7 @@ function Highlighted({ token, source, reference: ref }: {
     </p>}
     {(start > 0 || end < text.length) && <details>
       <summary>Show full source context</summary>
-      <blockquote className="source-text">{text.slice(0, ref.start)}<mark>{ref.quote}</mark>{text.slice(ref.end)}</blockquote>
+      <blockquote className="source-text quote">{text.slice(0, ref.start)}<mark>{ref.quote}</mark>{text.slice(ref.end)}</blockquote>
     </details>}
   </>;
 }

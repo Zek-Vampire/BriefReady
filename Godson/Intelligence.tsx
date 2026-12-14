@@ -188,7 +188,7 @@ export function Intelligence({
 
   return (
     <div className="intel">
-      <section className="panel intel-runbar">
+      <section className="panel intel-runbar insight-banner">
         <div className="intel-headline">
           <ShieldAlert size={20} />
           <div>
@@ -219,7 +219,7 @@ export function Intelligence({
 
         <div className="intel-row">
           <button
-            className="primary"
+            className="btn primary"
             disabled={busy || loading || analysisRunning}
             onClick={() =>
               void runAnalysis(includeAI && aiEnabled ? "semantic" : "deterministic")

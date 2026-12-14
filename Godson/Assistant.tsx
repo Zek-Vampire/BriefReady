@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowUp, MessageSquare } from "lucide-react";
+import { Icon } from "./redline/icons";
 import { DocumentText } from "./DocumentText";
 import { Project } from "../Anushree/compiler";
 
@@ -51,9 +52,11 @@ export function Assistant({
     else setError("The message could not be sent. Your draft is still here.");
   }
   return (
-    <div className="conversation">
+    <div className="assistant-layout">
+    <section className="conversation chat-panel" aria-label="Project assistant">
+      <header><span className="assistant-avatar"><Icon name="chat"/></span><div><b>BriefReady assistant</b><small>{project.name}</small></div></header>
       <div
-        className="chatlog"
+        className="chatlog chat-scroll"
         role="log"
         aria-label="Project conversation"
         ref={log}
@@ -63,19 +66,19 @@ export function Assistant({
           setNearLatest(follow.current);
         }}
       >
-        <div className="bubble client">
+        <div className="bubble client user-message">
           <b>You</b>
           <p>{project.source}</p>
         </div>
         {turns.map((turn, i) => (
           <React.Fragment key={i}>
             {turn.message && (
-              <div className="bubble client">
+              <div className="bubble client user-message">
                 <b>You</b>
                 <p>{turn.message}</p>
               </div>
             )}
-            <div className="bubble advisor">
+            <div className="bubble advisor assistant-message chat-turn">
               <b>
                 <MessageSquare size={15} /> BriefReady assistant
               </b>
@@ -96,7 +99,7 @@ export function Assistant({
                     e.state === "Rejected",
                 );
                 return (
-                  <article className="proposal" key={j}>
+                  <article className="proposal decision-block" key={j}>
                     <small>{row?.title || "Earlier recommendation"}</small>
                     <strong>{rec.proposal}</strong>
                     <p>{rec.reason}</p>
@@ -130,7 +133,7 @@ export function Assistant({
         {pending !== null && (
           <>
             {pending && (
-              <div className="bubble client">
+              <div className="bubble client user-message">
                 <b>You</b>
                 <p>{pending}</p>
               </div>
@@ -145,7 +148,7 @@ export function Assistant({
         </button>
       )}
       {!nearLatest && <button type="button" onClick={scrollLatest}>Jump to latest message</button>}
-      <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <form className="composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label htmlFor="assistant-message">Message BriefReady</label>
         <div className="compose">
           <textarea
@@ -166,7 +169,7 @@ export function Assistant({
             placeholder="Ask for alternatives, explain a constraint, or explore an idea…"
           />
           <button
-            className="primary"
+            className="btn primary"
             disabled={busy || !message.trim()}
             aria-label="Send message"
           >
@@ -176,6 +179,14 @@ export function Assistant({
         <p id="assistant-message-help" className="sub">Enter to send · Shift+Enter for a new line · {message.length} / 1000</p>
         {error && <p role="alert">{error}</p>}
       </form>
+    </section>
+      <aside className="panel">
+        <h2>Project context</h2>
+        <p className="context-name">{project.name}</p>
+        <p className="context-stat">{project.queue.length} decisions awaiting review</p>
+        <p className="context-stat">{project.allRows.length} recorded requirements</p>
+        <a className="btn secondary" href={`#${project.token}/analysis`}>Open evidence <Icon name="arrow"/></a>
+      </aside>
     </div>
   );
 }

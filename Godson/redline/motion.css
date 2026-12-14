@@ -1,0 +1,136 @@
+/* REDLINE / CHOREOGRAPHY — original E03/E04-informed motion system.
+   Layout and domain data stay in the original application. */
+:root{--rl-press:110ms;--rl-hover:180ms;--rl-state:240ms;--rl-panel:320ms;--rl-enter:650ms;--rl-ease:cubic-bezier(.18,.76,.25,1);--rl-glow:rgba(225,45,34,.25);--rl-edge:rgba(210,38,29,.66);--rl-light:rgba(235,53,40,.47);--rl-shadow:rgba(210,38,29,.32)}
+:root[data-theme=dark]{--rl-glow:rgba(255,61,48,.30);--rl-edge:rgba(255,105,89,.86);--rl-light:rgba(255,54,43,.62);--rl-shadow:rgba(255,64,49,.4)}
+/* The original entrance animations competed with the WAAPI choreography. */
+.hero-copy,.hero-art,.auth-center{animation:none}
+.workspace-main{position:relative;isolation:isolate}
+/* Moving light is a separate paint layer, never the text or hit area. */
+.rl-atmosphere{position:absolute;inset:0;overflow:hidden;z-index:-1;pointer-events:none;contain:paint;isolation:isolate}
+.rl-atmosphere i{display:block;position:absolute;pointer-events:none}
+.rl-light{width:85%;height:94%;border-radius:50%;background:radial-gradient(ellipse at center,var(--rl-light) 0,rgba(225,40,29,.18) 34%,transparent 70%);will-change:transform;transform:translate3d(0,0,0)}
+.rl-light-a{left:-34%;top:-35%;opacity:.88}
+.rl-light-b{right:-34%;bottom:-45%;opacity:.66;background:radial-gradient(ellipse at center,rgba(255,104,71,.44),var(--rl-glow) 36%,transparent 70%)}
+.rl-grid-light{inset:-36px;background-image:linear-gradient(90deg,var(--rl-edge) 1px,transparent 1px),linear-gradient(0deg,var(--rl-edge) 1px,transparent 1px);background-size:36px 36px;opacity:.12;mask-image:radial-gradient(ellipse at 70% 30%,#000 3%,transparent 66%)}
+.rl-paper{height:min(720px,100%);bottom:auto;opacity:.48}.rl-paper .rl-grid-light{opacity:.08}.rl-paper .rl-light{height:76%;width:68%}
+[data-theme=dark] .rl-paper{opacity:.68}.rl-auth{--rl-light:rgba(255,52,40,.8);--rl-glow:rgba(255,92,66,.33)}.rl-red{--rl-light:rgba(255,208,160,.5);--rl-glow:rgba(255,213,174,.18);--rl-edge:#ffdec0}.rl-red .rl-light-b{background:radial-gradient(ellipse,rgba(255,190,125,.5),transparent 70%)}
+@keyframes rl-light-a{0%,100%{transform:translate3d(-4%,-2%,0) scale(.94)}50%{transform:translate3d(78%,48%,0) scale(1.12)}}
+@keyframes rl-light-b{0%,100%{transform:translate3d(2%,7%,0) scale(1)}50%{transform:translate3d(-76%,-40%,0) scale(1.18)}}
+@keyframes rl-grid-flow{to{transform:translate3d(36px,36px,0)}}
+html[data-motion=on] .rl-light-a{animation:rl-light-a 7s ease-in-out infinite}
+html[data-motion=on] .rl-light-b{animation:rl-light-b 10s ease-in-out infinite}
+html[data-motion=on] .rl-grid-light{animation:rl-grid-flow 3s linear infinite}
+html[data-motion=on] :is(.hero-art,.auth-art,.workspace-hero,.final-cta,.workspace-main):not(.rl-visible) .rl-atmosphere i{animation-play-state:paused}
+html[data-motion=on] .hero-art.rl-visible .ring-one{animation:rl-orbit 10s ease-in-out infinite alternate}
+@keyframes rl-orbit{from{transform:translate3d(-9px,0,0) scale(.97)}to{transform:translate3d(24px,22px,0) scale(1.10)}}
+/* Glow cards: a local pointer light and animated perimeter. Border stays within its box. */
+@property --rl-angle{syntax:'<angle>';inherits:false;initial-value:0deg}
+:is(.project-card,.feature,.metric,.record-card,.demo-box,.upload-zone,.decision-block,.trail,.panel,.list-panel,.detail-panel,.chat-panel,.integration-grid>article){position:relative;isolation:isolate;transition:border-color 180ms,box-shadow 220ms,background-color 180ms}
+:is(.project-card,.feature,.metric,.record-card,.demo-box,.upload-zone,.decision-block,.trail,.panel,.list-panel,.detail-panel,.chat-panel,.integration-grid>article)::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:0;background:radial-gradient(ellipse 320px 260px at var(--rl-x,65%) var(--rl-y,25%),var(--rl-glow),transparent 100%);transition:opacity 240ms}
+:is(.project-card,.feature,.metric,.record-card,.demo-box,.upload-zone,.decision-block,.trail,.panel,.list-panel,.detail-panel,.chat-panel,.integration-grid>article)::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:2px;pointer-events:none;z-index:2;opacity:0;background:conic-gradient(from var(--rl-angle),transparent 0 28%,var(--rl-edge) 38%,#ff8b73 47%,var(--accent) 53%,transparent 66% 100%);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;transition:opacity 240ms}
+html[data-motion=on] :is(.project-card,.feature,.metric,.record-card,.demo-box,.upload-zone,.decision-block,.trail,.panel,.list-panel,.detail-panel,.chat-panel,.integration-grid>article):is(.rl-lit,:focus-within)::after{opacity:1}
+html[data-motion=on] :is(.project-card,.feature,.metric,.record-card,.demo-box,.upload-zone,.decision-block,.trail,.panel,.list-panel,.detail-panel,.chat-panel,.integration-grid>article):is(.rl-lit,:focus-within)::before{opacity:1;animation:rl-border 2.6s linear infinite}
+html[data-motion=on] :is(.project-card,.feature,.metric,.record-card,.demo-box,.upload-zone,.decision-block,.trail,.panel,.list-panel,.detail-panel,.chat-panel,.integration-grid>article).rl-lit{border-color:var(--rl-edge);box-shadow:0 0 0 1px var(--rl-edge),0 0 24px -3px var(--rl-shadow),0 16px 32px -24px var(--rl-edge)}
+/* One resting accent per prominent collection, not a flashing wall of cards. */
+html[data-motion=on] :is(.trail,.project-card:first-child:not(.add-card),.feature.wide:first-child).rl-visible::before{opacity:.85;animation:rl-border 4s linear infinite}
+html[data-motion=on] :is(.trail,.project-card:first-child:not(.add-card),.feature.wide:first-child).rl-visible::after{opacity:.7;animation:rl-card-breathe 4.5s ease-in-out infinite}
+html[data-motion=on] :is(.trail,.project-card,.feature,.metric,.record-card):not(.rl-visible):not(.rl-lit)::before,html[data-motion=on] :is(.trail,.project-card,.feature,.metric,.record-card):not(.rl-visible):not(.rl-lit)::after{animation-play-state:paused}
+@keyframes rl-border{to{--rl-angle:360deg}}@keyframes rl-card-breathe{0%,100%{opacity:.4}50%{opacity:1}}
+.trail-line{overflow:visible}.trail-line::before{content:"";position:absolute;width:6px;height:6px;left:-2px;top:0;border-radius:50%;background:#ff6555;box-shadow:0 0 13px 3px #f34a35;opacity:0;pointer-events:none}
+html[data-motion=on] .hero-art.rl-visible .trail-line::before,html[data-motion=on] .auth-art.rl-visible .trail-line::before{animation:rl-trace 2s ease-in-out infinite}
+html[data-motion=on] .trail-line:nth-of-type(5)::before{animation-delay:.8s}
+@keyframes rl-trace{0%{transform:translateY(0);opacity:0}20%,65%{opacity:1}90%,100%{transform:translateY(18px);opacity:0}}
+/* Stable hit areas; only feedback and icon movement. */
+.btn,.project-card{transform:none}.btn:hover:not(:disabled),.project-card:hover,.btn:active,.project-card:active{transform:none}
+.btn,.icon-btn{position:relative;isolation:isolate;transition:background var(--rl-hover),border-color var(--rl-hover),box-shadow var(--rl-hover),color var(--rl-hover)}.auth-toggle{position:absolute}
+.btn>svg:last-child,.project-card-top>svg,.feature>svg,.work-feature .red svg{transition:transform var(--rl-hover) var(--rl-ease)}
+html[data-motion=on] .btn:hover:not(:disabled)>svg:last-child,html[data-motion=on] .project-card:hover .project-card-top>svg,html[data-motion=on] .work-feature:hover .red svg{transform:translateX(5px)}
+html[data-motion=on] .feature:hover>svg{transform:translateY(-4px) rotate(-5deg)}
+.btn.primary::after{content:"";position:absolute;inset:1px;border-radius:inherit;pointer-events:none;z-index:-1;opacity:0;background:linear-gradient(108deg,transparent 8%,#ffffff65 46%,transparent 75%);background-size:250% 100%;background-position:130% 0}
+html[data-motion=on] .btn.primary:is(:hover,:focus-visible):not(:disabled)::after{opacity:1;animation:rl-shine 650ms ease-out both}
+@keyframes rl-shine{from{background-position:130% 0}to{background-position:-45% 0}}
+html[data-motion=on] :is(.btn,.icon-btn).rl-pressed::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;background:radial-gradient(circle at var(--rl-press-x,50%) var(--rl-press-y,50%),currentColor,transparent 72%);animation:rl-press-wave 380ms ease-out both}
+@keyframes rl-press-wave{from{opacity:.32}to{opacity:0}}
+.btn:active:not(:disabled),.icon-btn:active:not(:disabled),.project-card:active:not(:disabled){box-shadow:inset 0 0 0 2px var(--rl-edge)}
+/* Typographic accent resolves once; actual text always remains selectable. */
+.hero h1 em{position:relative;display:inline-block}.hero h1 em::after{content:"";position:absolute;bottom:-.09em;left:.045em;right:.035em;height:2px;background:var(--accent);transform-origin:left;pointer-events:none}
+html[data-motion=on] .hero h1 em::after{animation:rl-underline 700ms 240ms var(--rl-ease) both}@keyframes rl-underline{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+/* Focus lighting: the native input retains its label, selection, caret and keyboard outline. */
+input:not([type=file]),textarea,select,.search,.composer{transition:border-color var(--rl-hover),box-shadow var(--rl-state),background-color var(--rl-hover);caret-color:var(--accent)}
+.field>span,.search>svg{transition:color var(--rl-press),transform var(--rl-state)}
+.field:focus-within>span,.search:focus-within>svg{color:var(--red-ink)}
+html[data-motion=on] :is(input:not([type=file]),textarea,select):focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--rl-glow),0 0 20px -7px var(--rl-edge);animation:rl-field-focus 650ms var(--rl-ease) both}
+@keyframes rl-field-focus{from{box-shadow:0 0 0 0 var(--rl-glow),0 0 0 transparent}to{box-shadow:0 0 0 4px var(--rl-glow),0 0 20px -7px var(--rl-edge)}}
+html[data-motion=on] .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 4px var(--rl-glow),0 0 16px -7px var(--rl-edge)}
+.search input:focus{box-shadow:none!important;animation:none!important}
+.composer{position:relative;isolation:isolate}.composer::before{content:"";position:absolute;inset:0 0 auto;height:2px;pointer-events:none;opacity:0;background:linear-gradient(90deg,transparent,var(--accent),#ffab93,var(--accent),transparent);background-size:200% 100%;transition:opacity 180ms}
+html[data-motion=on] .composer:focus-within::before{opacity:1;animation:rl-composer 2.6s linear infinite}@keyframes rl-composer{to{background-position:200% 0}}
+html[data-motion=on] .composer:focus-within{box-shadow:0 -10px 35px -15px var(--rl-edge)}
+.nav-item,.requirement-row,.segmented button,.starter-grid button{transition:background var(--rl-hover),color var(--rl-hover),border-color var(--rl-hover),box-shadow var(--rl-hover)}.meter i{transition:width var(--rl-panel) var(--rl-ease)}
+html[data-motion=on] .modal-backdrop{animation:rl-overlay 200ms ease-out both}html[data-motion=on] .modal{animation:rl-dialog 320ms var(--rl-ease) both}
+@keyframes rl-overlay{from{opacity:0}to{opacity:1}}@keyframes rl-dialog{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
+.motion-setting{display:inline-flex;gap:7px;align-items:center;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--muted);font-size:11px;font-weight:600;white-space:nowrap;min-height:30px}.motion-setting i{width:7px;height:7px;border-radius:50%;background:var(--muted)}.motion-setting[aria-pressed=true] i{background:var(--accent);box-shadow:0 0 9px var(--rl-edge)}.auth-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+/* Replacement cursor rules appended from original SVG assets below. No tracking halo. */
+html.rl-paused *,html.rl-paused *::before,html.rl-paused *::after{animation-play-state:paused!important}
+html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+html[data-motion=off] .rl-light{will-change:auto}
+@media(max-width:700px){.rl-paper{opacity:.34}.rl-light{will-change:auto}.hero h1 em::after{height:1px}.motion-setting{font-size:10px;padding:5px 6px;gap:4px}.auth-bottom{margin-top:6px}}
+@media(max-width:390px){.nav-actions .motion-setting{position:absolute;right:5%;top:90px;z-index:3}.top-actions .motion-setting{font-size:0;min-width:28px;justify-content:center}.top-actions .motion-setting i{width:9px;height:9px}}
+@media(prefers-reduced-motion:reduce),(forced-colors:active){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.rl-atmosphere{display:none}}
+@media print{.rl-atmosphere,.motion-setting{display:none!important}*,*::before,*::after{animation:none!important;transition:none!important}}
+
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none){
+ html[data-motion=on],html[data-motion=on] body,html[data-motion=on] #root *{cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2232%22%20viewBox%3D%220%200%2028%2032%22%3E%3Cpath%20fill%3D%22%23d32920%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.7%22%20stroke-linejoin%3D%22round%22%20d%3D%22M4%203v24l7-7%204.9%2010%204-2-4.8-10%2010.2-1.5Z%22%2F%3E%3Cpath%20d%3D%22M7%208v11%22%20stroke%3D%22%23ffb5a8%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E") 4 3,auto!important}
+ html[data-motion=on] #root :is(a[href],button:not(:disabled),summary,select,label:has(input[type=checkbox]),label:has(input[type=file]),[role=button]):not([aria-disabled=true]),html[data-motion=on] #root :is(a[href],button:not(:disabled),summary,[role=button]) *{cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2230%22%20height%3D%2234%22%20viewBox%3D%220%200%2030%2034%22%3E%3Cpath%20d%3D%22M9%204c0-4%205-4%205%200v11-5c0-3%204-3%204%200v5-3c0-3%204-3%204%200v5-2c0-3%204-3%204%200v9c0%204-4%208-8%208h-5c-3%200-5-3-7-6l-4-6c-2-3%202-5%204-3l3%203Z%22%20fill%3D%22%23d32920%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.6%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M12%205v9%22%20stroke%3D%22%23ffb5a8%22%20stroke-width%3D%221.4%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E") 11 2,pointer!important}
+ html[data-motion=on] #root :is(input:not([type=checkbox]):not([type=file]):not([type=radio]),textarea,[contenteditable=true],pre,blockquote){cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2219%22%20height%3D%2227%22%20viewBox%3D%220%200%2019%2027%22%3E%3Cpath%20d%3D%22M4%203h11M9.5%203v21M4%2024h11%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M4%203h11M9.5%203v21M4%2024h11%22%20fill%3D%22none%22%20stroke%3D%22%23d32920%22%20stroke-width%3D%222.6%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E") 9 13,text!important}
+ html[data-motion=on] #root :is(button:disabled,[aria-disabled=true],input:disabled,textarea:disabled),html[data-motion=on] #root :is(button:disabled,[aria-disabled=true]) *{cursor:not-allowed!important}
+}
+/* Final optical refinements and selected-state continuity. */
+.rl-paper{mask-image:linear-gradient(#000 0%,#000 58%,transparent 100%)}
+html[data-motion=on] .nav-item.active>i{animation:rl-active-dot 300ms var(--rl-ease) both}
+@keyframes rl-active-dot{from{opacity:0;transform:scale(.35)}to{opacity:1;transform:scale(1)}}
+.field>span{position:relative;align-self:flex-start}
+.field>span::after{content:"";position:absolute;bottom:-3px;left:0;right:0;height:1px;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform 260ms var(--rl-ease);pointer-events:none}
+html[data-motion=on] .field:focus-within>span::after{transform:scaleX(1)}
+/* Restore native forced-colors and selection behavior; no pointer overlay can capture input. */
+@media(forced-colors:active){.motion-setting{border-color:ButtonText}}
+/* Theme changes are local color transitions, not global screenshot overlays. */
+html[data-motion=on] :is(body,.sidebar,.topbar,.public-nav,.public-section,.auth-form,.hero-art,.chat-panel,.panel,.project-card,.feature){transition:background-color 240ms var(--rl-ease),border-color 240ms var(--rl-ease),color 180ms,box-shadow 220ms}
+/* Pause at the actual painted layer's bounds, not only the enclosing page. */
+html[data-motion=on] .rl-atmosphere:not(.rl-visible) i{animation-play-state:paused}
+html[data-motion=on] :is(.panel,.list-panel,.detail-panel,.chat-panel,.demo-box,.upload-zone,.decision-block):not(.rl-visible):not(.rl-lit)::before{animation-play-state:paused}
+/* Full-width workspace atmosphere without changing layout */
+
+@supports (width: 100cqw) {
+   .app-body {
+      container-type: inline-size;
+   }
+
+   .workspace-main > .rl-paper {
+      left: 50%;
+      right: auto;
+      width: 100cqw;
+      transform: translateX(-50%);
+   }
+}
+
+/* Smoothly dissolve the glow at every exposed edge */
+
+.workspace-main > .rl-paper {
+   mask-image:
+   linear-gradient(
+      to right,
+      transparent,
+      #000 8%,
+      #000 92%,
+      transparent
+   ),
+   linear-gradient(
+      to bottom,
+      #000 0%,
+      #000 58%,
+      transparent 100%
+   );
+
+   mask-composite: intersect;
+}

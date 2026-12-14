@@ -64,9 +64,10 @@ export function Registers({
   const visible = list.filter((entry) => `${entry.title} ${entry.state}`.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <>
-      <div className="tabs">
+      <div className="tabs segmented">
         {kinds.map((k) => (
           <button
+            className={kind === k ? "selected" : undefined}
             aria-pressed={kind === k}
             key={k}
             onClick={() => {
@@ -160,7 +161,7 @@ export function Registers({
         </div>
       )}
       {visible.slice(0, shown).map((r) => (
-        <article className="ledger" key={r.id} id={r.id}>
+        <article className="ledger record-card" key={r.id} id={r.id}>
           <div className="line">
             <Badge>{r.state}</Badge>
             <small>{p.allRows.find((x) => x.id === r.related)?.category}</small>
@@ -343,7 +344,7 @@ function RecordForm({
         options={["Proposed", "Confirmed", "Deferred", "Rejected"]}
       />
       <div className="choices">
-        <button className="primary">Save record</button>
+        <button className="btn primary">Save record</button>
         <button type="button" onClick={async () => {
           if (!dirty || await confirmAction("Discard edits?", "This draft will be cleared.", "Discard edits")) complete();
         }}>

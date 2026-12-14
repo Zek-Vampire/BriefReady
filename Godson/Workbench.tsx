@@ -137,9 +137,10 @@ export function Workbench({
   const writable = ["Owner", "Editor"].includes(board.role);
   return (
     <>
-      <div className="tabs">
+      <div className="tabs segmented work-tabs">
         {modes.map((t) => (
           <button
+            className={tab === t ? "selected" : undefined}
             aria-pressed={tab === t}
             key={t}
             onClick={() => {
@@ -733,7 +734,7 @@ function Composer({
         >
           <textarea required name="detail" />
         </Field>
-        <button className="primary">
+        <button className="btn primary">
           {kind === "Artifact"
             ? "Generate draft"
             : "Save " + kind.toLowerCase()}

@@ -67,21 +67,28 @@ const setup=`window.el=s=>document.querySelector(s); window.press=t=>[...documen
 await run(setup);
 const user='br'+Date.now(),pw=crypto.randomUUID();
 const step=async (expr,condition)=>{await run(expr);for(let i=0;i<100;i++){await sleep(100);if(await run(condition))return}throw Error(condition)};
-await step('0', "el('h1')?.textContent.includes('build-ready brief')");
-await step("el('.br-hero a[href=\"#tour\"]').click()", "document.activeElement.id==='tour'");
-await step("el('.br-nav-brand').click()", "location.hash==='#/' && document.activeElement.id==='top'");
-await step("location.hash='#unknown'", "!!el('.br-landing')");
+await step('0', "el('h1')?.textContent.includes('Less ambiguity')");
+await step("el('.public-nav a[aria-label=\"BriefReady home\"]').click()", "location.hash==='#/' && !!el('.landing')");
+await step("location.hash='#unknown'", "!!el('.landing')");
 await call('Page.navigate',{url:base+'/?workspace=1#/library'});
 await step('0',"!!document.querySelector('.access-switch')");
 await run(setup);
+await step("el('.demo-box a').click()", "location.hash==='#sample' && document.activeElement.id==='sample'");
+await step("location.hash='#/library'", "!!el('.access-switch')");
 await step("press('Create account')","document.body.innerText.includes('Register')");
 await step(`fill('[name=handle]','${user}');fill('[name=password]','${pw}');press('Register')`,"!!el('.account-security')");
-console.log('public demo, home anchors and registration passed');
+await call('Emulation.setDeviceMetricsOverride',{width:1920,height:900,deviceScaleFactor:1,mobile:false});
+await step('0', "Math.abs(el('.workspace-main > .rl-paper').getBoundingClientRect().width-el('.app-body').getBoundingClientRect().width)<2 && document.scrollingElement.scrollWidth<=innerWidth");
+await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+await step('0', "document.documentElement.dataset.motion==='on'");
+await step("el('.top-actions .motion-setting').click()", "document.documentElement.dataset.motion==='off'");
+await step("el('.top-actions .motion-setting').click()", "document.documentElement.dataset.motion==='on'");
+console.log('public demo, home anchors, registration, full-width glow and motion preference passed');
 await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
 await step('0',"el('#br-rail').inert");
-await step("el('.br-menu').click()","!el('#br-rail').inert && el('.br-workspace').inert && document.activeElement===el('.br-rail-close')");
+await step("el('.mobile-menu').click()","!el('#br-rail').inert && el('.app-body').inert && document.activeElement===el('.br-rail-close')");
 await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-await step('0',"el('#br-rail').inert && !el('.br-workspace').inert && document.activeElement===el('.br-menu')");
+await step('0',"el('#br-rail').inert && !el('.app-body').inert && document.activeElement===el('.mobile-menu')");
 await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 console.log('mobile drawer focus passed');
 const upload=await run(`(async()=>{
@@ -106,27 +113,29 @@ if(process.env.BRIEFREADY_AURORA_SCREENSHOTS){
    writeFileSync(resolve(out,name+'.png'),Buffer.from(data,'base64'));
  };
  const routeList=[
-   ['library','Your workspace'],['new','New project'],['analysis','Evidence explorer'],
+   ['library','Your workspace.'],['new','What are we building?'],['analysis','Evidence explorer'],
    ['sources','Source library'],['intelligence','Intelligence'],['assistant','Project assistant'],
    ['clarify','Clarification'],['scope','Scope decisions'],['planning','Deliverables'],
    ['acceptance','Acceptance'],['brief','Compiled brief'],['history','Project history'],
    ['workbench','Project workbench'],
  ];
  for(const theme of ['light','dark']){
+   await step("location.hash='#/library'","!!el('.top-actions .icon-btn[aria-label^=Use]')");
    await call('Emulation.setEmulatedMedia',{features:[
      {name:'prefers-color-scheme',value:theme},{name:'prefers-reduced-motion',value:'reduce'},
    ]});
-   await step('0',`document.documentElement.dataset.theme===${JSON.stringify(theme)}`);
+   await step('0', "document.documentElement.dataset.motion==='off'");
+   await step(`if (document.documentElement.dataset.theme!==${JSON.stringify(theme)}) el('.top-actions .icon-btn[aria-label^=Use]').click()`,`document.documentElement.dataset.theme===${JSON.stringify(theme)}`);
    for(const [width,height] of [[1440,900],[1280,720],[1024,768],[390,844],[320,844]]){
      await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
-     await step("location.hash='#/'","!!el('.br-landing')");
+     await step("location.hash='#/'","!!el('.landing')");
      await run('scrollTo(0,0)');
      assert.equal(await run('document.scrollingElement.scrollWidth <= innerWidth + 1'),true,`landing overflow at ${width} ${theme}`);
      await screenshot(`landing-${theme}-${width}`);
      if(width!==1440&&width!==390)continue;
      for(const [route,title] of routeList){
        const prefix=['new','library'].includes(route)?'':await run('window.testProject');
-       await step(`location.hash=${JSON.stringify('#'+prefix+'/'+route)}`,`el('.br-main h1')?.textContent===${JSON.stringify(title)}`);
+       await step(`location.hash=${JSON.stringify('#'+prefix+'/'+route)}`,`el('.workspace-main h1')?.textContent===${JSON.stringify(title)}`);
        await run('scrollTo(0,0)');
        await sleep(150);
        assert.equal(await run('document.scrollingElement.scrollWidth <= innerWidth + 1'),true,`${route} overflow at ${width} ${theme}`);

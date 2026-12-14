@@ -1,11 +1,12 @@
 import { questionDialog, confirmAction } from "./questionDialog";
 import React, {useEffect,useRef,useState} from "react";
-import {ArrowRight, ArrowUpRight, FileText, FolderOpen, Layers3, Plus, Search, Workflow} from "lucide-react";
+import {Layers3} from "lucide-react";
 import {Invitation,OrganizationInvitation,request} from "./Account";
-import "./library.css";
+import { Atmosphere } from "./redline/primitives";
+import { Icon } from "./redline/icons";
 
 
-type Entry = {token:string; name:string; updated:string; project_type:string;organization_id?:string};
+type Entry = {token:string; name:string; updated:string; project_type:string;organization_id?:string;readiness?:number};
 type Org = {id:string;name:string;role:"Owner"|"Admin"|"Member"};
 type Member = {user_id:string;handle:string;role:"Owner"|"Admin"|"Member"};
 type AuditCursor={before:string;before_id:string};
@@ -19,14 +20,10 @@ function canonicalJson(value:any):string{
 }
 
 const stageNames = ["Request","Decision","Brief"];
-const previews = [
-  ["Customers should browse the catalogue and buy online.","Can shoppers check out without an account?","Checkout scope and account requirements."],
-  ["Clients should sign in to a portal and review documents.","Who can see each client’s documents?","Access roles and document review criteria."],
-  ["Build a landing page for our summer campaign.","What action should visitors take?","Launch scope and conversion criteria."],
-];
 
 export function ProjectLibrary({projects,projectState,retryProjects,selectedOrganization,onOrganization,signedIn,userId,samples,open,join,start}:Props){
- const [sample,select]=useState(0),[stage,step]=useState(0),[query,search]=useState("");
+ const [query,search]=useState("");
+ const [sort,setSort]=useState("recent"),[layout,setLayout]=useState("grid");
  const [organizations,setOrganizations]=useState<Org[]>([]),[organizationsFor,setOrganizationsFor]=useState<string|null>(null),[organization,setOrganization]=useState(selectedOrganization);
  const [members,setMembers]=useState<Member[]>([]),[membersFor,setMembersFor]=useState(""),[canManageMembers,setCanManageMembers]=useState(false);
  const [audit,setAudit]=useState<any[]>([]),[auditFor,setAuditFor]=useState(""),[auditNext,setAuditNext]=useState<AuditCursor|null>(null),[auditCursor,setAuditCursor]=useState<AuditCursor|null>(null),[auditHistory,setAuditHistory]=useState<(AuditCursor|null)[]>([]);
@@ -133,22 +130,48 @@ export function ProjectLibrary({projects,projectState,retryProjects,selectedOrga
    }finally{backupCancelRequested.current=false;setBackupBusy(false)}
  }
  const scopedProjects=projects.filter(project=>!signedIn||Boolean(activeOrganization&&project.organization_id===activeOrganization));
- const entries=scopedProjects.filter(project=>(project.name+" "+project.project_type).toLowerCase().includes(query.trim().toLowerCase()));
+ const entries=scopedProjects.filter(project=>(project.name+" "+project.project_type).toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):b.updated.localeCompare(a.updated));
  const shownMembers=membersFor===activeOrganization?members:[];
  const shownAudit=auditFor===activeOrganization?audit:[];
 
  return <section className="atlas">
-       <div className="atlas-heading"><div><span className="kicker">Workspace</span><h1>Your workspace</h1><p>Requests, decisions and handoffs for {currentOrg?.name||"your projects"}.</p></div><button className="atlas-primary" disabled={organizationLoading||Boolean(organizationError)} onClick={()=>start(undefined,destination)}><Plus size={16}/>New project</button></div>
+   <div className="page-heading">
+     <div><div className="eyebrow"><i /> WORKSPACE / PROJECTS</div><h1>Your workspace.</h1><p>Pick up where you left off, or begin with a new client request.</p></div>
+     <button className="btn primary" disabled={organizationLoading||Boolean(organizationError)} onClick={()=>start(undefined,destination)}><Icon name="plus"/>New project</button>
+   </div>
+   <div className="workspace-hero">
+     <Atmosphere kind="red"/>
+     <div><div className="eyebrow"><i/> THE NEXT MOVE</div><h2>Start with the<br/>right question.</h2><p>Build a project from the client's own words.</p>
+       <button className="btn inverted" disabled={organizationLoading||Boolean(organizationError)} onClick={()=>start(undefined,destination)}><Icon name="arrow"/> Capture a request</button>
+     </div>
+     <div className="hero-diagram" aria-hidden="true"><div className="diagram-number">01<span>→</span>03</div><div className="diagram-blocks"><i/><i/><i/><i/><i/><i/></div><div className="mono">REQUEST / DECISION / DELIVERY</div></div>
+   </div>
    {signedIn&&<section className="organization-panel">
      <div className="org-switch"><label>Organization<select aria-label="Active organization" value={activeOrganization} onChange={event=>{setOrganization(event.target.value);setAuditCursor(null);setAuditHistory([])}}>{visibleOrganizations.map(org=><option key={org.id} value={org.id}>{org.name} · {org.role}</option>)}</select></label>
      </div>
    </section>}
-   <section className="project-index"><div className="index-head"><h2>Your projects <span>{entries.length}</span></h2>{scopedProjects.length>0&&<label className="index-search"><Search size={16}/><input aria-label="Find a project" placeholder="Find a project…" value={query} onChange={event=>search(event.target.value)}/></label>}</div>
+   <section className="project-index">
+     <div className="section-title">
+       <div><h2>Your projects <span>{entries.length}</span></h2><p>{currentOrg?.name || "Saved projects"}</p></div>
+       <div className="toolbar">
+         <label className="search"><Icon name="search"/><input aria-label="Find a project" placeholder="Search projects" value={query} onChange={event=>search(event.target.value)}/></label>
+         <select aria-label="Sort projects" value={sort} onChange={event=>setSort(event.target.value)}><option value="recent">Recently updated</option><option value="name">Name A–Z</option></select>
+         <button className="icon-btn" aria-label={layout==="grid"?"Switch to list":"Switch to grid"} onClick={()=>setLayout(layout==="grid"?"list":"grid")}><Icon name={layout==="grid"?"file":"grid"}/></button>
+       </div>
+     </div>
      {organizationError?<p role="alert">Organizations could not load. <button onClick={()=>retryOrganizations(value=>value+1)}>Retry organizations</button></p>
       :projectState==="error"?<p role="alert">Projects could not load. <button onClick={retryProjects}>Retry projects</button></p>
       :organizationLoading||projectState==="loading"?<p role="status">Loading projects…</p>
-      :entries.length?entries.map(project=><button className="index-row" key={project.token} onClick={()=>open(project.token)}><span className="index-icon"><FileText size={20}/></span><strong>{project.name}</strong><span>{project.project_type}</span><time>{new Date(project.updated).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</time><ArrowRight size={17}/></button>):
-       <div className="index-empty"><span className="index-icon"><FolderOpen size={22}/></span><div><strong>{scopedProjects.length?"No matching projects":"No projects yet"}</strong><p>{scopedProjects.length?"Try another name or project type.":"Start with a client request or try the sample below."}</p></div></div>}
+      :<div className={"project-grid "+layout}>
+        {entries.map(project=><button className="project-card" key={project.token} onClick={()=>open(project.token)}>
+          <div className="project-card-top"><span className="project-icon"><Icon name="box" size={24}/></span><Icon name="diagonal"/></div>
+          <span className="mono small">{project.project_type}</span><h3>{project.name}</h3>
+          {typeof project.readiness==="number" && <><div className="progress-label"><span>Decisions approved</span><b>{project.readiness}%</b></div><div className="meter"><i style={{width:project.readiness+"%"}}/></div></>}
+          <footer><span>Updated {new Date(project.updated).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</span><span className="red">Open project <Icon name="arrow" size={14}/></span></footer>
+        </button>)}
+        {!query && <button className="project-card add-card" onClick={()=>start(undefined,destination)}><span className="project-icon"><Icon name="plus" size={24}/></span><h3>New project</h3><p>Begin with a request or a rough idea.</p></button>}
+        {query && entries.length===0 && <div className="empty"><h3>No matching projects</h3><p>Try another name or project type.</p></div>}
+      </div>}
    </section>
    {signedIn&&<details className="organization-panel">
      <summary>Organization settings</summary>
@@ -184,19 +207,6 @@ export function ProjectLibrary({projects,projectState,retryProjects,selectedOrga
      </div></details>{orgError&&<p role="alert">{orgError}</p>}
      </section>
    </details>}
-   <section className="demo-surface" aria-label="Interactive project example">
-     <div className="demo-story"><span className="demo-caption"><Workflow size={16}/>Workflow preview · illustrative sample</span><h2>Inside a brief.</h2>
-       <label className="demo-select">Sample project<select value={sample} onChange={event=>{select(Number(event.target.value));step(0)}}>{samples.map(([name],index)=><option value={index} key={name}>{name}</option>)}</select></label>
-       <div className="sequence" aria-label="Preview stage">{stageNames.map((name,index)=><button key={name} onClick={()=>step(index)} aria-pressed={index===stage}>{name}</button>)}</div>
-       <p className="sample-copy" key={sample+":"+stage} aria-live="polite">{previews[sample][stage]}</p>
-       <button className="sample-start" disabled={organizationLoading||Boolean(organizationError)} onClick={()=>start(samples[sample][1],destination)}>Use this request <ArrowUpRight size={16}/></button>
-     </div>
-     <div className="demo-diagram" aria-hidden="true">
-       {stage===0 ? <><span>Client request</span><mark>{previews[sample][0]}</mark></>
-         : stage===1 ? <><span>Question to review</span><strong>{previews[sample][1]}</strong><small>Proposed · Awaiting review</small></>
-           : <><span>Compiled brief</span><strong>{previews[sample][2]}</strong><small>Scope · Owner · Acceptance criteria</small></>}
-     </div>
-   </section>
    {signedIn&&<div className="index-invite"><Layers3 size={16}/><Invitation open={join}/></div>}
  </section>;
 }

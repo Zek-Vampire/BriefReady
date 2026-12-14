@@ -1,25 +1,13 @@
 import React, { useId, useRef, useState, useSyncExternalStore } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Icon } from "./redline/icons";
+import { Brand } from "./redline/primitives";
 
 /**
  * Aurora primitives. Native semantics first, no UI framework, no new runtime deps.
  * Everything here is decorative or navigational; domain state stays in the existing hooks.
  */
 
-export function Wordmark({ compact = false }: { compact?: boolean }) {
-  return (
-    <span className="br-wordmark">
-      <span className="br-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" fill="none">
-          <path d="M8 24V9.5A2.5 2.5 0 0 1 10.5 7H18a5.5 5.5 0 0 1 0 11H9.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-          <circle cx="23" cy="23.5" r="2.6" fill="currentColor" />
-          <path d="M17.5 18 22 22.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".7" />
-        </svg>
-      </span>
-      {!compact && <span className="br-wordmark-text">BriefReady</span>}
-    </span>
-  );
-}
+export const Wordmark = Brand;
 
 /** The signature motif: evidence fans into one decision, then a delivery line. */
 export function Motif({ className = "" }: { className?: string }) {
@@ -41,28 +29,21 @@ function getTheme() {
 
 function applyTheme(theme: "dark" | "light") {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#151224" : "#f4f0f8");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#121212" : "#f8f7f5");
   window.dispatchEvent(new Event("briefready:theme"));
 }
 
 function subscribeTheme(listener: () => void) {
-  const system = matchMedia("(prefers-color-scheme: dark)");
-  function updateSystem() {
-    try { if (localStorage.getItem("br-theme")) return; } catch {}
-    applyTheme(system.matches ? "dark" : "light");
-  }
   function syncStorage(event: StorageEvent) {
-    if (event.key !== "br-theme" && event.key !== null) return;
+    if (event.key !== "redline-theme" && event.key !== null) return;
     if (event.newValue === "dark" || event.newValue === "light") applyTheme(event.newValue);
-    else updateSystem();
+    else applyTheme("light");
   }
   window.addEventListener("briefready:theme", listener);
   window.addEventListener("storage", syncStorage);
-  system.addEventListener("change", updateSystem);
   return () => {
     window.removeEventListener("briefready:theme", listener);
     window.removeEventListener("storage", syncStorage);
-    system.removeEventListener("change", updateSystem);
   };
 }
 
@@ -70,7 +51,7 @@ export function useTheme() {
   const theme = useSyncExternalStore(subscribeTheme, getTheme);
   return [theme, () => {
     const next = getTheme() === "dark" ? "light" : "dark";
-    try { localStorage.setItem("br-theme", next); } catch {}
+    try { localStorage.setItem("redline-theme", next); } catch {}
     applyTheme(next);
   }] as const;
 }
@@ -78,8 +59,8 @@ export function useTheme() {
 export function ThemeToggle({ className = "" }: { className?: string }) {
   const [theme, toggle] = useTheme();
   return (
-    <button type="button" className={"br-icon-btn " + className} onClick={toggle} aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"} title={theme === "dark" ? "Use light theme" : "Use dark theme"}>
-      {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+    <button type="button" className={"icon-btn " + className} onClick={toggle} aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"} title={theme === "dark" ? "Use light theme" : "Use dark theme"}>
+      <Icon name={theme === "dark" ? "sun" : "moon"} />
     </button>
   );
 }

@@ -6,7 +6,7 @@ export default defineConfig(({ mode }) => {
     resolve: { dedupe: ["react", "react-dom"] },
     server: {
       fs: { allow: [".."] },
-      proxy: { "/api": env.BRIEFREADY_WORKER_URL || "http://127.0.0.1:8787" },
+      proxy: { "/api/": env.BRIEFREADY_WORKER_URL || "http://127.0.0.1:8787" },
     },
   };
 });

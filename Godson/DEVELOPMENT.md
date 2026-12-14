@@ -183,3 +183,17 @@ NODE
 Open [the Worker preview](http://127.0.0.1:8787) to check the production assets, sign-in and direct project links. For hot reload, keep that Worker running and use `npm --prefix Godson run dev`. Set `BRIEFREADY_WORKER_URL` when the local Worker uses another port. Browser API calls remain same-origin.
 
 **Try the demo** opens the public read-only sample. For an editable sample on the disposable preview, provision a distinct account with `node scripts/seed-judge.mjs --handle sample-reviewer`. The command prints the location of its restricted credential file. Running it again with the same origin and handle resumes the same sample.
+
+## Redline demo access
+
+The sign-in page links to the read-only sample walkthrough by default. To enable
+**Fill demo credentials** on a dedicated, isolated demo build, supply both
+`VITE_PUBLIC_DEMO_HANDLE` and `VITE_PUBLIC_DEMO_PASSWORD` to the frontend build.
+These values are included in the public JavaScript. Use them only for an account
+deliberately approved for public sharing, with synthetic data and no access to
+customer projects or provider connections. Leave both variables unset for
+privately distributed editable accounts or ordinary deployments.
+
+The button fills the sign-in fields. Authentication uses the same account endpoint
+as manual sign-in. For a local sample account on a disposable Worker, use the
+existing `scripts/seed-judge.mjs` command.

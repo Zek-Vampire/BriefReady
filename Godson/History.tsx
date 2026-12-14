@@ -58,7 +58,7 @@ function diffLines(saved: string, current: string) {
 function Comparison({ saved, current }: { saved: string; current: string }) {
   const [mode, setMode] = useState<"changes" | "versions">("changes");
   const diff = useMemo(() => diffLines(saved, current), [saved, current]);
-  return <section aria-label="Brief comparison">
+  return <section className="panel document-preview" aria-label="Brief comparison">
     <div className="choices">
       <button aria-pressed={mode === "changes"} onClick={() => setMode("changes")}>Changes</button>
       <button aria-pressed={mode === "versions"} onClick={() => setMode("versions")}>Both versions</button>
@@ -113,7 +113,7 @@ export function History({ p, act }: { p: Project; act: Mutate }) {
       <Field label="Snapshot name">
         <input value={name} onChange={(event) => rename(event.target.value)} placeholder="Client review, round one" />
       </Field>
-      <button className="primary">Save snapshot</button>
+      <button className="btn primary">Save snapshot</button>
     </form>
     {!history ? <p role="status">Loading project history…</p>
       : "error" in history ? <p role="alert">{history.error} <button onClick={() => retry(attempt + 1)}>Retry history</button></p>
@@ -134,14 +134,14 @@ export function History({ p, act }: { p: Project; act: Mutate }) {
         if (await confirmAction("Restore snapshot?", `Restore “${selected.label}” to ${p.name}. A snapshot of the current project will be saved first.`, "Restore snapshot")) await act("restore", id);
       }}>Restore snapshot</button>
     </>}
-    {data && <>
+    {data && <section className="panel timeline">
       <h3>Decision timeline</h3>
       {data.events.length === 0 && <Empty>No recorded changes yet.</Empty>}
-      {data.events.map((event) => <details key={event.id}>
+      {data.events.map((event) => <details className="timeline-node" key={event.id}>
         <summary>{event.label} · <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>{event.actor && ` · ${event.actor}`}</summary>
         <p>Before · {event.before || "—"}</p>
         <p>After · {event.after || "—"}</p>
       </details>)}
-    </>}
+    </section>}
   </>;
 }

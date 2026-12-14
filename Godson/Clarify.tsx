@@ -300,7 +300,7 @@ function Decision({
       </Field>
       <div className="choices">
         <button
-          className="primary"
+          className="btn primary"
           disabled={!answer.trim()}
           onClick={async () => {
             if (row.lifecycle === "Confirmed" && row.answer !== answer &&

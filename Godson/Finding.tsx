@@ -155,7 +155,7 @@ export function FindingCard({
         : [];
 
   return (
-    <article className="finding">
+    <article className="finding record-card" data-rl-detail={finding.id}>
       <header>
         <Badge>{LABELS[finding.kind]}</Badge>
         <Badge>{finding.severity}</Badge>
@@ -259,7 +259,9 @@ export function FindingList({
   onReview: (id: string, action: ReviewAction, note: string) => Promise<boolean>;
   onOpenEvidence: (id: string) => void;
 }) {
-  if (!findings.length) {
+  const [selected, setSelected] = useState("");
+  const finding = findings.find((item) => item.id === selected) ?? findings[0];
+  if (!finding) {
     return (
       <Empty>
         No findings match these filters. Run the analysis after changing the brief,
@@ -268,17 +270,27 @@ export function FindingList({
     );
   }
   return (
-    <div className="findings">
-      {findings.map((finding) => (
-        <FindingCard
-          key={finding.id}
-          finding={finding}
-          requirementTitle={requirementTitle}
-          busy={busy}
-          onReview={(action, note) => onReview(finding.id, action, note)}
-          onOpenEvidence={onOpenEvidence}
-        />
-      ))}
+    <div className="split findings">
+      <nav className="list-panel requirement-list" aria-label="Analysis findings">
+        {findings.map((item) => <button type="button" key={item.id}
+          className={"requirement-row" + (item.id === finding.id ? " selected chosen" : "")}
+          aria-current={item.id === finding.id ? "true" : undefined}
+          onClick={() => setSelected(item.id)}>
+          <div><b>{LABELS[item.kind]} · {requirementTitle(item.requirement)}</b>
+          <small>{item.severity} · {item.status}</small></div>
+        </button>)}
+      </nav>
+      <div className="detail-panel" data-rl-detail={finding.id}>
+        {findings.map((item) => <div key={item.id} hidden={item.id !== finding.id}>
+          <FindingCard
+            finding={item}
+            requirementTitle={requirementTitle}
+            busy={busy}
+            onReview={(action, note) => onReview(item.id, action, note)}
+            onOpenEvidence={onOpenEvidence}
+          />
+        </div>)}
+      </div>
     </div>
   );
 }

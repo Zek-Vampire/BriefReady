@@ -5,8 +5,7 @@ import { apiRequest, SESSION_CHECK_EVENT } from "./api";
 import { Landing } from "./Landing";
 import { loginHref, nextPath, readPath, type Path } from "./routes";
 import { Motif, ThemeToggle, Wordmark } from "./ui";
-import "./aurora.css";
-import "./landing.css";
+import { Atmosphere, Brand, MotionToggle, Trail } from "./redline/primitives";
 
 export type User = { id: string; handle: string };
 type Session = { mode: "team" | "personal"; user: User | null };
@@ -218,6 +217,11 @@ function workspaceHash(value: string): string {
   return clean.includes("/") ? "#" + clean : "#/" + clean.replace(/^\//, "");
 }
 
+const publicDemo = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env;
+const publicDemoHandle = publicDemo.VITE_PUBLIC_DEMO_HANDLE ?? "";
+const publicDemoPassword = publicDemo.VITE_PUBLIC_DEMO_PASSWORD ?? "";
+const demoConfigured = Boolean(publicDemoHandle && publicDemoPassword);
+
 function AuthPage({
   mode,
   next,
@@ -269,52 +273,25 @@ function AuthPage({
     }
   }
   return (
-    <main className="br-auth">
-      <section className="br-auth-art" aria-label="About BriefReady">
-        <Wordmark />
-        <div className="br-auth-message">
-          <span className="br-eyebrow" style={{ color: "#d3c7ec" }}>
-            <i style={{ background: "#cbb6ff", boxShadow: "0 0 0 4px rgba(203,182,255,.16)" }} />
-            Evidence → decision → delivery
-          </span>
-          <p className="br-auth-display">From first request to a brief you can defend.</p>
-          <p>
-            Review the evidence, agree each decision and hand off work with a trace back to the
-            client’s own words.
-          </p>
-          <Motif />
-          <ul className="br-auth-points">
-            <li>
-              <Check size={14} /> Organization isolation and project roles
-            </li>
-            <li>
-              <Check size={14} /> Human approval before any delivery
-            </li>
-            <li>
-              <Check size={14} /> Real exports, honest limits
-            </li>
-          </ul>
-        </div>
-        <span style={{ fontSize: 11, color: "#a99cc4" }}>Requirements, evidence and delivery in one workspace.</span>
-      </section>
-      <section className="br-auth-form-side">
-        <div style={{ width: "min(420px,100%)" }}>
-          <div className="br-auth-mobile-brand">
-            <Wordmark />
-          </div>
-          <div className="br-auth-card">
-            <h1>{register ? "Create your account" : "Sign in"}</h1>
-            <p>
-              {register
-                ? "Choose a handle. Your personal workspace opens with an empty project library."
-                : "Open your projects and continue where you left off."}
-            </p>
-            {!register && (
-              <div className="br-auth-demo">
-                <strong>{demo ? "Sample workspace" : "Exploring BriefReady?"}</strong>
-                <a href="#tour">Explore the sample project</a>
-              </div>
-            )}
+    <main className="auth">
+      <section className="auth-form">
+        <a href="#/" aria-label="BriefReady home"><Brand /></a>
+        <ThemeToggle className="auth-toggle" />
+        <div className="auth-center">
+          <div className="eyebrow"><i /> YOUR WORKSPACE</div>
+          <h1>{register ? "Start with clarity." : "Welcome back."}</h1>
+          <p>{register ? "Create your BriefReady account." : "Continue from request to decision."}</p>
+          {!register && <div className="demo-box">
+            <div><b>{demo ? "Explore the interactive demo" : "Demo access"}</b>
+              <small>{demoConfigured ? "Sign in to the operator-provisioned sample account." : "Open the read-only sample walkthrough."}</small>
+            </div>
+            {demoConfigured ? <button type="button" className="btn secondary" disabled={busy} onClick={() => {
+              setHandle(publicDemoHandle);
+              setPassword(publicDemoPassword);
+              setVisible(false);
+              setError("");
+            }}>Fill demo credentials</button> : <a className="btn secondary" href="#sample">Read-only walkthrough</a>}
+          </div>}
             {expired && <p role="status">Session expired. Sign in again to continue.</p>}
             <form onSubmit={submit}>
               <Field label="Account handle">
@@ -332,7 +309,7 @@ function AuthPage({
               </Field>
               <div className="field">
                 <label htmlFor="account-password">Password (12 characters or more)</label>
-                <div className="br-password">
+                <div className="password">
                   <input
                     required
                     id="account-password"
@@ -347,7 +324,7 @@ function AuthPage({
                   />
                   <button
                     type="button"
-                    className="br-password-toggle"
+                    className="icon-btn"
                     aria-label={visible ? "Hide password" : "Show password"}
                     aria-pressed={visible}
                     onClick={() => setVisible(!visible)}
@@ -356,14 +333,14 @@ function AuthPage({
                   </button>
                 </div>
               </div>
-              {error && <p id="account-form-error" className="br-auth-error" role="alert">{error}</p>}
-              <button className="primary" disabled={busy || !handle.trim() || !password}>
+              {error && <p id="account-form-error" className="error" role="alert">{error}</p>}
+              <button className="btn primary large full" disabled={busy || !handle.trim() || !password}>
                 {busy ? <Loader2 size={16} className="br-spin" aria-hidden="true" /> : null}
                 {busy ? (register ? "Creating account…" : "Signing in…") : (register ? "Register" : "Sign in")}
                 {!busy && <ArrowRight size={16} aria-hidden="true" />}
               </button>
             </form>
-            <button type="button" className="br-auth-switch access-switch" disabled={busy} onClick={switchMode}>
+            <button type="button" className="btn auth-switch access-switch" disabled={busy} onClick={switchMode}>
               {register ? "Use existing account" : "Create account"}
             </button>
             {!register && (
@@ -412,20 +389,23 @@ function AuthPage({
                       autoComplete="new-password"
                     />
                   </Field>
-                  <button className="primary" disabled={busy}>{busy ? "Submitting…" : "Reset password"}</button>
+                  <button className="btn primary" disabled={busy}>{busy ? "Submitting…" : "Reset password"}</button>
                 </form>
               </details>
             )}
             {notice && <p role="status">{notice}</p>}
-            <p className="br-auth-back">
-              <a href="#/">← Back to the public page</a>
-            </p>
-          </div>
-          <div className="br-auth-meta">
-            <ThemeToggle />
-            <span>Same-origin sessions · CSRF-protected writes</span>
-          </div>
         </div>
+        <div className="auth-bottom">
+          <a className="back-link" href="#/">← Back to home</a>
+          <MotionToggle />
+        </div>
+      </section>
+      <section className="auth-art" aria-label="About BriefReady">
+        <Atmosphere kind="auth" />
+        <span className="mono">BR / WORKSPACE</span>
+        <div className="auth-art-text">Make<br />the work<br /><em>clear.</em></div>
+        <Trail />
+        <span className="mono">EVIDENCE / DECISION / DELIVERY</span>
       </section>
     </main>
   );

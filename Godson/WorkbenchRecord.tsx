@@ -41,7 +41,7 @@ export function WorkbenchRecord({
               ? ["superseded"]
               : [];
   return (
-    <article className="ledger">
+    <article className="ledger record-card">
       <div className="line">
         <Badge>{i.status}</Badge>
         <small>

@@ -453,7 +453,7 @@ export function Sources({ token, project }: { token: string; project: Project })
       </p>
 
       <div
-        className={"src-drop" + (drag ? " over" : "")}
+        className={"src-drop upload-zone" + (drag ? " over" : "")}
         onDragOver={(e) => {
           e.preventDefault();
           setDrag(true);
@@ -487,7 +487,7 @@ export function Sources({ token, project }: { token: string; project: Project })
           }}
         />
         <button
-          className="primary"
+          className="btn primary"
           disabled={uploading}
           onClick={() => fileInput.current?.click()}
         >
@@ -510,6 +510,7 @@ export function Sources({ token, project }: { token: string; project: Project })
         <pre className="src-original-body">{project.source}</pre>
       </details>
 
+      <div className="split source-split">
       {!listing ? (
         <p role="status">Loading the source library…</p>
       ) : listing.sources.length === 0 ? (
@@ -518,73 +519,32 @@ export function Sources({ token, project }: { token: string; project: Project })
           specification, plan or spreadsheet to attach the source it came from.
         </Empty>
       ) : (
-        <div className="tablewrap src-index" tabIndex={0} role="region" aria-label="Uploaded documents">
-          <table>
-            <caption>
-              {listing.total} document{listing.total === 1 ? "" : "s"} in this project
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Document</th>
-                <th scope="col">Format</th>
-                <th scope="col">Size</th>
-                <th scope="col">Version</th>
-                <th scope="col">Status</th>
-                <th scope="col">Extraction</th>
-                <th scope="col">Uploaded</th>
-              </tr>
-            </thead>
-            <tbody>
-              {listing.sources.map((source) => {
-                const current = source.current;
-                return (
-                  <tr
-                    key={source.id}
-                    className={source.id === selected ? "selected" : ""}
-
-                  >
-                    <td>
-                      <button
-                        id={"source-" + source.id}
-                        className="src-link"
-                        aria-current={source.id === selected ? "true" : undefined}
-                        onClick={() => {
-                          setSelected(source.id);
-                          setOffset(0);
-                        }}
-                      >
-                        {source.label}
-                      </button>
-                    </td>
-                    <td>{(current?.ext || "").toUpperCase()}</td>
-                    <td>{current ? bytes(current.size) : "—"}</td>
-                    <td>v{current?.version ?? source.version_count}</td>
-                    <td>
-                      <Badge>{current?.status || "unknown"}</Badge>
-                    </td>
-                    <td>
-                      {current?.extraction ? (
-                        <>
-                          <Badge>{current.extraction.status}</Badge>{" "}
-                          {Number(current.extraction.char_count ?? 0).toLocaleString()} chars
-                        </>
-                      ) : current?.error ? (
-                        <span className="src-bad">{current.error.code}</span>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>{current ? when(current.uploaded) : "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <section className="src-index list-panel" aria-label="Uploaded documents">
+          <div className="panel-head"><h2>Documents</h2><small>{listing.total} uploaded</small></div>
+          <div className="requirement-list">
+            {listing.sources.map((source) => {
+              const current = source.current;
+              return (
+                <button type="button" key={source.id} id={"source-" + source.id}
+                  className={"requirement-row" + (source.id === selected ? " selected chosen" : "")}
+                  aria-current={source.id === selected ? "true" : undefined}
+                  onClick={() => { setSelected(source.id); setOffset(0); }}>
+                  <span className="project-icon small-icon"><FileText size={16} /></span>
+                  <span className="src-list-label">
+                    <strong>{source.label}</strong>
+                    <small>{(current?.ext || "").toUpperCase()} · v{current?.version ?? source.version_count}{current ? ` · ${bytes(current.size)}` : ""}</small>
+                    {current && <small>{when(current.uploaded)}{current.extraction ? ` · ${Number(current.extraction.char_count ?? 0).toLocaleString()} chars` : ""}</small>}
+                  </span>
+                  <Badge>{current?.extraction?.status || current?.error?.code || current?.status || "unknown"}</Badge>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {detail?.source.id === selected && version && (
-        <div className="src-detail">
+        <div className="src-detail detail-panel" data-rl-detail={version.id}>
           <button type="button" className="src-back" onClick={() => {
             const previous = selected;
             setSelected("");
@@ -962,6 +922,7 @@ export function Sources({ token, project }: { token: string; project: Project })
         </p>
       )}
 
+      </div>
       {listing && (
         <details className="src-formats">
           <summary>
