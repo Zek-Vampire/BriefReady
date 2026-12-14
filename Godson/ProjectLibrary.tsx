@@ -85,7 +85,7 @@ export function ProjectLibrary({projects,signedIn,userId,samples,open,join,start
  }
  async function downloadWorkspaceBackup(password:string){
    if(!activeOrganization||currentOrg?.role!=="Owner"||backupBusy||!password)return;
-   backupCancelRequested.current=false;setBackupBusy(true);setBackupProgress("Starting backup…");
+   backupCancelRequested.current=false;setOrgError("");setBackupPassword("");setBackupBusy(true);setBackupProgress("Starting backup…");
    let runId="";
    try{
      const started=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/backups`,"POST",{password});runId=started.id;
@@ -131,10 +131,10 @@ export function ProjectLibrary({projects,signedIn,userId,samples,open,join,start
      <div className="org-switch"><label>Organization<select aria-label="Active organization" value={activeOrganization} onChange={event=>{setOrganization(event.target.value);setAuditCursor(null);setAuditHistory([])}}>{visibleOrganizations.map(org=><option key={org.id} value={org.id}>{org.name} · {org.role}</option>)}</select></label>
        <button onClick={async()=>{const name=window.prompt("Organization name");if(!name?.trim())return;try{const org=await request("/api/v1/organizations","POST",{name});await refreshOrganizations(org.id);setOrgError("")}catch(error){setOrgError(String(error))}}}>Create organization</button>
        {currentOrg&&(currentOrg.role==="Owner"||currentOrg.role==="Admin")&&<button disabled={!activeOrganization} onClick={async()=>{const handle=window.prompt("Invite account handle");if(!handle)return;const role=currentOrg.role==="Owner"&&window.confirm("Make this person an organization admin?")?"Admin":"Member";try{const invite=await request(`/api/v1/organizations/${encodeURIComponent(activeOrganization)}/invitations`,"POST",{handle,role});window.alert(`Share this one-time organization invitation with ${invite.invited}:\n\n${invite.invitation}`)}catch(error){setOrgError(String(error))}}}>Invite member</button>}
-       {currentOrg?.role==="Owner"&&<button disabled={backupBusy} onClick={()=>setBackupPrompt(value=>!value)}>{backupBusy?"Creating backup…":"Download workspace backup"}</button>}
+       {currentOrg?.role==="Owner"&&<button disabled={backupBusy} onClick={()=>{setBackupPassword("");setBackupPrompt(value=>!value)}}>{backupBusy?"Creating backup…":"Download workspace backup"}</button>}
      </div>
      {backupPrompt&&currentOrg?.role==="Owner"&&<form className="backup-reauth" onSubmit={event=>{event.preventDefault();void downloadWorkspaceBackup(backupPassword)}}>
-       <label>Confirm your password<input type="password" autoComplete="current-password" minLength={12} maxLength={128} value={backupPassword} onChange={event=>setBackupPassword(event.target.value)} required/></label>
+       <label>Confirm your password<input type="password" disabled={backupBusy} autoComplete="current-password" minLength={12} maxLength={128} value={backupPassword} onChange={event=>setBackupPassword(event.target.value)} required/></label>
        <button type="submit" disabled={backupBusy||backupPassword.length<12}>{backupBusy?"Creating…":"Start backup"}</button>
        <button type="button" disabled={backupBusy} onClick={()=>{setBackupPrompt(false);setBackupPassword("")}}>Cancel</button>
      </form>}

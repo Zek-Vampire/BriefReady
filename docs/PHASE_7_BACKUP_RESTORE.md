@@ -33,9 +33,13 @@ python3 -B scripts/activate_workspace_restore.py --persist-to "$destination" --o
 
 The CLI is trusted local operator access. Keep both directories private. Staging uses one SQLite transaction with bounded inserts, document reconstruction, per-table reconciliation, imported audit provenance and foreign-key validation. Interrupted writes roll back. An interrupted activation leaves staging archived. Reopen the console with the same archive and owner to check status before acting. To abandon a staged import, keep it archived and retire the separate disposable destination. There is no live row purge or partial-import cursor. Never disable append-only triggers.
 
+Activation recomputes a SHA-256 digest of the scoped staged rows in primary-key order under the write lock. It compares the result with the staging audit record before enabling access. The staging record itself is excluded. A missing digest or changed content blocks activation even if counts and generation match. For older unactivated stages without a digest, stage the trusted archive again in a fresh disposable destination. A missing activation audit insert rolls back activation.
+
 ## Measured recovery drills
 
-The local Worker restored 62 records and 1,418,923 decoded bytes through activation in 327 ms on a prepared database, including a rejected wrong-owner attempt. The Chrome test exercised 23 records and 10,693 decoded bytes with text extraction and an artifact. Snapshot to simulated loss was 14.456 seconds and recovery through activation checks was 1.534 seconds. It verified role loss, refresh, replay rejection, revoked session, source and artifact linkage, AI disabled and foreign keys. Both drills exclude destination provisioning and establish no production SLA.
+The local Worker restored 62 records and 1,418,923 decoded bytes through activation in 448 ms on a prepared database, including a rejected wrong-owner attempt. The Chrome test exercised 25 records and 11,897 decoded bytes with text extraction and an artifact. Snapshot to simulated loss was 15.940 seconds and recovery through activation checks was 1.791 seconds. It verified role loss, refresh, replay rejection, revoked session, source and artifact linkage, AI disabled and foreign keys. Both drills exclude destination provisioning and establish no production SLA.
+
+Chrome also rejected a corrupted page before download and a wrong staging password before workspace creation. It checked remapped source and version IDs in current and historical artifact data. A separate offline fixture with 100 projects and 9,500 Unicode requirements restored 9,603 records through activation in 1.093 seconds. It used 7,467,842 decoded bytes, 10,029,126 JSONL bytes and 8,908,800 SQLite bytes. The 101-project fixture was rejected.
 
 ## Whole-database recovery
 

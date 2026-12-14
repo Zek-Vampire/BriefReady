@@ -77,6 +77,19 @@ await step(`fill('.account-security [name=password]','${pw}');press('Issue new r
 const code=await run("el('.account-security pre').textContent.split('\\n')[0]");
 console.log('session list and recovery issuance passed');
 await step("press('Hide codes');press('Security settings');press('Download workspace backup')","!!el('.backup-reauth')");
+await step(`fill('.backup-reauth input','${pw}incorrect')`,"!el('.backup-reauth button').disabled");
+await step("press('Start backup')","document.body.innerText.includes('Password confirmation failed') && !el('.backup-reauth input').value");
+await run(`window.realFetch=window.fetch;
+window.fetch=async (...args)=>{
+ const response=await realFetch(...args);
+ if(!String(args[0]).includes('/entries?cursor='))return response;
+ window.fetch=realFetch;
+ return Response.json({...await response.json(),sha256:'0'.repeat(64)});
+}`);
+await step(`fill('.backup-reauth input','${pw}')`,"!el('.backup-reauth button').disabled");
+await step("press('Start backup')","document.body.innerText.includes('Backup page checksum verification failed')");
+assert.equal(readdirSync(dir).some(f=>f.endsWith('jsonl')),false);
+console.log('wrong password and corrupted download rejected');
 await step(`fill('.backup-reauth input','${pw}')`,"!el('.backup-reauth button').disabled");
 await run("press('Start backup')");
 for(let n=0;n<150&&!readdirSync(dir).some(f=>f.endsWith('jsonl'));n++)await sleep(100);
@@ -152,6 +165,9 @@ const [address]=await Promise.race([once(consoleProcess.stdout,'data'),once(cons
 await call('Page.navigate',{url:address.toString().trim()});
 await step('true',"document.querySelector('form input[name=confirm]')!==null");
 const confirm=async(label,next)=>{await run(setup);await step(`el('[name=confirm]').click();fill('[name=password]','${pw}x');press('${label}')`,`document.body.innerText.includes('${next}')`)};
+await run(setup);
+await step(`el('[name=confirm]').click();fill('[name=password]','${pw}incorrect');press('Stage workspace')`,"!!el('[role=alert]')");
+assert.equal(fixtureSQL("SELECT count(*) FROM organizations WHERE archived_at IS NOT NULL"),'[(0,)]');
 await confirm('Stage workspace','Review staged workspace');
 await run('window.beforeRefresh=true');
 await call('Page.reload');
@@ -164,6 +180,8 @@ assert.equal(fixtureSQL("SELECT count(*) FROM organizations WHERE archived_at IS
 fixtureSQL("UPDATE organization_members SET role='Owner' WHERE user_id=(SELECT id FROM users WHERE handle='"+user+"') AND organization_id LIKE 'personal:%'");
 await confirm('Activate workspace','Workspace activated');
 assert.equal(await activate(),409);
+console.log('restored counts',manifest.tableCounts,fixtureSQL("SELECT (SELECT count(*) FROM source_segments),(SELECT count(*) FROM work_versions),(SELECT count(*) FROM projects WHERE ai=0)"));
+console.log('artifact basis links',fixtureSQL("SELECT json_extract(v.body,'$.basis.source_versions[0][0]')=s.id,json_extract(v.body,'$.basis.source_versions[0][1]')=sv.id FROM work_versions v JOIN work_items w ON v.item=w.id JOIN sources s ON s.project=w.project JOIN source_versions sv ON sv.source=s.id"));
 assert.equal(fixtureSQL("PRAGMA foreign_key_check"),'[]');
 assert.equal(fixtureSQL("SELECT count(*) FROM source_segments"),'[(1,)]');
 assert.equal(fixtureSQL("SELECT count(*) FROM work_versions v JOIN work_items w ON v.item=w.id JOIN sources s ON s.project=w.project JOIN source_versions sv ON sv.source=s.id WHERE json_extract(v.body,'$.basis.source_versions[0][0]')=s.id AND json_extract(v.body,'$.basis.source_versions[0][1]')=sv.id"),'[(1,)]');
@@ -172,7 +190,7 @@ fixtureSQL('DELETE FROM sessions');
 assert.equal(await activate(),403);
 console.log('verified recovery', {records:manifest.entryCount,bytes:manifest.totalBytes,rpoMs:loss-Date.parse(manifest.createdAt),rtoMs:Date.now()-loss});
 
-}catch(e){console.error(e.message,await run("document.querySelector('[role=alert]')?.innerText || document.querySelector('h1')?.innerText").catch(()=>''));process.exitCode=1}
+}catch(e){console.error(e.stack,await run("document.querySelector('[role=alert]')?.innerText || document.querySelector('h1')?.innerText").catch(()=>''));process.exitCode=1}
 finally{
  sid=undefined;
  await call('Browser.close').catch(()=>chrome.kill());

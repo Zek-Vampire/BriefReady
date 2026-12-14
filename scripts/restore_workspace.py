@@ -107,7 +107,11 @@ ARCHIVE_COLUMNS['document_chunks'] = {
 def load_archive(path: Path):
     if not path.is_file() or path.stat().st_size > MAX_ARCHIVE_FILE:
         raise ValueError('Archive is missing or exceeds the 16 MiB input limit.')
-    raw_lines=path.read_bytes().splitlines()
+    with path.open('rb') as archive:
+        raw=archive.read(MAX_ARCHIVE_FILE+1)
+    if len(raw)>MAX_ARCHIVE_FILE or raw.count(b'\n')>MAX_ROWS+1:
+        raise ValueError('Archive exceeds input limits.')
+    raw_lines=raw.splitlines()
     if not raw_lines or not raw_lines[0]:
         raise ValueError('Archive is empty.')
     try:
@@ -252,6 +256,10 @@ def validate_relations(rows, old_org):
     check_parent('findings','run_id','analysis_runs')
     check_parent('semantic_runs','run_id','analysis_runs')
     check_parent('semantic_pairs','run_id','semantic_runs','run_id')
+    objects={(d['project'],d['key']):(d['size'],d['sha256']) for d in rows['document_store']}
+    for v in rows['source_versions']:
+        if v['stored_key'] is not None and objects[v['project'],v['stored_key']]!=(v['size'],v['sha256']):
+            raise ValueError('Source version and stored document disagree.')
     versions={(v['project'],v['source'],v['id']) for v in rows['source_versions']}
     check_parent('source_events','source','sources')
     for event in rows['source_events']:
@@ -317,6 +325,10 @@ def rewrite_links(rows, old_org, new_org, fresh):
         for field,child in value.items():
             if child is None or child=='':
                 result[field]=child
+            elif field=='reviewed_inputs' and isinstance(child,list):
+                result[field]=[[link('work_items',key,project),version] for key,version in child]
+            elif field=='linked_inputs' and isinstance(child,list):
+                result[field]=[dict(walk(item,project),id=link('work_items',item['id'],project)) for item in child]
             elif field=='source_versions' and isinstance(child,list):
                 result[field]=[]
                 for basis in child:
@@ -370,9 +382,9 @@ def rewrite_links(rows, old_org, new_org, fresh):
                         data['order']=[link('sources',key,project) for key in data['order']]
                     if kind=='Comment' and data.get('parent'):
                         data['parent']=link('work_items',data['parent'],project)
-                    for field in ('target','estimate','supersedes'):
-                        if isinstance(data.get(field),str) and data[field] in maps['work_items']:
-                            data[field]=link('work_items',data[field],project)
+                    for reference in ('target','estimate','supersedes'):
+                        if isinstance(data.get(reference),str) and data[reference] in maps['work_items']:
+                            data[reference]=link('work_items',data[reference],project)
                 if table=='source_events' and data.get('extraction'):
                     data['extraction']=link('source_extractions',data['extraction'],project)
                 else:
@@ -422,24 +434,35 @@ def insert_rows(conn, table, rows):
     for start in range(0,len(rows),100):
         conn.executemany(sql,[tuple(row.get(column) for column in columns) for row in rows[start:start+100]])
 
-def reconcile_staged_rows(conn, org, expected):
-    """Count destination rows in this transaction, including derived project scopes."""
+def staged_digest(conn, org, expected=None):
+    """Hash scoped destination rows in primary-key order inside the write lock."""
     joins = {
-        'source_extractions': 'source_extractions e JOIN source_versions p ON p.id=e.version',
-        'source_segments': 'source_segments s JOIN source_extractions e ON e.id=s.extraction JOIN source_versions p ON p.id=e.version',
-        'work_versions': 'work_versions v JOIN work_items p ON p.id=v.item',
-        'document_chunks': 'document_chunks c JOIN document_store p ON p.key=c.key',
+        'source_extractions': 'source_extractions t JOIN source_versions p ON p.id=t.version',
+        'source_segments': 'source_segments t JOIN source_extractions e ON e.id=t.extraction JOIN source_versions p ON p.id=e.version',
+        'work_versions': 'work_versions t JOIN work_items p ON p.id=t.item',
+        'document_chunks': 'document_chunks t JOIN document_store p ON p.key=t.key',
     }
+    digest = hashlib.sha256()
     for table in TABLES:
         if table == 'organizations':
-            query = 'SELECT count(*) FROM organizations WHERE id=?'
+            scope = 'organizations t WHERE t.id=?'
         elif 'organization_id' in TABLES[table]:
-            query = f'SELECT count(*) FROM {table} WHERE organization_id=?'
+            scope = f'{table} t WHERE t.organization_id=?'
+            if table == 'audit_events':
+                scope += " AND t.action!='restore.staged'"
         else:
-            source = joins.get(table, f'{table} p')
-            query = f'SELECT count(*) FROM {source} JOIN projects scope ON scope.token=p.project WHERE scope.organization_id=?'
-        if conn.execute(query, (org,)).fetchone()[0] != expected[table]:
+            source = joins.get(table, f'{table} t')
+            alias = 'p' if table in joins else 't'
+            scope = f'{source} JOIN projects scope ON scope.token={alias}.project WHERE scope.organization_id=?'
+        keys = ','.join('t.'+key for key in PRIMARY_KEYS[table] if key != 'offset')
+        count = 0
+        for row in conn.execute(f'SELECT t.* FROM {scope} ORDER BY {keys}', (org,)):
+            digest.update(canonical([table, dict(row)]).encode('utf-8'))
+            digest.update(b'\n')
+            count += 1
+        if expected is not None and count != expected[table]:
             raise ValueError(f'Staged row count mismatch in {table}.')
+    return digest.hexdigest()
 
 
 def main():
@@ -592,15 +615,16 @@ def execute(args, authorize=None):
             conn.execute(f"UPDATE semantic_runs SET evidence_generation=(SELECT evidence_generation FROM projects WHERE token=semantic_runs.project) WHERE project IN ({','.join('?' for _ in project_ids)})",tuple(project_ids))
         project_count=len(project_ids);event_id=f"restore_event_{uuid.uuid4().hex}";request_id=f"restore_req_{uuid.uuid4().hex}"
         generation=conn.execute('SELECT generation FROM organizations WHERE id=?',(new_org,)).fetchone()[0]
-        conn.execute("INSERT INTO audit_events(id,organization_id,project,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,NULL,?,'restore.staged','workspace',?,'success',?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-          (event_id,new_org,owner_id,new_org,request_id,json.dumps({'restore_id':event_id,'manifest_hash':manifest['manifestSha256'],'project_count':project_count,'generation':generation},separators=(',',':'))))
         # Document fragments have been reassembled. Grants and intents are
         # rebuilt from the explicit mapping and the destination owner.
         expected = {table: len(records) for table, records in rows.items()}
         expected.update(organization_members=len(org_member_by_user), members=len(member_by_key),
                         workspace_restore_identity_intents=len(intents))
-        expected['audit_events'] += 1  # restore.staged
-        reconcile_staged_rows(conn, new_org, expected)
+        verified_hash=staged_digest(conn,new_org,expected)
+        inserted=conn.execute("INSERT INTO audit_events(id,organization_id,project,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,NULL,?,'restore.staged','workspace',?,'success',?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+          (event_id,new_org,owner_id,new_org,request_id,json.dumps({'restore_id':event_id,'manifest_hash':manifest['manifestSha256'],'project_count':project_count,'generation':generation,'verified_hash':verified_hash},separators=(',',':'))))
+        if inserted.rowcount!=1:
+            raise ValueError('Staging audit write failed.')
         fk=conn.execute('PRAGMA foreign_key_check').fetchall()
         if fk:raise ValueError(f"Destination foreign_key_check failed with {len(fk)} row(s).")
         conn.commit()

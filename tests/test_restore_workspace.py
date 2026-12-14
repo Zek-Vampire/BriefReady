@@ -42,10 +42,12 @@ class RestoreTests(unittest.TestCase):
     def archive(self, missing=False, oversized=False):
         pages, entries = [], []
         for table, rows in self.rows.items():
-            data = ''.join(canonical(dict(table=table, row=row)) + '\n' for row in rows).encode()
-            descriptor = dict(path=table+'/000001.jsonl', bytes=len(data), count=len(rows), sha256=sha256(data))
-            entries.append(descriptor)
-            pages.append(dict(type='entry', **descriptor, data=base64.urlsafe_b64encode(data).decode().rstrip('=')))
+            for i in range(0,len(rows),40):
+                page=rows[i:i+40]
+                data = ''.join(canonical(dict(table=table, row=row)) + '\n' for row in page).encode()
+                descriptor = dict(path=f'{table}/{len(entries)+1:06}.jsonl', bytes=len(data), count=len(page), sha256=sha256(data))
+                entries.append(descriptor)
+                pages.append(dict(type='entry', **descriptor, data=base64.urlsafe_b64encode(data).decode().rstrip('=')))
         manifest = dict(format='briefready.workspace.v1', schemaVersion=16, organizationId='old',
                         createdAt=NOW, generation=1, entries=entries, entryCount=sum(e['count'] for e in entries),
                         totalBytes=8388609 if oversized else sum(e['bytes'] for e in entries),
@@ -157,6 +159,104 @@ class RestoreTests(unittest.TestCase):
         self.assertNotEqual(run,'run')
         self.assertNotEqual(pair,'pair')
         self.assertIsNone(actor)
+
+    def activate(self,org,error=None):
+        self.conn.commit()
+        before=list(self.conn.iterdump())
+        result=subprocess.run([sys.executable,'-B',ROOT/'scripts/activate_workspace_restore.py',
+            '--persist-to',self.root,'--owner-handle','owner','--organization-id',org,
+            '--confirm','ACTIVATE-RESTORE'],capture_output=True,text=True)
+        if error:
+            self.assertEqual(result.returncode,2)
+            self.assertIn(error,result.stderr)
+            self.assertEqual(before,list(self.conn.iterdump()))
+        else:
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(json.loads(result.stdout)['state'],'active')
+
+    def test_content_change_without_generation_change(self):
+        self.archive()
+        org=self.restore()
+        generation=self.conn.execute('SELECT generation FROM organizations WHERE id=?',(org,)).fetchone()[0]
+        self.conn.execute("UPDATE projects SET source='changed' WHERE organization_id=?",(org,))
+        self.conn.execute('UPDATE organizations SET generation=? WHERE id=?',(generation,org))
+        self.activate(org,'Staged contents changed')
+
+    def test_activation_audit_must_be_persisted(self):
+        self.archive()
+        org=self.restore()
+        self.conn.execute("""CREATE TRIGGER ignore_activation BEFORE INSERT ON audit_events
+          WHEN NEW.action='restore.activated' BEGIN SELECT RAISE(IGNORE); END""")
+        self.activate(org,'Activation audit write failed')
+
+    def test_hostile_envelopes(self):
+        for mode,expected in [('schema','Unsupported archive'),('path','entry path'),
+                              ('base64','valid base64'),('count','Invalid manifest integers'),
+                              ('unknown','Unsupported manifest fields'),('checksum','checksum')]:
+            with self.subTest(mode=mode):
+                self.archive()
+                lines=[json.loads(line) for line in (self.root/'archive').read_text().splitlines()]
+                manifest=lines[0]['manifest']
+                manifest.pop('manifestSha256')
+                if mode=='schema':manifest['schemaVersion']=17
+                if mode=='path':manifest['entries'][0]['path']='../file.jsonl'
+                if mode=='base64':lines[1]['data']='*'
+                if mode=='count':manifest['entryCount']=True
+                if mode=='unknown':manifest['extra']=True
+                if mode=='checksum':lines[1]['sha256']='0'*64
+                manifest['manifestSha256']=sha256(canonical(manifest).encode())
+                (self.root/'archive').write_text(''.join(canonical(line)+'\n' for line in lines))
+                self.restore(expected)
+
+    def test_partial_middle_batch_failure(self):
+        self.rows['entities']=[dict(project='sample',kind='rows',id=str(i),body='{}') for i in range(240)]
+        self.conn.execute("""CREATE TRIGGER stop_middle BEFORE INSERT ON entities
+            WHEN NEW.id='151' BEGIN SELECT RAISE(ABORT,'middle batch aborted'); END""")
+        self.archive()
+        self.restore('middle batch aborted')
+
+    def test_work_reference_remap_in_current_and_historical_bodies(self):
+        original=dict(target='note',title='note',basis=dict(reviewed_inputs=[['note',1]]),
+                      linked_inputs=[dict(id='note',version=1)])
+        self.rows['work_items']=[
+            dict(id=key,project='sample',kind=kind,version=1,status='draft',body=canonical(body),actor=None,at=NOW)
+            for key,kind,body in [('note','Decision',{}),('doc','Artifact',original)]]
+        self.rows['work_versions']=[dict(item='doc',version=1,body=canonical(original),
+            status='draft',actor=None,at=NOW,project='sample')]
+        self.archive()
+        self.restore(new_ids=True)
+        note=self.conn.execute("SELECT id FROM work_items WHERE kind='Decision'").fetchone()[0]
+        self.assertNotEqual(note,'note')
+        for row in self.conn.execute("SELECT body FROM work_items WHERE kind='Artifact' UNION ALL SELECT body FROM work_versions"):
+            body=json.loads(row[0])
+            self.assertEqual(body['title'],'note')
+            self.assertEqual(body['target'],note)
+            self.assertEqual(body['linked_inputs'][0]['id'],note)
+            self.assertEqual(body['basis']['reviewed_inputs'],[[note,1]])
+
+    def test_project_limit(self):
+        self.rows['projects'] += [dict(self.rows['projects'][0],token='p'+str(i)) for i in range(100)]
+        self.archive()
+        self.restore('100-project limit')
+
+    def test_large_workspace(self):
+        import time
+        projects=self.rows['projects']
+        projects.extend(dict(projects[0],token='p'+str(i)) for i in range(99))
+        self.rows['entities']=[dict(project=p['token'],kind='rows',id=str(i),
+            body=canonical(dict(answer='文'*220,lifecycle='Confirmed'))) for p in projects for i in range(95)]
+        self.archive()
+        archive=self.root/'archive'
+        with archive.open() as f: manifest=json.loads(f.readline())['manifest']
+        start=time.perf_counter()
+        org=self.restore(new_ids=True)
+        self.activate(org)
+        duration=time.perf_counter()-start
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM projects WHERE organization_id=?",(org,)).fetchone()[0],100)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM entities WHERE json_extract(body,'$.answer')=?",('文'*220,)).fetchone()[0],9500)
+        self.assertEqual(self.conn.execute('PRAGMA foreign_key_check').fetchall(),[])
+        print('Recovery sample',manifest['entryCount'],manifest['totalBytes'],archive.stat().st_size,
+              round(duration,3),'seconds',self.conn.execute('PRAGMA page_count').fetchone()[0]*self.conn.execute('PRAGMA page_size').fetchone()[0],'DB bytes')
 
     def test_unknown_identity(self):
         self.archive()

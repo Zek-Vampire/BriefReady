@@ -8,6 +8,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy --dry-run",
     "test:worker": "node --test --test-concurrency=1 tests/worker-smoke.test.mjs tests/mutations.test.mjs tests/intelligence-core.test.mjs",
+    "test:phase7:worker": "node tests/phase7-worker.mjs",
+    "test:phase7:analysis-browser": "node tests/analysis-browser.mjs",
     "test:phase7:browser": "node tests/phase7-browser.mjs",
     "test:phase7:restore": "python3 -B -m unittest discover -s tests -p 'test_restore*.py'",
     "test:phase7:semantic": "node --test tests/semantic-lifecycle.test.mjs",

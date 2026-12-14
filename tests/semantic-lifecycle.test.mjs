@@ -1,3 +1,4 @@
+import {checkRoutes} from './phase7-routes.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -10,6 +11,7 @@ test('semantic API progresses through durable vectors, resume, cancel, stale evi
   const dir=mkdtempSync('/tmp/briefready-audit-local-d1-semantic-');
   const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
     import app from './src/index.ts';
+    import {measuredDatabase} from './tests/phase7-metrics.mjs';
     import {GroqPairClassifier} from './src/intelligence/classifier.ts';
     GroqPairClassifier.prototype.classify=async function(pairs){
       const mode=await this.env.DB.prepare("SELECT mode FROM fixture").first("mode");
@@ -24,7 +26,13 @@ test('semantic API progresses through durable vectors, resume, cancel, stale evi
       return results;
     };
     const AI={run:async (_,input)=>({data:input.text.map(()=>Array(384).fill(1))})};
-    export default {fetch:(req,env,ctx)=>app.fetch(req,{...env,AI,GROQ_API_KEY:'fixture'},ctx)};
+    export default {async fetch(req,env,ctx){
+      const metrics={calls:0,statements:0};
+      const response=await app.fetch(req,{...env,AI,DB:measuredDatabase(env.DB,metrics),GROQ_API_KEY:'fixture'},ctx);
+      const copy=new Response(response.body,response);
+      copy.headers.set('x-fixture-d1',JSON.stringify(metrics));
+      return copy;
+    }};
   `},external:['node:crypto'],bundle:true,format:'esm',write:false});
   const mf=new Miniflare({...convertV4MiniflareOptions({modules:true,compatibilityFlags:['nodejs_compat'],script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-12',
     d1Databases:['DB'],bindings:{BRIEFREADY_CSRF_SECRET:randomBytes(32).toString('hex')},
@@ -48,9 +56,13 @@ print(json.dumps(statements))
   await db.prepare("INSERT INTO fixture VALUES('normal')").run();
   const origin='http://127.0.0.1';
   const headers={Origin:origin,'Content-Type':'application/json'};
+  const samples=[];
   async function call(path,body,expected=200){
+    const begin=performance.now();
     const res=await mf.dispatchFetch(origin+path,{headers,method:body?'POST':'GET',body:JSON.stringify(body)});
     const data=await res.json();
+    const metrics=JSON.parse(res.headers.get('x-fixture-d1'));
+    samples.push({...metrics,ms:Math.round(performance.now()-begin)});
     if(expected)assert.equal(res.status,expected,path+' '+JSON.stringify(data).slice(0,300));
     if(res.headers.has('set-cookie'))headers.Cookie=res.headers.get('set-cookie').split(';')[0];
     return {data,status:res.status};
@@ -177,6 +189,7 @@ print(json.dumps(read_outputs(path,dict(manifest_sha256='fixture'))))
   await db.prepare("INSERT INTO notices(id,project,recipient,message,target,at) VALUES(99,?,?,'private notice','artifact',datetime('now'))").bind(token,recipient).run();
   await db.prepare("INSERT INTO work_items VALUES('artifact',?,'Artifact',1,'approved','{}',?,datetime('now'))").bind(token,recipient).run();
   await db.prepare("INSERT INTO snapshots(id,project,label,at,body) VALUES(99,?,'snapshot',datetime('now'),'{}')").bind(token).run();
+  await checkRoutes(t,{db,mf,origin,ownerHeaders,guestHeaders,p,recipient,id,pair:progress.semantic.comparisons[0].id});
   const baseline=await before();
   for(const path of [org+'/members',org+'/projects',org+'/audit',root+'/latest',project+'/findings',
     project+'/sources',project+'/studio/items/artifact/export/json','/api/projects/'+token+'/work/version/99',project+'/studio/traceability','/api/projects/'+token+'/work/history']){
@@ -243,6 +256,32 @@ print(json.dumps(read_outputs(path,dict(manifest_sha256='fixture'))))
   assert.equal(await db.prepare('SELECT page_no FROM workspace_backup_runs WHERE id=?').bind(backup.id).first('page_no'),0);
   await db.prepare("UPDATE members SET role='Owner' WHERE project=?").bind(token).run();
   await call(org+'/backups/'+backup.id+'/cancel',{});
+  // Exercise page-size splitting and a real oversize row on an otherwise
+  // authorized export. Preserve the domain while testing failed downloads.
+  const insertEvent=db.prepare("INSERT INTO events(project,label,at,before,after) VALUES(?, 'limit-fixture',datetime('now'),'',?)");
+  await db.batch([insertEvent.bind(token,'x'.repeat(60000)),insertEvent.bind(token,'y'.repeat(60000)),
+    insertEvent.bind(token,'z'.repeat(98304))]);
+  const job=(await call(org+'/backups',{password:'Local-Only-Password!'},201)).data;
+  let cursor=job.cursor;
+  let eventPages=0, rejectedOversize=false;
+  for(let i=0;i<25 && cursor;i++){
+    const page=await call(org+'/backups/'+job.id+'/entries?cursor='+encodeURIComponent(cursor),undefined,0);
+    if(page.status===413){
+      assert.match(page.data.detail,/single events record/);
+      rejectedOversize=true;
+      break;
+    }
+    assert.equal(page.status,200);
+    assert.ok(page.data.bytes<=98304);
+    if(page.data.path?.startsWith('events/'))eventPages++;
+    cursor=page.data.next_cursor;
+  }
+  assert.equal(rejectedOversize,true);
+  assert.ok(eventPages>=2);
+  assert.ok(cursor);
+  await call(org+'/backups/'+job.id+'/finalize',{manifest:{}},409);
+  await call(org+'/backups/'+job.id+'/cancel',{});
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM events WHERE label='limit-fixture'").first('n'),3);
   const password='Rotated-Local-Password!';
   await call('/api/v1/account/password',{current_password:'Local-Only-Password!',new_password:password});
   await call(root,{revision,mode:'semantic'},403);
@@ -253,4 +292,7 @@ print(json.dumps(read_outputs(path,dict(manifest_sha256='fixture'))))
     await call('/api/v1/account/csrf',undefined,401);
     await call('/api/v1/account/signin',{handle:'semanticfixture',password});
   }
+  const max=key=>Math.max(...samples.map(sample=>sample[key]));
+  t.diagnostic('Measured handler calls '+JSON.stringify({samples:samples.length,maxStatements:max('statements'),
+    maxD1Calls:max('calls'),maxWallMs:max('ms'),p50WallMs:samples.map(x=>x.ms).sort((a,b)=>a-b)[Math.floor(samples.length/2)]}));
 });

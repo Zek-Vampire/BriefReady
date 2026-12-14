@@ -28,6 +28,10 @@
 - The local recovery console binds to 127.0.0.1 on an ephemeral port, checks Host and Origin, and accepts bounded JSON. A valid destination session and personal workspace Owner grant are checked again under the database write lock. Stage and activation each require password confirmation and a session-bound token tied to the archive checksum. The console expires after 15 minutes and locks after five failed password checks. Stop the Worker before opening it. Use an isolated browser profile and a trusted local machine because cookies are shared across ports on the same host.
 - The deployment-wide semantic ceiling is 20 starts per rolling day, counting the existing per-project reservations exactly once. The existing project and account limits are 5 and 20. These are application safety limits. They do not guarantee provider cost or quota eligibility. Each run has at most 200 statements, 500 candidates and 64 classifications. An expired lease cannot commit either success or failure. A run idle for a day transitions to stale on its next step.
 
+Sign-in rechecks the password hash and security version at session creation. Revocation checks the exact target digest in the write transaction. Activity updates require a still-active session. Expired-session cleanup deletes at most 100 rows per authentication request. Throttled recovery exits before password hashing. The UI clears sensitive inputs during backup and password operations and hides previously displayed recovery codes when closing settings or changing passwords.
+
+See the [route inventory](PHASE_7_ROUTES.md) for the distinction between audit entries, security events, operational state and previews.
+
 ## Measurements and remaining checks
 
 Five local Node scrypt samples with N=32768, r=8, p=1 and a 64-byte key consumed 217.720, 159.194, 132.067, 121.453 and 127.621 ms process CPU. Median 132.067 ms. No password settings were weakened. These are local measurements. Worker CPU and provider free-tier eligibility still require independent deployment evidence.

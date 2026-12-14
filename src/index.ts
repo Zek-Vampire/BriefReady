@@ -285,7 +285,7 @@ app.use('/api/*', async (c, next) => {
     const origin = c.req.header('Origin');
     if (!origin) return jsonError(403, 'This action needs a same-origin session.');
     try {
-      if (new URL(origin).origin !== new URL(c.req.url).origin) {
+      if (origin !== new URL(c.req.url).origin) {
         return jsonError(403, 'This action needs a same-origin session.');
       }
     } catch {
@@ -398,7 +398,7 @@ app.get('/api/health', async (c) => {
 app.post('/api/v1/account/signup', async (c) => {
   const env = c.env;
   const body = await jsonObject<{ handle: string; password: string }>(c.req);
-  if (!/^[a-zA-Z0-9_.-]{3,48}$/.test(body.handle || '') || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+  if (typeof body.handle !== 'string' || !/^[a-zA-Z0-9_.-]{3,48}$/.test(body.handle) || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
     return jsonError(422, 'Enter a valid handle and a password between 12 and 128 characters.');
   }
   const signupIp = (c.req.header('cf-connecting-ip') || 'local').slice(0, 80);
@@ -415,7 +415,7 @@ app.post('/api/v1/account/signup', async (c) => {
   const expires = now + SESSION_TTL_SECONDS;
   try {
     await env.DB.batch([
-      env.DB.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
+      env.DB.prepare('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE expires <= ? LIMIT 100)').bind(now),
       env.DB.prepare('INSERT INTO users(id,handle,password_hash,created) VALUES(?,?,?,?)').bind(userId, handle, encoded, stamp),
       env.DB.prepare(`INSERT INTO organizations(id,name,kind,created) VALUES(?,?,'personal',?)`).bind(`personal:${userId}`, `${handle}'s workspace`, stamp),
       env.DB.prepare(`INSERT INTO organization_members(organization_id,user_id,role,created) VALUES(?,?,'Owner',?)`).bind(`personal:${userId}`, userId, stamp),
@@ -433,7 +433,7 @@ app.post('/api/v1/account/signup', async (c) => {
 app.post('/api/v1/account/signin', async (c) => {
   const env = c.env;
   const body = await jsonObject<{ handle: string; password: string }>(c.req);
-  if (!/^[a-zA-Z0-9_.-]{3,48}$/.test(body.handle || '') || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+  if (typeof body.handle !== 'string' || !/^[a-zA-Z0-9_.-]{3,48}$/.test(body.handle) || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
     return jsonError(422, 'Invalid handle or password.');
   }
   const ip = (c.req.header('cf-connecting-ip') || 'local').slice(0, 80);
@@ -458,7 +458,7 @@ app.post('/api/v1/account/signin', async (c) => {
   const digest = await sha256Hex(raw);
   const expires = now + SESSION_TTL_SECONDS;
   const statements: D1PreparedStatement[] = [
-    env.DB.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
+    env.DB.prepare('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE expires <= ? LIMIT 100)').bind(now),
   ];
   if (verification.needsRehash) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -467,7 +467,9 @@ app.post('/api/v1/account/signin', async (c) => {
       .bind(upgradedHash, row.id, row.password_hash));
   }
   statements.push(env.DB.prepare(`INSERT INTO sessions(digest,user_id,expires,id,created,last_seen,security_version) VALUES(?,?,?,?,?,?,?)`).bind(digest,row.id,expires,uid(),nowIso(),nowIso(),row.security_version));
-  await env.DB.batch(statements);
+  await atomicMutation(env.DB,
+    'SELECT 1 FROM users WHERE id=? AND security_version=? AND password_hash=?',
+    [row.id,row.security_version,row.password_hash],statements);
   c.header('Set-Cookie', cookieHeaderValue(raw, c.req.url));
   return c.json({ id: row.id, handle: row.handle });
 });
@@ -515,7 +517,7 @@ app.delete('/api/v1/account/sessions/:id',async(c)=>{
   await atomicMutation(c.env.DB,ACTIVE_SESSION_SQL,[user.id,digest],[
     c.env.DB.prepare(`DELETE FROM sessions WHERE id=? AND user_id=?`).bind(id,user.id),
     c.env.DB.prepare(`INSERT INTO security_events(id,user_id,action,outcome,request_id,detail,at) VALUES(?,?,?,'success',?,?,?)`).bind(uid(),user.id,'session_revoked',uid(),JSON.stringify({session_id:id}),nowIso()),
-  ]);
+  ],[{sql:'SELECT 1 FROM sessions WHERE id=? AND user_id=? AND digest=?',values:[id,user.id,target.digest]}]);
   if(target.digest===digest)c.header('Set-Cookie',clearCookieHeader(c.req.url));
   return c.json({revoked:true,current:target.digest===digest});
 });
@@ -576,7 +578,8 @@ app.post('/api/v1/account/recovery/reset',async(c)=>{
   const ipAllowed=await consumeAuthRateLimit(c.env.DB,'recovery-ip:'+await sha256Hex(ip),20,900);
   const accountAllowed=await consumeAuthRateLimit(c.env.DB,scope,5,900);
   const validShape=/^[a-z0-9_.-]{3,48}$/.test(handle)&&typeof body.code==='string'&&/^[a-f0-9]{32}$/i.test(body.code)&&typeof body.new_password==='string'&&body.new_password.length>=12&&body.new_password.length<=128;
-  if(!ipAllowed||!accountAllowed||!validShape){await burnPasswordHash('Invalid recovery attempt.');await appendSecurityEvent(c.env.DB,null,'recovery_reset','denied',{handle_hash:await sha256Hex(handle||'invalid')});return generic();}
+  if(!ipAllowed||!accountAllowed)return generic();
+  if(!validShape){await burnPasswordHash('Invalid recovery attempt.');await appendSecurityEvent(c.env.DB,null,'recovery_reset','denied',{handle_hash:await sha256Hex(handle||'invalid')});return generic();}
   const user=await c.env.DB.prepare(`SELECT id FROM users WHERE handle=?`).bind(handle).first<any>();
   if(!user){await burnPasswordHash('Invalid recovery attempt.');await appendSecurityEvent(c.env.DB,null,'recovery_reset','denied',{handle_hash:await sha256Hex(handle)});return generic();}
   const normalizedCode=body.code!.toLowerCase(); const codeDigest=await sha256Hex('briefready:recovery:v1:'+normalizedCode); const code=await c.env.DB.prepare(`SELECT batch_id FROM account_recovery_codes WHERE digest=? AND user_id=? AND used_at IS NULL`).bind(codeDigest,user.id).first<any>();
@@ -842,7 +845,7 @@ app.post('/api/projects', async (c) => {
   const user = shared ? await requireAuth(env.DB, cookie ?? '') : await getIdentity(env.DB, cookie ?? '');
 
   const body = await jsonObject<{ name?: string; project_type?: string; use_groq?: boolean; source: string; allow_local_fallback?: boolean; organization_id?: string }>(c.req);
-  const source = (body.source || '').trim();
+  const source = typeof body.source==='string' ? body.source.trim() : '';
   if (!source || source.length > 8000) return jsonError(422, 'Enter a client request of up to 8,000 characters.');
 
   const token = randomToken(24);

@@ -33,7 +33,9 @@ export async function getIdentity(db: D1Database, cookieValue: string): Promise<
        AND julianday(s.last_seen)>julianday('now','-30 minutes')`
   ).bind(digest, nowUnix()).all<{ id: string; handle: string }>();
   const user = firstRow(result) ?? null;
-  if (user) await db.prepare(`UPDATE sessions SET last_seen=? WHERE digest=? AND expires>? AND julianday(last_seen)<julianday('now','-5 minutes')`)
+  if (user) await db.prepare(`UPDATE sessions SET last_seen=? WHERE digest=? AND expires>?
+    AND security_version=(SELECT security_version FROM users WHERE id=sessions.user_id)
+    AND julianday(last_seen)>julianday('now','-30 minutes') AND julianday(last_seen)<julianday('now','-5 minutes')`)
     .bind(nowIso(),digest,nowUnix()).run();
   return user;
 }

@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 
 
-from restore_workspace import find_d1
+from restore_workspace import find_d1, staged_digest
 
 
 def main():
@@ -35,7 +35,9 @@ def execute(args, authorize=None):
         owner = conn.execute('SELECT id FROM users WHERE handle=? COLLATE NOCASE', (args.owner_handle,)).fetchone()
         if not owner:
             raise ValueError('Activation owner does not exist in the local D1.')
-        organization = conn.execute("""SELECT o.id,a.id AS stage_id FROM organizations o
+        organization = conn.execute("""SELECT o.id,a.id AS stage_id,
+            json_extract(a.detail,'$.verified_hash') AS verified_hash,
+            json_extract(a.detail,'$.manifest_hash') AS manifest_hash FROM organizations o
             JOIN audit_events a ON a.organization_id=o.id AND a.resource_id=o.id
             WHERE o.id=? AND o.kind='team' AND o.archived_at IS NOT NULL
               AND a.action='restore.staged' AND a.actor=? AND a.outcome='success'
@@ -44,6 +46,8 @@ def execute(args, authorize=None):
               AND NOT EXISTS(SELECT 1 FROM audit_events WHERE organization_id=o.id AND action='restore.activated')""", (args.organization_id,owner['id'])).fetchone()
         if not organization:
             raise ValueError('Organization is not a staged restore.')
+        if organization['verified_hash'] != staged_digest(conn,args.organization_id):
+            raise ValueError('Staged contents changed or lack verification. Stage a fresh copy.')
         owner_id = owner['id']
         if not conn.execute("SELECT 1 FROM organization_members WHERE organization_id=? AND user_id=? AND role='Owner'", (args.organization_id, owner_id)).fetchone():
             raise ValueError('Activation owner is not an Owner of this staged workspace.')
@@ -58,7 +62,9 @@ def execute(args, authorize=None):
         if changed != 1:
             raise ValueError('Staged workspace changed during activation.')
         event_id = f"restore_event_{uuid.uuid4().hex}"
-        conn.execute("INSERT INTO audit_events(id,organization_id,project,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,NULL,?,'restore.activated','workspace',?,'success',?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", (event_id, args.organization_id, owner_id, args.organization_id, f"restore_req_{uuid.uuid4().hex}", json.dumps({'restore_id': organization['stage_id']}, separators=(',', ':'))))
+        inserted = conn.execute("INSERT INTO audit_events(id,organization_id,project,actor,action,resource_type,resource_id,outcome,request_id,detail,at) VALUES(?,?,NULL,?,'restore.activated','workspace',?,'success',?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", (event_id, args.organization_id, owner_id, args.organization_id, f"restore_req_{uuid.uuid4().hex}", json.dumps({'restore_id': organization['stage_id'], 'manifest_hash': organization['manifest_hash']}, separators=(',', ':'))))
+        if inserted.rowcount!=1:
+            raise ValueError('Activation audit write failed.')
         conn.commit()
         return {'state': 'active', 'organization_id': args.organization_id}
     except Exception:

@@ -5,10 +5,11 @@ The isolated recovery workflow runs locally. Hosted restore remains disabled. Re
 ## Verified locally
 
 - Worker TypeScript and React TypeScript/Vite production builds passed. The sequential Worker suite passed 21 tests with zero skipped. The two upgrade fixtures passed from versions 0007 and 0009 through 0016.
-- Eleven offline recovery tests passed. Two separate Chrome journeys covered the application with a real local Worker and the analysis hook with controlled responses. A separate Miniflare integration exercised the real semantic handlers and D1 with fixture providers.
-- All 334 Anushree tests passed in 20.66 seconds, including the evaluator tests. The sandboxed run stalled in the TestClient event loop. A local run with socket access and temporary databases completed.
-- The Chrome drill restored 23 records, 10,693 decoded bytes, an uploaded file and artifact basis. The verified snapshot was 14.456 seconds old at simulated loss. Recovery through activation checks took 1.534 seconds on a pre-provisioned destination. These are fixture measurements only.
+- Eighteen offline recovery tests passed. Two separate Chrome journeys covered the application with a real local Worker and the analysis hook with controlled responses. A separate Miniflare integration exercised the real semantic handlers and D1 with fixture providers.
+- All 334 Anushree tests passed in 19.85 seconds, including the evaluator tests. The sandboxed run stalled in the TestClient event loop. A local run with socket access and temporary databases completed.
+- The Chrome drill restored 25 records, 11,897 decoded bytes, an uploaded file and artifact basis. The verified snapshot was 15.940 seconds old at simulated loss. Recovery through activation checks took 1.791 seconds on a pre-provisioned destination. These are fixture measurements only.
 - The protected database SHA-256 remained 7e2cb7b7b61d2db9420b3850fc64d764e6ff29b7d8c5f787f34539cb385572b9. No remote D1, live AI, deployment, commit or push was used.
+- The [route review](PHASE_7_ROUTES.md) matches 95 registrations. Access checks, concurrent revocation, oversized export rejection and a 100-project offline restore passed. See the acceptance matrix for measurement boundaries.
 
 ## Remaining gates
 
@@ -57,3 +58,7 @@ The isolated recovery workflow runs locally. Hosted restore remains disabled. Re
 - tests/phase7-browser.mjs
 - tests/semantic-lifecycle.test.mjs
 - tests/test_restore_workspace.py
+- docs/PHASE_7_ROUTES.md
+- tests/phase7-metrics.mjs
+- tests/phase7-routes.mjs
+- tests/phase7-worker.mjs

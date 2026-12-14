@@ -25,23 +25,30 @@ if (!localD1Persist.startsWith('/tmp/briefready-audit-local-d1-')) {
 }
 let reviewerCookie;
 
+// The synchronous offline drill can outlive an idle keep-alive socket.
+// Use fresh local connections rather than replaying a failed request.
+function localFetch(url, init) {
+  return fetch(url, {...init,headers:{...init.headers,Connection:'close'}});
+}
+
 function executeLocalD1(command) {
-  // Invoke the installed Wrangler CLI directly (no npx/npm network lookup) and
-  // keep every fixture write synchronous against this test's single D1 path.
-  execFileSync(process.execPath, [
-    'node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'briefready-db',
-    '--local', '--persist-to', localD1Persist, '--command', command,
-  ], {
-    cwd: process.cwd(),
-    stdio: 'ignore',
-    env: { ...process.env, XDG_CONFIG_HOME: '/tmp/briefready-wrangler-config' },
-  });
+  executeLocalD1At(localD1Persist,command);
 }
 
 function executeLocalD1At(persist,command) {
-  execFileSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','execute','briefready-db','--local','--persist-to',persist,'--command',command],{
-    cwd:process.cwd(),stdio:'ignore',env:{...process.env,XDG_CONFIG_HOME:'/tmp/briefready-wrangler-config',WRANGLER_SEND_METRICS:'false'},
-  });
+  // Between completed requests, write the fixture under SQLite's writer
+  // lock without starting a second Wrangler against the live test directory.
+  execFileSync('python3',['-B','-c',`
+from scripts.restore_workspace import find_d1
+from pathlib import Path
+import sqlite3,sys
+db=sqlite3.connect(find_d1(Path(sys.argv[1])),timeout=5)
+try:
+    db.execute('PRAGMA foreign_keys=ON')
+    db.executescript('BEGIN IMMEDIATE;'+sys.argv[2]+';COMMIT;')
+finally:
+    db.close()
+`,persist,command]);
 }
 
 function queryLocalD1At(persist, query, ...params) {
@@ -54,11 +61,11 @@ async function request(path, method = 'GET', body, cookie, origin = base) {
   const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
   let csrfToken;
   if (cookie && unsafe) {
-    const csrf = await fetch(base + '/api/v1/account/csrf', { headers: { Cookie: cookie } });
+    const csrf = await localFetch(base + '/api/v1/account/csrf', { headers: { Cookie: cookie } });
     const data = await csrf.json().catch(() => ({}));
     csrfToken = data.token;
   }
-  const response = await fetch(base + path, {
+  const response = await localFetch(base + path, {
     method,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -73,9 +80,9 @@ async function request(path, method = 'GET', body, cookie, origin = base) {
 }
 
 async function upload(path, bytes, cookie) {
-  const csrf = await fetch(base + '/api/v1/account/csrf', { headers: { Cookie: cookie } });
+  const csrf = await localFetch(base + '/api/v1/account/csrf', { headers: { Cookie: cookie } });
   const csrfData = await csrf.json().catch(() => ({}));
-  const response = await fetch(base + path, {
+  const response = await localFetch(base + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream', Cookie: cookie, Origin: base, ...(csrfData.token ? { 'X-CSRF-Token': csrfData.token } : {}) },
     body: bytes,
@@ -90,13 +97,13 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
   assert.equal(health.data.status, 'healthy');
 
   await t.test('returns client errors for malformed JSON instead of a Worker 500', async () => {
-    const malformed = await fetch(base + '/api/v1/account/signup', {
+    const malformed = await localFetch(base + '/api/v1/account/signup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: base },
       body: '{',
     });
     assert.equal(malformed.status, 400);
-    const scalar = await fetch(base + '/api/v1/account/signup', {
+    const scalar = await localFetch(base + '/api/v1/account/signup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: base },
       body: 'null',
@@ -113,9 +120,9 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
   assert.equal(csrfResponse.response.status, 200);
   assert.match(csrfResponse.data.token, /^[a-f0-9]{64}$/);
   assert.match(csrfResponse.response.headers.get('cache-control') || '', /no-store/i);
-  const csrfMissing = await fetch(base + '/api/v1/account/signout', { method:'POST', headers:{Origin:base,Cookie:ownerCookie,'Content-Type':'application/json'}, body:'{}' });
+  const csrfMissing = await localFetch(base + '/api/v1/account/signout', { method:'POST', headers:{Origin:base,Cookie:ownerCookie,'Content-Type':'application/json'}, body:'{}' });
   assert.equal(csrfMissing.status,403,'authenticated writes require the session-bound CSRF token');
-  const noOriginSignup = await fetch(base + '/api/v1/account/signup', { method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle:`badorigin${suffix}`.slice(0,48),password}) });
+  const noOriginSignup = await localFetch(base + '/api/v1/account/signup', { method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle:`badorigin${suffix}`.slice(0,48),password}) });
   assert.equal(noOriginSignup.status,403,'unauthenticated writes require a strict same-origin header');
 
   const ownerSignin = await request('/api/v1/account/signin', 'POST', { handle: ownerHandle, password });
@@ -324,7 +331,7 @@ test('Worker auth, project isolation, revisions, collaboration, and frontend con
     const valid=await request('/api/v1/account/recovery/reset','POST',{handle:recoveryHandle,code:issued.data.codes[0].toUpperCase(),new_password:newPassword});
     assert.equal(valid.response.status,200);
     assert.deepEqual(valid.data,invalid.data,'valid and invalid recovery attempts have identical public responses');
-    const staleCookie=await fetch(base+'/api/v1/account/recovery/reset',{method:'POST',headers:{'Content-Type':'application/json',Origin:base,Cookie:'br_session=expired-session-token'},body:JSON.stringify({handle:recoveryHandle,code:issued.data.codes[0],new_password:newPassword})});
+    const staleCookie=await localFetch(base+'/api/v1/account/recovery/reset',{method:'POST',headers:{'Content-Type':'application/json',Origin:base,Cookie:'br_session=expired-session-token'},body:JSON.stringify({handle:recoveryHandle,code:issued.data.codes[0],new_password:newPassword})});
     assert.equal(staleCookie.status,200,'recovery ignores an expired cookie and does not require session CSRF');
     assert.deepEqual(await staleCookie.json(),valid.data);
     const recoveredSignin=await request('/api/v1/account/signin','POST',{handle:recoveryHandle,password:newPassword});

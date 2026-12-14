@@ -24,17 +24,15 @@ npm run test:phase7:upgrade
 npm run test:phase7:semantic
 npm run test:phase7:restore
 npm run test:phase7:browser
-node tests/analysis-browser.mjs
+npm run test:phase7:analysis-browser
+npm run test:phase7:worker
 GROQ_API_KEY='' Siddharth/.venv/bin/python -B -m pytest -q -p no:cacheprovider Anushree/
 ```
 
-The sequential Worker suite requires a separate local Worker on an unused port with the same fresh persistence directory. Use a temporary config outside the repository with the absolute src/index.ts path, the local DB binding, a random 32-byte hex BRIEFREADY_CSRF_SECRET and no AI or Groq binding. Keep the config private. Use the repository D1 binding identity so the suite's fixture subprocesses target the same local database.
+The Worker runner creates a local-only config with a random CSRF secret, disposable persistence, ephemeral port and no inference bindings. Fixture changes use a local SQLite transaction in that directory. Each smoke request uses a fresh connection to avoid reusing a socket closed during synchronous offline drills. Mutations are never retried.
 
-```sh
-export BRIEFREADY_TEST_D1_PERSIST=$(mktemp -d /tmp/briefready-audit-local-d1-phase7-XXXXXX)
-export BRIEFREADY_TEST_URL=http://127.0.0.1:8806
-node node_modules/wrangler/bin/wrangler.js d1 migrations apply briefready-db --local --persist-to "$BRIEFREADY_TEST_D1_PERSIST"
-node node_modules/wrangler/bin/wrangler.js dev --local --config "$LOCAL_CONFIG" --persist-to "$BRIEFREADY_TEST_D1_PERSIST" --port 8806
-# In a second shell with those same two exported test variables
-npm run test:worker
-```
+## Access and resource evidence
+
+The [route review](PHASE_7_ROUTES.md) covers 95 literal templates. The suite checked 88 anonymous denials, 80 foreign-resource denials, 52 invalid origins and 49 missing CSRF tokens. Signup, signin and recovery reset use credentials. Health, metadata, session lookup and signout have separate public behavior. The before/after database fingerprint excludes sessions, rate limits, security events and the embedding cache. Two simultaneous revocations of the same session produced one success, one security event and an unusable session.
+
+Across 115 instrumented local handler requests the median elapsed time was 21 ms and maximum 157 ms. Per-request maxima were 18 D1 calls and 35 submitted statements counting batch members separately. This sample excludes the direct access matrix and is neither CPU time nor a bound on production traffic. The export fixture split two 60,000-character events across pages, rejected a single oversized serialized event with HTTP 413, refused finalization and preserved the source events after cancellation.

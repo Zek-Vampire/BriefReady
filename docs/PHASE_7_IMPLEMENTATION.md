@@ -41,6 +41,8 @@ Existing organization projects still require explicit project membership. Studio
 
 Rollout still requires independent labels, operator review of legacy ownership, retention policy and deployed resource testing. Production restore is disabled.
 
+The [acceptance matrix](PHASE_7_ACCEPTANCE_MATRIX.md) records local route coverage and D1 measurements. The [recovery runbook](PHASE_7_BACKUP_RESTORE.md) describes the required staging digest and the artifact history checks.
+
 ## Phase 8 adapter seam
 
 Future integrations should take an organization and project scope, check the caller's project capability, reference an approved requirement revision, accept an idempotency key, map an external identity, and append an audit event. This work does not implement OAuth, webhooks, issue creation, credentials, or provider calls.
