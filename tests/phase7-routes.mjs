@@ -59,6 +59,16 @@ export async function checkRoutes(t,{db,mf,origin,ownerHeaders,guestHeaders,p,re
   const counts={registered:0,anonymous:0,foreign:0,origin:0,csrf:0};
   for(const {method,path} of inventory()){
     counts.registered++;
+    if(['/api/integrations/callback/github','/api/integrations/callback/jira'].includes(path)){
+      const response=await mf.dispatchFetch(origin+path);
+      assert.equal(response.status,200);
+      assert.match(response.headers.get('content-security-policy'),/default-src 'none'/);
+      continue;
+    }
+    if(['/api/integrations/webhooks/github','/api/integrations/webhooks/jira'].includes(path)){
+      assert.equal((await api(method,path,{})).status,503);
+      continue;
+    }
     const key=path.includes('/notifications/')?99:path.includes('/items/')?'artifact':requirement;
     const values={...params,key,id:path.includes('/sessions/')?session.id:backup.data.id};
     const url=path.replace(/:(\w+)/g,(_,name)=>{

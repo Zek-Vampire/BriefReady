@@ -23,11 +23,11 @@ function execute(configPath,persist,sql){
   return payload.flatMap((result)=>result.results||[]);
 }
 
-test('migrations 0010–0016 reconcile seeded 0009-era workspaces without losing domain history',()=>{
+test('migrations 0010–0017 reconcile seeded 0009-era workspaces without losing domain history',()=>{
   const base=mkdtempSync(join(tmpdir(),'briefready-audit-local-d1-upgrade-'));
   const persist=join(base,'persist');const legacyDir=join(base,'legacy-migrations');const currentDir=join(base,'current-migrations');
   mkdirSync(legacyDir,{recursive:true});mkdirSync(currentDir,{recursive:true});
-  const migrationFiles=Array.from({length:16},(_,i)=>`${String(i+1).padStart(4,'0')}_`).map((prefix)=>readdirSync(join(root,'migrations')).find(file=>file.startsWith(prefix)));
+  const migrationFiles=Array.from({length:17},(_,i)=>`${String(i+1).padStart(4,'0')}_`).map((prefix)=>readdirSync(join(root,'migrations')).find(file=>file.startsWith(prefix)));
   for(const file of migrationFiles.slice(0,9))cpSync(join(root,'migrations',file),join(legacyDir,file));
   for(const file of migrationFiles.slice(9))cpSync(join(root,'migrations',file),join(currentDir,file));
   const legacyConfig=config(base,'./legacy-migrations','legacy');const currentConfig=config(base,'./current-migrations','current');
@@ -113,11 +113,11 @@ test('migrations 0010–0016 reconcile seeded 0009-era workspaces without losing
   }finally{if(completed)rmSync(base,{recursive:true,force:true});else process.stderr.write(`Retained failed migration fixture at ${base}\n`);}
 });
 
-test('migrations 0008–0016 upgrade a seeded 0007 semantic workspace without losing reviews',()=>{
+test('migrations 0008–0017 upgrade a seeded 0007 semantic workspace without losing reviews',()=>{
   const base=mkdtempSync(join(tmpdir(),'briefready-audit-local-d1-upgrade-0007-'));
   const persist=join(base,'persist');const legacyDir=join(base,'legacy-migrations');const currentDir=join(base,'current-migrations');
   mkdirSync(legacyDir,{recursive:true});mkdirSync(currentDir,{recursive:true});
-  const migrationFiles=Array.from({length:16},(_,i)=>`${String(i+1).padStart(4,'0')}_`).map((prefix)=>readdirSync(join(root,'migrations')).find(file=>file.startsWith(prefix)));
+  const migrationFiles=Array.from({length:17},(_,i)=>`${String(i+1).padStart(4,'0')}_`).map((prefix)=>readdirSync(join(root,'migrations')).find(file=>file.startsWith(prefix)));
   for(const file of migrationFiles.slice(0,7))cpSync(join(root,'migrations',file),join(legacyDir,file));
   for(const file of migrationFiles.slice(7))cpSync(join(root,'migrations',file),join(currentDir,file));
   const legacyConfig=config(base,'./legacy-migrations','legacy');const currentConfig=config(base,'./current-migrations','current');let completed=false;

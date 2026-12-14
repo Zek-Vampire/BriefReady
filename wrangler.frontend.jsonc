@@ -16,6 +16,7 @@
     "not_found_handling": "single-page-application"
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
   }
 }

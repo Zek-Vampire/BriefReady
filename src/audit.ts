@@ -1,7 +1,9 @@
 import { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { nowIso, uid } from './crypto';
+const integrationFields = ['provider','destination','site','connection','operation','requirement','hash','external','previous','status','service'] as const;
 
 export type AuditAction =
+  | 'integration.connected' | 'integration.disconnected' | 'integration.intent' | 'integration.linked' | 'integration.sync' | 'integration.review' | 'integration.webhook' | 'integration.rejected' | 'integration.reconcile' | 'integration.paused' | 'integration.sending' | 'integration.uncertain' | 'integration.failed' | 'integration.retryable'
   | 'work.created' | 'work.updated' | 'work.compared'
   | 'project.created' | 'project.updated'
   | 'organization.created' | 'organization.invitation_created' | 'organization.invitation_accepted'
@@ -18,6 +20,20 @@ type AuditResource = { type: string; id: string | null };
 type AuditContext = { organizationId: string; projectId?: string | null; actorId: string | null };
 
 const detailAllowlist: Record<AuditAction, readonly string[]> = {
+  'integration.connected': integrationFields,
+  'integration.disconnected': integrationFields,
+  'integration.intent': integrationFields,
+  'integration.linked': integrationFields,
+  'integration.sync': integrationFields,
+  'integration.review': integrationFields,
+  'integration.webhook': integrationFields,
+  'integration.rejected': integrationFields,
+  'integration.reconcile': integrationFields,
+  'integration.paused': integrationFields,
+  'integration.sending': integrationFields,
+  'integration.uncertain': integrationFields,
+  'integration.failed': integrationFields,
+  'integration.retryable': integrationFields,
   'work.created':['version'], 'work.updated':['version'], 'work.compared':['count'],
   'project.created': ['revision'], 'project.updated': ['revision'],
   'organization.created': [], 'organization.invitation_created': ['role'], 'organization.invitation_accepted': ['role'],

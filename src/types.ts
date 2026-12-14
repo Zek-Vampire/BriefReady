@@ -353,6 +353,15 @@ export interface SourceEvidence {
 import type { Hono } from 'hono';
 
 export interface Env {
+  DELIVERY_KEY?: string;
+  DELIVERY_KEY_ID?: string;
+  DELIVERY_ORIGIN?: string;
+  GH_CLIENT_ID?: string;
+  GH_CLIENT_SECRET?: string;
+  GH_PRIVATE_KEY?: string;
+  GH_WEBHOOK_SECRET?: string;
+  JIRA_CLIENT_ID?: string;
+  JIRA_CLIENT_SECRET?: string;
   DB: D1Database;
   AI?: Ai;
   GROQ_API_KEY?: string;

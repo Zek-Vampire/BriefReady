@@ -55,6 +55,11 @@ export async function roleOf(db: D1Database, project: string, userId: string): P
 }
 
 export const CAPS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'integration.read': new Set(['Owner', 'Editor', 'Reviewer', 'Viewer']),
+    'integration.manage': new Set(['Owner']),
+    'integration.publish': new Set(['Owner']),
+    'integration.sync': new Set(['Owner', 'Editor']),
+    'integration.review': new Set(['Owner']),
     'project.read': new Set(['Owner', 'Editor', 'Reviewer', 'Viewer']),
     'project.update': new Set(['Owner', 'Editor']),
     'requirement.create': new Set(['Owner', 'Editor']),

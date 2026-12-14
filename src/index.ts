@@ -18,6 +18,7 @@ import {
   scopeDiff, groqComplete,
 } from './services';
 import { workspaceProjection, prepareRequirementApproval, workCommand } from './work';
+import { registerIntegrations } from "./integrations/routes";
 import { registerSourceRoutes } from './sources';
 import { registerStudioRoutes } from './studio';
 import { registerBackupRoutes } from './backups';
@@ -281,6 +282,7 @@ app.use('/api/*', async (c, next) => {
   // Cookie-authenticated writes require a complete same-origin match. Host-only
   // comparisons miss scheme changes and accept requests that omit Origin.
   const method = c.req.method.toUpperCase();
+  if (method === 'POST' && ['/api/integrations/webhooks/github','/api/integrations/webhooks/jira'].includes(new URL(c.req.url).pathname)) return next();
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
     const origin = c.req.header('Origin');
     if (!origin) return jsonError(403, 'This action needs a same-origin session.');
@@ -2149,6 +2151,7 @@ app.get('/api/v1/projects/:token/clarification/next', async (c) => {
 // Register modular v1 routes (sources & studio)
 // ============================================================================
 
+registerIntegrations(app, consumeAuthRateLimit);
 registerSourceRoutes(app);
 registerStudioRoutes(app);
 registerBackupRoutes(app);

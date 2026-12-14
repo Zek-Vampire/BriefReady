@@ -13,7 +13,8 @@
     "test:phase7:browser": "node tests/phase7-browser.mjs",
     "test:phase7:restore": "python3 -B -m unittest discover -s tests -p 'test_restore*.py'",
     "test:phase7:semantic": "node --test tests/semantic-lifecycle.test.mjs",
-    "test:phase7:upgrade": "node --test tests/migration-upgrade-smoke.test.mjs"
+    "test:phase7:upgrade": "node --test tests/migration-upgrade-smoke.test.mjs",
+    "test:phase8": "node tests/integrations-contracts.test.mjs && node --test tests/integrations.test.mjs && python3 -B tests/test_delivery_groups.py"
   },
   "dependencies": {
     "hono": "^4.6.0"

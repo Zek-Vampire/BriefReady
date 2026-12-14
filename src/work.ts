@@ -29,7 +29,7 @@ const FIELD_NAMES = new Set([
 const ASSET_ACCESS = new Set(['Not requested', 'Awaiting client', 'Received', 'Under review', 'Approved', 'Not required']);
 const INTEGRATION_ACCESS = new Set(['Unverified', 'Awaiting access', 'Ready', 'Not required']);
 
-function applies(row: any, byId: Map<string, any>): boolean {
+export function applies(row: any, byId: Map<string, any>): boolean {
   let current: any = row;
   const seen = new Set<string>();
   while (current?.parent) {

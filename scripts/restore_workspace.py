@@ -122,6 +122,9 @@ def load_archive(path: Path):
         raise ValueError('The first JSONL record must be the manifest.')
     manifest=envelope['manifest']
     required={'format','schemaVersion','organizationId','generation','createdAt','entries','totalBytes','entryCount','tableCounts','manifestSha256'}
+    if manifest.get('schemaVersion')==17:
+        if manifest.get('deliveryHistory')!='audit-only':raise ValueError('Unsupported archive delivery history.')
+        required.add('deliveryHistory')
     if not required<=set(manifest) or set(manifest)-required-{'auditCutoff','exclusions'}:
         raise ValueError('Unsupported manifest fields.')
     if any(type(manifest[k]) is not int or manifest[k]<0 for k in ('schemaVersion','generation','entryCount','totalBytes')):
@@ -129,7 +132,7 @@ def load_archive(path: Path):
     if not isinstance(manifest['createdAt'],str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z',manifest['createdAt']):
         raise ValueError('Invalid snapshot timestamp.')
     digest=manifest.pop('manifestSha256',None)
-    if manifest.get('format')!='briefready.workspace.v1' or manifest.get('schemaVersion')!=16:
+    if manifest.get('format')!='briefready.workspace.v1' or manifest.get('schemaVersion') not in (16,17):
         raise ValueError('Unsupported archive format or schema version.')
     if not isinstance(digest,str) or sha256(canonical(manifest).encode('utf-8'))!=digest:
         raise ValueError('Manifest checksum verification failed.')
@@ -575,6 +578,8 @@ def execute(args, authorize=None):
             row['action']='imported.'+row['action']
             try:detail=json.loads(row['detail'] or '{}')
             except Exception:detail={}
+            if row['resource_type']=='integration':
+                detail['connection_state']='disconnected'
             detail['restore_provenance']={'source_event_id':old_id,'source_organization':old_org,'historical_actor_label':safe_label(next((source for source,target in mapping.items() if target==row['actor']),'')) if row['actor'] else 'Historical user (unmapped)'}
             row['detail']=json.dumps(detail,ensure_ascii=False,separators=(',',':'))
         # Autoincrement IDs are generated afresh in the destination database.

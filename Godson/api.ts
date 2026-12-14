@@ -48,13 +48,14 @@ async function csrfToken(): Promise<string> {
   throw new ApiError("Your session changed while loading its security token. Try the action again.", 409, "session_changed");
 }
 
-export async function apiRequest(path: string, method = "GET", body?: unknown): Promise<any> {
+export async function apiRequest(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<any> {
   const unsafe = !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
   const publicCredential = PUBLIC_CREDENTIAL_PATHS.has(path);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (unsafe && !publicCredential) headers["X-CSRF-Token"] = await csrfToken();
   const response = await fetch(path, {
+    signal,
     method,
     credentials: publicCredential && path.endsWith("/recovery/reset") ? "omit" : "same-origin",
     cache: "no-store",

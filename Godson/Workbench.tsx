@@ -1,3 +1,4 @@
+import {Integrations} from "./Integrations";
 import React, { useEffect, useState } from "react";
 import { Project } from "../Anushree/compiler";
 import { request } from "./Account";
@@ -154,6 +155,7 @@ export function Workbench({
         <h2>{tab}</h2>
         {tab === "Delivery" && (
           <>
+            <Integrations key={p.token} p={p} />
             <Impact p={p} base={base} run={run} />
             <ScenarioCompare base={base} board={board} run={run} />
           </>

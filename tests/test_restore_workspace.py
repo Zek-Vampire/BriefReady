@@ -48,10 +48,11 @@ class RestoreTests(unittest.TestCase):
                 descriptor = dict(path=f'{table}/{len(entries)+1:06}.jsonl', bytes=len(data), count=len(page), sha256=sha256(data))
                 entries.append(descriptor)
                 pages.append(dict(type='entry', **descriptor, data=base64.urlsafe_b64encode(data).decode().rstrip('=')))
-        manifest = dict(format='briefready.workspace.v1', schemaVersion=16, organizationId='old',
+        manifest = dict(format='briefready.workspace.v1', schemaVersion=getattr(self,'schema',16), organizationId='old',
                         createdAt=NOW, generation=1, entries=entries, entryCount=sum(e['count'] for e in entries),
                         totalBytes=8388609 if oversized else sum(e['bytes'] for e in entries),
                         tableCounts={k:len(v) for k,v in self.rows.items()})
+        if manifest['schemaVersion']==17:manifest['deliveryHistory']='audit-only'
         manifest['manifestSha256'] = sha256(canonical(manifest).encode())
         lines = [dict(type='manifest', manifest=manifest), *(pages[:-1] if missing else pages)]
         (self.root / 'archive').write_text(''.join(canonical(line)+'\n' for line in lines))
@@ -70,6 +71,19 @@ class RestoreTests(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)['organization_id']
+
+    def test_inert_delivery_history(self):
+        self.schema=17
+        self.rows['audit_events']=[dict(id='event',organization_id='old',project='sample',actor=None,
+            action='integration.linked',resource_type='integration',resource_id='historical-link',
+            outcome='success',request_id='request',detail='{"external":"123","provider":"jira"}',at=NOW)]
+        self.archive()
+        self.restore(new_ids=True)
+        detail=json.loads(self.conn.execute("SELECT detail FROM audit_events WHERE action='imported.integration.linked'").fetchone()[0])
+        self.assertEqual(detail['connection_state'],'disconnected')
+        self.assertEqual(detail['external'],'123')
+        for name in ('connections','credentials','oauth','jobs','receipts','links'):
+            self.assertEqual(self.conn.execute('SELECT count(*) FROM delivery_'+name).fetchone()[0],0)
 
     def test_terminal_state_and_collision(self):
         self.archive()

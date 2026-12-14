@@ -47,10 +47,51 @@ def predictions(run, pairs, cases, manifest_hash):
     return dict(schema_version=1,manifest_sha256=manifest_hash,run_metadata=metadata,pairs=records)
 
 
+def grouped_predictions(conn, cases, spec, manifest_hash):
+    """Require an exact partition frozen with the labels, including unsuccessful runs."""
+    by_id = {case['case_id']: case for case in cases}
+    groups = spec.get('run_groups')
+    if not groups or len(by_id) != len(cases) or not all(by_id):
+        raise ValueError('Invalid case IDs or missing frozen run groups.')
+    fields = ('embedding_model', 'classifier_model', 'preprocessing', 'prompt_version')
+    config = spec.get('run_config', {})
+    if not all(config.get(k) for k in fields):
+        raise ValueError('Missing frozen model configuration.')
+    seen, used = set(), set()
+    metadata, records = [], []
+    for group in groups:
+        rid, ids = group['run_id'], group['case_ids']
+        if not rid or rid in used or not isinstance(ids, list) or not 1 <= len(ids) <= 64:
+            raise ValueError('Invalid run group.')
+        if len(set(ids)) != len(ids) or seen.intersection(ids) or set(ids) - by_id.keys():
+            raise ValueError('Duplicate or unknown group case.')
+        seen.update(ids)
+        used.add(rid)
+        run = conn.execute('SELECT * FROM semantic_runs WHERE run_id=?', (rid,)).fetchone()
+        if not run or run['basis_hash'] != group['basis_hash'] or any(run[k] != config[k] for k in fields):
+            raise ValueError('Missing run or mismatched basis or configuration.')
+        pairs = list(conn.execute('SELECT * FROM semantic_pairs WHERE run_id=?', (rid,)))
+        for pair in pairs:
+            if pair['method'] == 'semantic' and pair['model'] and pair['model'] != run['classifier_model']:
+                raise ValueError('Mixed classifier outputs.')
+        result = predictions(run, pairs, [by_id[k] for k in ids], manifest_hash)
+        metadata.append(result['run_metadata'])
+        records.extend(result['pairs'])
+    if seen != set(by_id):
+        raise ValueError('Frozen groups must cover every case.')
+    summary = dict(omitted=sum(x['status']=='omitted' for x in records),
+                   provider_failures=sum(bool(x.get('provider_failure')) for x in records),
+                   failed_runs=sum(x['stage']=='failed' for x in metadata))
+    return dict(schema_version=1, manifest_sha256=manifest_hash, pairs=records,
+                run_metadata=dict(run_id='group-'+manifest_hash, runs=metadata, **summary))
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--persist-to',type=Path,required=True)
-    parser.add_argument('--run-id',required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--run-id')
+    mode.add_argument('--frozen-groups', action='store_true')
     parser.add_argument('--labels',type=Path,required=True)
     parser.add_argument('--manifest',type=Path,required=True)
     parser.add_argument('--out',type=Path,required=True)
@@ -67,11 +108,16 @@ def main():
     conn.row_factory=sqlite3.Row
     try:
         conn.execute('BEGIN')
-        run=conn.execute('SELECT * FROM semantic_runs WHERE run_id=?',(args.run_id,)).fetchone()
-        if not run:
-            raise ValueError('Run unavailable.')
-        pairs=conn.execute('SELECT * FROM semantic_pairs WHERE run_id=? AND project=?',(args.run_id,run['project']))
-        output=predictions(run,pairs,cases,hashlib.sha256(manifest).hexdigest())
+        if args.frozen_groups:
+            output = grouped_predictions(conn, list(cases), spec, hashlib.sha256(manifest).hexdigest())
+        elif 'run_groups' in spec:
+            raise ValueError('Use --frozen-groups for a grouped manifest.')
+        else:
+            run=conn.execute('SELECT * FROM semantic_runs WHERE run_id=?',(args.run_id,)).fetchone()
+            if not run:
+                raise ValueError('Run unavailable.')
+            pairs=conn.execute('SELECT * FROM semantic_pairs WHERE run_id=? AND project=?',(args.run_id,run['project']))
+            output=predictions(run,pairs,cases,hashlib.sha256(manifest).hexdigest())
     finally:
         conn.close()
     with args.out.open('x',encoding='utf-8') as f:

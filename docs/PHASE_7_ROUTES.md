@@ -101,3 +101,19 @@ The last column identifies the record for a successful operation that persists c
 | PUT | `/api/projects/:token/:key` | Project save audit |
 | PUT | `/api/v1/projects/:token/studio/items/:key` | Work or artifact audit, project audit on project save |
 | PUT | `/api/v1/projects/:token/studio/team/members/:uid` | Project membership or invitation audit |
+| GET | `/api/integrations/callback/github` | Same-origin code relay |
+| GET | `/api/integrations/callback/jira` | Same-origin code relay |
+| POST | `/api/integrations/webhooks/github` | Provider signature or disabled |
+| POST | `/api/integrations/webhooks/jira` | Provider signature or disabled |
+| GET | `/api/v1/projects/:token/integrations` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/start` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/finish` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/destinations` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/select` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/disconnect` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/preview` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/publish` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/sync` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/retry` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/reconcile` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/review` | Project access, scoped delivery state and integration audit on changes |
