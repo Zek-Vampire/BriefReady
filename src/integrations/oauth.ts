@@ -42,7 +42,7 @@ export async function oauth(
   const id = await sha256Hex(state),
     scope = { id, project, provider: p, organization_id };
   if (step === 'start') {
-    const verifier = randomToken();
+    const verifier = github?randomToken():{hooks:b.webhooks===true};
     const query = new URLSearchParams({
       client_id: github ? e.GH_CLIENT_ID! : e.JIRA_CLIENT_ID!,
       redirect_uri,
@@ -53,11 +53,11 @@ export async function oauth(
       query.set('code_challenge_method', 'S256');
       query.set(
         'code_challenge',
-        b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))),
+        b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(verifier))))),
       );
     } else {
       query.set('audience', 'api.atlassian.com');
-      query.set('scope', [...jiraScopes, 'offline_access'].join(' '));
+      query.set('scope', [...jiraScopes,...(b.webhooks===true?['manage:jira-webhook']:[]), 'offline_access'].join(' '));
       query.set('prompt', 'consent');
     }
     await atomicMutation(db, manage.sql, manage.values, [
@@ -116,7 +116,7 @@ export async function oauth(
       [
         db
           .prepare('UPDATE delivery_oauth SET sealed=? WHERE digest=?')
-          .bind(await seal(e, scope, 'selection', grantData), id),
+          .bind(await seal(e, scope, 'selection', {...grantData,hooks:!github&&verifier.hooks===true}), id),
       ],
       [guard],
     );
@@ -124,7 +124,7 @@ export async function oauth(
   }
   const credentials = await unseal(e, scope, 'selection', row.sealed);
   const page = await (
-    github ? new Github(e, send, credentials.token) : new Jira(send, credentials.token)
+    github ? new Github(e, send, credentials.token) : new Jira(send, credentials.token,undefined,credentials.hooks)
   ).listDestinations();
   const items = await Promise.all(
     page.items.map(async (d) => ({
@@ -200,9 +200,9 @@ export async function oauth(
         ? [
             db
               .prepare(
-                'INSERT OR REPLACE INTO delivery_credentials(connection_id,sealed,expires) VALUES(?,?,?)',
+                'INSERT OR REPLACE INTO delivery_credentials(connection_id,sealed,expires,webhook_scope) VALUES(?,?,?,?)',
               )
-              .bind(c.id, await seal(e, c, 'jira', credentials), credentials.expires),
+              .bind(c.id, await seal(e, c, 'jira', credentials), credentials.expires,Number(!!credentials.hooks)),
           ]
         : []),
       ...history(e, c, a.userId, 'integration.connected'),

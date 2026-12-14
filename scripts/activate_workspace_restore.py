@@ -46,6 +46,8 @@ def execute(args, authorize=None):
               AND NOT EXISTS(SELECT 1 FROM audit_events WHERE organization_id=o.id AND action='restore.activated')""", (args.organization_id,owner['id'])).fetchone()
         if not organization:
             raise ValueError('Organization is not a staged restore.')
+        if conn.execute("SELECT 1 FROM delivery_connections WHERE organization_id=?", (args.organization_id,)).fetchone():
+            raise ValueError('A staged workspace must not contain live connections.')
         if organization['verified_hash'] != staged_digest(conn,args.organization_id):
             raise ValueError('Staged contents changed or lack verification. Stage a fresh copy.')
         owner_id = owner['id']

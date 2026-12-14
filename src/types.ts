@@ -353,6 +353,7 @@ export interface SourceEvidence {
 import type { Hono } from 'hono';
 
 export interface Env {
+  DELIVERY_AUTOSYNC_ENABLED?:string;
   DELIVERY_KEY?: string;
   DELIVERY_KEY_ID?: string;
   DELIVERY_ORIGIN?: string;

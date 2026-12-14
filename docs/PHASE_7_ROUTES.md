@@ -117,3 +117,6 @@ The last column identifies the record for a successful operation that persists c
 | POST | `/api/v1/projects/:token/integrations/retry` | Project access, scoped delivery state and integration audit on changes |
 | POST | `/api/v1/projects/:token/integrations/reconcile` | Project access, scoped delivery state and integration audit on changes |
 | POST | `/api/v1/projects/:token/integrations/review` | Project access, scoped delivery state and integration audit on changes |
+| POST | `/api/v1/projects/:token/integrations/hook` | Reauthenticated manager, registration lifecycle and audit |
+| POST | `/api/v1/projects/:token/integrations/automation` | Manager password confirmation, read delegation and audit |
+| POST | `/api/v1/projects/:token/integrations/attach` | Verified historical issue attachment by reauthenticated manager |

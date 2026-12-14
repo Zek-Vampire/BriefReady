@@ -225,24 +225,34 @@ export async function publish(e: Env, c: Connection, a: Actor, b: any) {
         sql: 'SELECT 1 WHERE (SELECT count(*) FROM delivery_links WHERE connection_id=?)<500',
         values: [c.id],
       },
-      daily,
+      reservationClear(c,b.requirement),daily,
     ],
   );
 }
-function quota(c: Connection, a: Actor, action: string, n: number) {
+export function quota(c: Connection, a: Actor|null, action: string, n: number) {
   return {
     sql: 'SELECT 1 WHERE (SELECT count(*) FROM delivery_events v JOIN delivery_connections d ON d.id=v.connection_id WHERE v.action=? AND v.at>unixepoch()-86400 HAVING count(*)<? AND total(d.project=?)<? AND total(v.actor=?)<?) IS NOT NULL',
-    values: [action, n * 10, c.project, n, a.userId, n * 2],
+    values: [action, n * 10, c.project, n, a?.userId??null, n * 2],
   };
+}
+export interface ServiceRead {kind:"service"; generation:string}
+export function delegation(c:Connection, generation:string){
+ return {sql:"SELECT 1 FROM delivery_authorized WHERE id=? AND grant_generation=? AND version=? AND project=? AND destination_id=? AND external_site=?",values:[c.id,generation,c.version,c.project,c.destination_id,c.external_site]}
+}
+export function syncOnly(e:Env,c:Connection,principal:Actor|ServiceRead,op:string,send:Transport){
+ return processJob(e,c,principal,op,'sync',send)
 }
 export async function processJob(
   e: Env,
   c: Connection,
-  a: Actor,
+  principal: Actor|ServiceRead,
   op: string,
   kind: 'create' | 'sync' | 'reconcile',
   send: Transport,
 ) {
+  const service='kind' in principal
+  check(!service||kind==='sync','Read-only authorization.',403)
+  const a=service?null:principal,actorId=a?.userId??null
   const db = e.DB;
   check(configured(e, c.provider), 'Provider disabled.', 503);
   const l = await db
@@ -259,13 +269,17 @@ export async function processJob(
   check(sync ? l.external_id : !l.external_id, 'Wrong operation for this link.', 409);
   check(l.job !== 'sending' || abandoned, 'Already processing.', 409);
   check(l.due <= now, 'Wait for provider cooldown.', 429);
-  const guards = [version(c), permission(c.project, a, create ? 'publish' : sync ? 'sync' : 'review')];
+  const guards = [version(c), service?delegation(c,principal.generation):permission(c.project, principal, create ? 'publish' : sync ? 'sync' : 'review')];
+  if(sync){
+   check(l.state==='linked'&&l.kind==='sync'&&l.job!=='cancelled'&&(!service||l.job!=='failed'&&l.attempt<3),'No eligible read.',409)
+   guards.push({sql:"SELECT 1 FROM delivery_links WHERE operation_id=? AND connection_id=? AND project=? AND state='linked' AND external_id=? AND external_key=?",values:[op,c.id,c.project,l.external_id,l.external_key]})
+  }
   const task = JSON.parse(l.snapshot) as ApprovedTask;
   if (create) {
     check(
       l.kind === 'create' &&
         ['queued', 'retryable'].includes(l.job) &&
-        l.actor === a.userId &&
+        a&&l.actor === a.userId &&
         l.session === a.sessionDigest &&
         l.attempt < 3 &&
         now - l.started < 86400,
@@ -293,15 +307,15 @@ export async function processJob(
   const nonce = uid();
   await atomicMutation(
     db,
-    'SELECT 1 FROM delivery_jobs WHERE operation_id=? AND state=? AND lease=? AND attempt=? AND due<=unixepoch()',
-    [op, l.job, l.lease, l.attempt],
+    'SELECT 1 FROM delivery_jobs WHERE operation_id=? AND state=? AND lease=? AND attempt=? AND kind=? AND due<=unixepoch()',
+    [op, l.job, l.lease, l.attempt,l.kind],
     [
       db
         .prepare(
           "UPDATE delivery_jobs SET state='sending',kind=?,nonce=?,attempt=attempt+1,lease=unixepoch()+60,dirty=0 WHERE operation_id=?",
         )
         .bind(kind, nonce, op),
-      ...history(e, c, a.userId, 'integration.sending', l),
+      ...history(e, c, actorId, 'integration.sending', l),
     ],
     [...guards, q],
   );
@@ -314,7 +328,10 @@ export async function processJob(
     // Discovery, minting and metadata calls can outlive a grant. Recheck at the
     // final issue POST boundary too, without holding a database transaction.
     const transport: Transport = async (url, init) => {
-      if (init.method === 'POST' && /\/issues?$/.test(url)) {
+      if(service&&init.method!=='GET'){
+       check(init.method==='POST'&&(url==='https://auth.atlassian.com/oauth/token'||/^https:\/\/api\.github\.com\/app\/installations\/\d+\/access_tokens$/.test(url)),'Read-only operation.',403)
+      }
+      if (service||init.method === 'POST' && /\/issues?$/.test(url)) {
         await atomicMutation(db, lease.sql, lease.values, [], guards);
       }
       return send(url, init);
@@ -322,7 +339,7 @@ export async function processJob(
     const adapter: DeliveryAdapter =
       c.provider === 'github'
         ? new Github(e, transport, undefined, c)
-        : new Jira(transport, await jiraToken(e, c, send), c);
+        : new Jira(transport, await jiraToken(e, c, transport,[...guards,lease]), c);
     let result: ExternalTask;
     if (create) result = await adapter.createTask(task);
     else if (sync) result = await adapter.getTask(l.external_id, l.external_key);
@@ -355,7 +372,7 @@ export async function processJob(
         ...history(
           e,
           c,
-          a.userId,
+          actorId,
           create ? 'integration.linked' : sync ? 'integration.sync' : 'integration.reconcile',
           l,
           result,
@@ -371,7 +388,7 @@ export async function processJob(
     const state = retry ? 'retryable' : sync ? 'failed' : 'uncertain';
     const delay =
       retry || code === 429
-        ? (err instanceof RemoteError ? err.delay : 30) + Math.floor(Math.random() * 10)
+        ? Math.max(err instanceof RemoteError ? err.delay : 30,Math.min(3600,30*2**Math.min(7,l.attempt))) + Math.floor(Math.random() * 10)
         : 0;
     await atomicMutation(
       db,
@@ -400,7 +417,7 @@ export async function processJob(
           l,
         ),
       ],
-      [version(c)],
+      service?guards:[version(c)],
     ).catch(() => {}); // Expired leases remain reconciliation-only for creates.
     if (err instanceof RemoteError) throw err;
     check(
@@ -409,4 +426,37 @@ export async function processJob(
       409,
     );
   }
+}
+
+// Imported mappings never authorize creation. Unattributed history blocks the
+// entire destination until an operator can recover the original identity.
+export function reservationClear(c:Connection,id:string){
+ return {sql:`SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM delivery_restore_intents WHERE project=? AND provider=? AND external_site=? AND destination_id=? AND requirement_id=?)
+ AND NOT EXISTS (SELECT 1 FROM delivery_legacy WHERE project=? AND (provider IS NULL OR provider=?) AND (site IS NULL OR site=?) AND (destination IS NULL OR destination=?))`,
+ values:[c.project,c.provider,c.external_site,c.destination_id,id,c.project,c.provider,c.external_site,c.destination_id]}
+}
+
+export async function attachRestored(e:Env,c:Connection,a:Actor,operation:string,send:Transport){
+ const db=e.DB
+ const match={sql:`SELECT * FROM delivery_restore_intents WHERE organization_id=? AND project=? AND provider=? AND external_site=? AND destination_id=? AND operation_id=?`,values:[c.organization_id,c.project,c.provider,c.external_site,c.destination_id,operation]}
+ const m=await db.prepare(match.sql).bind(...match.values).first<any>()
+ check(m,'Restored mapping unavailable.',404)
+ check(m.state==='unverified'&&m.external_id,'Uncertain or previously attached mapping. Publication remains blocked.',409)
+ const g=permission(c.project,a,'manage')
+ const guards=[version(c),{sql:match.sql+" AND state='unverified' AND external_id=? AND requirement_id=? AND approved_hash=? AND id=?",values:[...match.values,m.external_id,m.requirement_id,m.approved_hash,m.id]}]
+ const q=quota(c,a,'integration.sending',40)
+ await atomicMutation(db,g.sql,g.values,history(e,c,a.userId,'integration.sending',m),[...guards,q])
+ const adapter=c.provider==='github'?new Github(e,send,undefined,c):new Jira(send,await jiraToken(e,c,send,[g,...guards]),c)
+ const matches=await adapter.reconcile(operation)
+ check(matches.length===1&&matches[0].id===m.external_id,'Unique original issue not verified. Publication remains blocked.',409)
+ const result=await adapter.getTask(m.external_id,matches[0].key,operation)
+ check(result.id===m.external_id,'Provider identity changed.',409)
+ await atomicMutation(db,g.sql,g.values,[
+ db.prepare("UPDATE delivery_restore_intents SET state='verified' WHERE id=?").bind(m.id),
+ db.prepare(`INSERT INTO delivery_links(id,project,connection_id,requirement_id,approved_hash,operation_id,snapshot,external_id,external_key,external_url,external_status,external_updated,verified,state,created,updated)
+ VALUES(?,?,?,?,?,?,'{}',?,?,?,?,?,unixepoch(),'linked',unixepoch(),unixepoch())`).bind(uid(),c.project,c.id,m.requirement_id,m.approved_hash,operation,result.id,result.key,result.url,result.status,result.updatedAt),
+ db.prepare("INSERT INTO delivery_jobs(operation_id,digest,kind,state,due,started) VALUES(?,?,'sync','linked',unixepoch()+10,unixepoch())").bind(operation,m.approved_hash),
+ ...history(e,c,a.userId,'integration.attached',m,result)
+ ],guards)
+ return result
 }

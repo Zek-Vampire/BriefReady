@@ -1,3 +1,4 @@
+import {processOneDueSync} from './integrations/scheduler';
 // BriefReady Worker — Cloudflare TypeScript implementation.
 // All routes mirror the original FastAPI backend contracts.
 
@@ -2156,4 +2157,6 @@ registerSourceRoutes(app);
 registerStudioRoutes(app);
 registerBackupRoutes(app);
 
-export default app;
+export default {fetch:app.fetch,async scheduled(controller:ScheduledController,env:Env){
+ await processOneDueSync(env,controller.scheduledTime)
+}};

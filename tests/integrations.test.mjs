@@ -1,3 +1,4 @@
+import {jiraFixture,notifications} from './notification-fixture.mjs';import {resolve} from 'node:path';
 import { browserSource, journey } from './integrations-browser.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,12 +31,19 @@ test('Delivery Worker with local provider transports', { timeout: 90000 }, async
     stdin: {
       resolveDir: process.cwd(),
       contents: `
- import app from './src/index'
+ import app from './src/index';import {enable} from './tests/jira-profile'
  import {measuredDatabase} from './tests/phase7-metrics.mjs'
- export default {async fetch(r,e,ctx){if(new URL(r.url).pathname==='/fixture')return new Response('<main></main><script src="/ui.js"></script>',{headers:{'Content-Type':'text/html'}})
+ export default {async fetch(r,e,ctx){if(new URL(r.url).pathname==='/enable-fixture'){enable();return new Response('ok')}if(new URL(r.url).pathname==='/fixture')return new Response('<main></main><script src="/ui.js"></script>',{headers:{'Content-Type':'text/html'}})
  if(new URL(r.url).pathname==='/ui.js')return new Response(${JSON.stringify(ui)},{headers:{'Content-Type':'application/javascript'}})
- const m={calls:0,statements:0}; const response=await app.fetch(r,{...e,DB:measuredDatabase(e.DB,m)},ctx);const out=new Response(response.body,response);out.headers.set('x-db',JSON.stringify(m));return out}}`,
+ const m={calls:0,statements:0};
+ if(new URL(r.url).pathname==='/fixture-tick'){
+ const started=Date.now(),t=new URL(r.url).searchParams;
+ await app.scheduled({scheduledTime:Number(t.get('time'))},{...e,DB:measuredDatabase(e.DB,m),DELIVERY_AUTOSYNC_ENABLED:t.get('enabled')})
+ return Response.json({...m,elapsed:Date.now()-started})
+ }
+ const response=await app.fetch(r,{...e,DB:measuredDatabase(e.DB,m)},ctx);const out=new Response(response.body,response);out.headers.set('x-db',JSON.stringify(m));return out}}`,
     },
+    plugins:[{name:'signed-profile',setup(build){build.onResolve({filter:/jira-profile$/},()=>({path:resolve('tests/jira-profile.ts')}))}}],
     bundle: true,
     format: 'esm',
     external: ['node:crypto'],
@@ -72,7 +80,9 @@ test('Delivery Worker with local provider transports', { timeout: 90000 }, async
       },
     };
   }
+  const fixture=jiraFixture()
   const remote = async (r) => {
+    if(new URL(r.url).pathname.includes('/webhook'))return fixture.respond(r,mode,hold)
     const u = new URL(r.url),
       path = u.pathname,
       body = r.method === 'POST' ? await r.json() : null;
@@ -120,6 +130,7 @@ test('Delivery Worker with local provider transports', { timeout: 90000 }, async
       return json(issue);
     }
     if (path.endsWith('/issues')) return json(issue ? [issue] : []);
+    if (path.includes('/issues/')&&mode==='syncRate')return new Response('',{status:429,headers:{'Retry-After':'60'}})
     if (path.includes('/issues/')) await hold('lease');
     if (path.includes('/issues/'))
       return mode === 'missing'
@@ -146,7 +157,7 @@ test('Delivery Worker with local provider transports', { timeout: 90000 }, async
       return json([
         {
           id: site,
-          scopes: mode === 'scope' ? [] : ['read:jira-work', 'write:jira-work', 'read:jira-user'],
+          scopes: mode === 'scope' ? [] : ['read:jira-work', 'write:jira-work', 'read:jira-user','manage:jira-webhook'],
           url: 'https://fixture.atlassian.net',
         },
       ]);
@@ -167,12 +178,21 @@ test('Delivery Worker with local provider transports', { timeout: 90000 }, async
         key: 'TEST-2',
         fields: {
           project: { id: '42' },
-          status: { statusCategory: { key: 'indeterminate' } },
+          status: { statusCategory: { key: mode==='jiraDone'?'done':'indeterminate' } },
           updated: new Date(),
         },
       });
     throw Error('Unexpected fixture request ' + path);
   };
+  let requests=0,bytes=0
+  const ticks=[]
+  const tick=async(enabled=true,time=300000)=>{
+   const count=requests,size=bytes
+   const result=await (await mf.dispatchFetch(origin+'/fixture-tick?time='+time+'&enabled='+Number(enabled))).json()
+   const metric={...result,requests:requests-count,bytes:bytes-size}
+   ticks.push(metric)
+   return metric
+  }
   const mf = new Miniflare({
     ...convertV4MiniflareOptions({
       modules: true,
@@ -181,7 +201,7 @@ test('Delivery Worker with local provider transports', { timeout: 90000 }, async
       compatibilityDate: '2026-12-12',
       d1Databases: ['DB'],
       bindings,
-      outboundService: remote,
+      outboundService:async r=>{requests++;const res=await remote(r);bytes+=(await res.clone().arrayBuffer()).byteLength;return res},
     }),
     resourcePersistencePath: dir,
   });
@@ -244,13 +264,14 @@ print(json.dumps(out))`,
       .prepare(s)
       .bind(...v)
       .first();
-  for (const [v, s] of sql) if (v === '0017') await db.prepare(s).run();
+  for (const [v, s] of sql) if (v >= '0017') await db.prepare(s).run();
   assert.equal(await get('PRAGMA foreign_key_check'), null);
   const requirement = p.rows[0].id;
   const post = (path, b, status) => call(root + '/' + path, b, status);
   const connect = async (provider) => {
-    const x = await post('start', { provider, password });
+    const x = await post('start', { provider, password,webhooks:provider==='jira' });
     assert.equal(new URL(x.url).searchParams.get('state'), x.state);
+    if(provider==='jira')assert.match(new URL(x.url).searchParams.get('scope'),/manage:jira-webhook/)
     const auth = { provider, state: x.state, code: 'fixture' };
     await post('finish', { ...auth, state: '1'.repeat(72) }, 409);
     await post('finish', auth);
@@ -339,11 +360,11 @@ print(json.dumps(out))`,
     'raw GitHub signature, dedupe, conflicting delivery, status-only sync and rename',
     async () => {
       const before = await get('SELECT body FROM entities WHERE id=?', requirement);
-      const hook = async (b, signed = true) => {
+      const hook = async (b, signed = true, eventType='issues', delivery='delivery-1') => {
         const body = JSON.stringify(b);
         const h = {
-          'X-GitHub-Delivery': 'delivery-1',
-          'X-GitHub-Event': 'issues',
+          'X-GitHub-Delivery': delivery,
+          'X-GitHub-Event': eventType,
           'X-Hub-Signature-256':
             'sha256=' +
             createHmac('sha256', secret)
@@ -366,15 +387,91 @@ print(json.dumps(out))`,
       };
       assert.equal(await hook(event, false), 401);
       assert.equal(await hook({ ...event, large: 'x'.repeat(262144) }), 413);
-      assert.equal(await hook({ ...event, installation: { id: 18 } }), 404);
+      assert.equal(await hook({ ...event, installation: { id: 18 } }), 200);
+      for(const type of ['ping','other'])assert.equal(await hook({},true,type),200)
+      assert.equal(await hook({},false,'ping'),401)
+      assert.equal(await hook({}),422)
+      assert.equal(await hook({...event,issue:{id:900,number:9}}),200)
+      assert.equal(await hook({...event,action:'assigned'}),200)
+      assert.equal(await hook({...event,action:'added'},true,'installation_repositories'),200)
+      assert.equal((await get('SELECT count(*) n FROM delivery_receipts')).n,0)
+      await run("CREATE TRIGGER fail_hook BEFORE INSERT ON delivery_events WHEN NEW.action='integration.webhook' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+      assert.equal(await hook(event),503)
+      assert.equal((await get('SELECT count(*) n FROM delivery_receipts')).n,0)
+      assert.equal((await call(root)).links[0].job,'linked')
+      await run('DROP TRIGGER fail_hook')
       assert.deepEqual(await Promise.all([hook(event), hook(event)]), [200, 200]);
       assert.equal(await hook(event), 200);
       assert.equal(await hook({ ...event, action: 'edited' }), 409);
       assert.equal((await get('SELECT count(*) n FROM delivery_receipts')).n, 1);
       assert.equal((await call(root)).links[0].job, 'queued');
+      for(const id of ['a','b','c'])await run(`INSERT INTO delivery_connections(id,project,organization_id,provider,external_site,destination_id,installation,label,site_url,issue_type,state,created_by,created,updated) SELECT ?,project,organization_id,provider,external_site,?,'27',label,site_url,issue_type,state,created_by,created,updated FROM delivery_connections WHERE id=?`,id,String(id.charCodeAt(0)),gh.connection)
+      await run("CREATE TRIGGER fail_pause BEFORE UPDATE ON delivery_connections WHEN NEW.id='b' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+      const suspend=()=>hook({installation:{id:27},action:'suspend'},true,'installation','suspend')
+      assert.equal(await hook({installation:{id:27},action:'removed',repositories_removed:[{id:99}]},true,'installation_repositories','remove'),200)
+      assert.equal(await suspend(),503)
+      assert.equal((await get("SELECT count(*) n FROM delivery_connections WHERE state='paused'")).n,2)
+      await run('DROP TRIGGER fail_pause')
+      assert.equal(await suspend(),200)
+      assert.equal((await get("SELECT count(*) n FROM delivery_connections WHERE state='paused'")).n,3)
       closed = true;
       repo = 'org/renamed';
       await run('UPDATE delivery_jobs SET due=0');
+      const auto=enabled=>post('automation',{...gh,enabled,password})
+      await run("DELETE FROM auth_rate_limits WHERE scope_key LIKE 'delivery:%'")
+      await auto(true)
+      assert.equal((await tick(false)).calls,0)
+      const scheduled=await Promise.all([tick(),tick()])
+      assert.equal(Math.max(...scheduled.map(x=>x.requests)),3)
+      const state=()=>get('SELECT * FROM delivery_jobs WHERE operation_id=?',gh.operation)
+      assert.equal((await state()).state,'linked')
+      assert.equal((await get("SELECT actor FROM delivery_events WHERE action='integration.sync'")).actor,null)
+      assert.equal((await get('SELECT external_status FROM delivery_links WHERE operation_id=?',gh.operation)).external_status,'done')
+      assert.equal((await tick()).requests,0)
+      const queue=()=>run("UPDATE delivery_jobs SET state='queued',due=0 WHERE operation_id=?",gh.operation)
+      await queue()
+      const reading=block('lease'),flight=tick()
+      await reading.started
+      await post('sync',gh,409)
+      assert.equal(await hook({...event,action:'edited'},true,'issues','second'),200)
+      reading.release()
+      await flight
+      assert.equal((await state()).state,'queued')
+      await queue()
+      await run("UPDATE organizations SET archived_at='2026-01-01' WHERE id=?",p.organization_id)
+      assert.equal((await tick()).requests,0)
+      await run("UPDATE organizations SET archived_at=NULL WHERE id=?",p.organization_id)
+      assert.equal((await tick()).requests,0)
+      for(const [change,restore] of [
+        ["UPDATE members SET role='Viewer'","UPDATE members SET role='Owner'"],
+        ["UPDATE users SET security_version=security_version+1","UPDATE users SET security_version=security_version-1"]]){
+        await auto(true)
+        await queue()
+        const pending=block('lease'),task=tick()
+        await pending.started
+        await run(change)
+        pending.release()
+        await task
+        assert.equal((await state()).state,'sending')
+        await run(restore)
+        assert.equal((await tick()).requests,0)
+      }
+      await auto(true)
+      await run("UPDATE delivery_jobs SET lease=0,attempt=0")
+      assert.equal((await tick()).requests,3)
+      await queue()
+      mode='syncRate'
+      for(let n=1;n<=3;n++){
+        await run('UPDATE delivery_jobs SET due=0')
+        await tick()
+        assert.equal((await state()).state,n===3?'failed':'retryable')
+        assert.ok((await state()).due>=Math.floor(Date.now()/1000)+58)
+      }
+      mode=''
+      assert.equal((await tick()).requests,0)
+      await auto(false)
+      assert.equal(creates,1)
+      await run("UPDATE delivery_jobs SET due=0")
       const result = await post('sync', gh);
       assert.equal(result.status, 'done');
       assert.match(result.url, /renamed/);
@@ -478,6 +575,28 @@ print(json.dumps(out))`,
     }
   });
   await run("DELETE FROM auth_rate_limits WHERE scope_key LIKE 'delivery:%'");
+  await mf.dispatchFetch(origin+'/enable-fixture');
+  await t.test('restored destination blocks a stale publish and requires unique authenticated attachment',async()=>{
+    await run("DELETE FROM auth_rate_limits WHERE scope_key LIKE 'delivery:%'")
+    const prior=issue,initial=creates
+    const req={...gh,requirement:'historical'}
+    await run("INSERT INTO entities VALUES(?,'rows','historical',?)",p.token,JSON.stringify({id:'historical',title:'Archived',answer:'New wording',lifecycle:'Confirmed'}))
+    const preview=await post('preview',req)
+    const operation='d'.repeat(32)
+    await run("INSERT INTO delivery_restore_intents VALUES('historical',?,?,'github','github.com','52','historical',?,?,'888','123','open',1,'prior','unverified')",p.organization_id,p.token,'f'.repeat(64),operation)
+    await post('preview',req,409)
+    const command={...gh,operation,password}
+    await post('attach',command,409)
+    issue={...prior,number:123,id:888,body:'<!-- briefready-operation:'+operation+' -->'}
+    const attempts=await Promise.all([post('attach',command,0),post('attach',command,0),post('publish',{...req,...preview,password,confirm:true},0)])
+    assert.deepEqual(attempts.sort(),[200,409,409])
+    const linked=await get('SELECT * FROM delivery_links WHERE operation_id=?',operation)
+    assert.equal(linked.external_id,'888')
+    assert.equal(linked.approved_hash,'f'.repeat(64))
+    assert.equal(creates,initial)
+    assert.equal((await get("SELECT state FROM delivery_restore_intents WHERE operation_id=?",operation)).state,'verified')
+    issue=prior
+  })
   const jira = await connect('jira');
   await t.test('Jira ADF, immutable ID, rotated credentials, cooldown and access loss', async () => {
     const b = { ...jira, ...(await post('preview', jira)), password, confirm: true };
@@ -485,6 +604,17 @@ print(json.dumps(out))`,
     assert.equal(r.status, 'in_progress');
     assert.equal(r.key, 'TEST-2');
     assert.deepEqual(jiraIssue, b.payload);
+    const hooks=await notifications({mf,origin,site,run,get,jira,post,password,fixture,mode:v=>mode=v})
+    await run("DELETE FROM auth_rate_limits WHERE scope_key LIKE 'delivery:%'")
+    await post('automation',{...jira,password,enabled:true})
+    await run('UPDATE delivery_jobs SET due=0')
+    await run('UPDATE delivery_hooks SET expires=unixepoch()+60')
+    mode='jiraDone'
+    await tick(true,3600000)
+    assert.ok((await get("SELECT expires FROM delivery_hooks")).expires>Date.now()/1000+86400)
+    await tick()
+    assert.equal((await get("SELECT external_status FROM delivery_links WHERE operation_id=?",b.operation)).external_status,'done')
+    mode=''
     const stored = await get('SELECT sealed FROM delivery_credentials');
     assert.doesNotMatch(stored.sealed, /private-/);
     await run('UPDATE delivery_credentials SET expires=0');
@@ -539,6 +669,11 @@ print(json.dumps(out))`,
     }
     assert.ok(!cursor);
     assert.match(archive, /integration.linked/);
+    const intents=archive.trim().split('\n').map(x=>JSON.parse(x)).filter(x=>x.table==='delivery_restore_intents').map(x=>x.row)
+    assert.ok(intents.some(x=>x.external_id==='888'&&x.operation_id==='d'.repeat(32)))
+    assert.ok(intents.some(x=>x.state==='uncertain'))
+    assert.ok(intents.every(x=>!('external_url' in x||'session' in x||'snapshot' in x)))
+
     assert.doesNotMatch(
       archive,
       /private-refresh|private-installation|private-token|delivery_credentials|delivery_jobs|delivery_oauth|delivery_links/,
@@ -567,6 +702,7 @@ print(json.dumps(out))`,
       );
     },
   );
+  t.diagnostic('Scheduled fixture '+JSON.stringify(ticks))
   assert.ok(samples.every((x) => x.calls <= 50));
   t.diagnostic(
     JSON.stringify({

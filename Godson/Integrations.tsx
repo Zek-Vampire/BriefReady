@@ -9,6 +9,20 @@ type Connection = {
   state: string;
   version: number;
   issue_type: string;
+  autosync: number;
+  legacy_block: number;
+  webhook_scope: number | null;
+  hook_state: string | null;
+  hook_expires: number | null;
+};
+type Restored = {
+  connection_id: string | null;
+  operation_id: string;
+  requirement_id: string;
+  provider: Provider;
+  destination_id: string;
+  external_key: string | null;
+  state: string;
 };
 type Link = {
   connection_id: string;
@@ -27,6 +41,9 @@ type Panel = {
   scopes: Record<Provider, string>;
   permissions: { manage: boolean; publish: boolean; sync: boolean };
   connections: Connection[];
+  restored: Restored[];
+  scheduler: boolean;
+  jiraHooks: boolean;
   links: Link[];
   next: string | null;
   events: {
@@ -166,6 +183,13 @@ export function Integrations({ p }: { p: Project }) {
       {error && <p role="alert">{error}</p>}
       <p role="status">{busy ? "Working…" : notice}</p>
       {data && (
+        <p>
+          {data.scheduler
+            ? "Automatic read-only sync is enabled for this deployment."
+            : "Automatic sync is off. Use Sync status for manual updates."}
+        </p>
+      )}
+      {data && (
         <fieldset disabled={busy}>
           {!data.permissions.manage && (
             <p>
@@ -246,8 +270,137 @@ export function Integrations({ p }: { p: Project }) {
                   Disconnect
                 </button>
               )}
+              {d.state === "active" && (
+                <p>
+                  Automatic status sync: {d.autosync ? "on" : "off"}. It reads
+                  the issue status only and never creates an issue.{" "}
+                  <button
+                    type="button"
+                    disabled={!password || !data.permissions.manage}
+                    onClick={() =>
+                      run("automation", d, { password, enabled: !d.autosync })
+                    }
+                  >
+                    {d.autosync ? "Disable auto-sync" : "Enable auto-sync"}
+                  </button>
+                </p>
+              )}
+              {d.state === "active" && d.provider === "jira" && (
+                <div>
+                  {!data.jiraHooks ? (
+                    <p>
+                      Jira notifications are unavailable. Use Sync status as the
+                      manual fallback.
+                    </p>
+                  ) : !d.webhook_scope ? (
+                    <p>
+                      Reconnect Jira and allow webhook management before enabling
+                      notifications.
+                    </p>
+                  ) : (
+                    <>
+                      <p>
+                        Jira webhook: {d.hook_state || "not registered"}
+                        {d.hook_expires
+                          ? " · expires " +
+                            new Date(d.hook_expires * 1000).toLocaleString()
+                          : ""}
+                      </p>
+                      {d.hook_state === "active" ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={!password || !data.permissions.manage}
+                            onClick={() =>
+                              run("hook", d, { password, action: "renew" })
+                            }
+                          >
+                            Renew webhook
+                          </button>{" "}
+                          <button
+                            type="button"
+                            disabled={!password || !data.permissions.manage}
+                            onClick={() =>
+                              run("hook", d, { password, action: "disable" })
+                            }
+                          >
+                            Disable webhook
+                          </button>
+                        </>
+                      ) : d.hook_state && d.hook_state !== "disabled" ? (
+                        <>
+                          <p>
+                            Remove the old registration before enabling another.
+                          </p>
+                          <button
+                            type="button"
+                            disabled={!password || !data.permissions.manage}
+                            onClick={() =>
+                              run("hook", d, { password, action: "disable" })
+                            }
+                          >
+                            Disable webhook
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!password || !data.permissions.manage}
+                          onClick={() =>
+                            run("hook", d, { password, action: "enable" })
+                          }
+                        >
+                          Enable webhook
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              {d.legacy_block ? (
+                <p>
+                  Restored delivery history exists for this destination.
+                  Publication stays blocked until the original issue is verified
+                  below.
+                </p>
+              ) : null}
             </div>
           ))}
+          {data.restored.length > 0 && (
+            <section>
+              <h4>Restored mappings</h4>
+              <p>
+                Restored history does not authorize publication. Verify the
+                original issue before republishing.
+              </p>
+              {data.restored.map((r) => (
+                <p key={r.operation_id}>
+                  {r.provider} · {r.requirement_id} ·{" "}
+                  {r.external_key || "no issue"} · {r.state}{" "}
+                  {r.connection_id &&
+                    r.state === "unverified" &&
+                    r.external_key && (
+                      <button
+                        type="button"
+                        disabled={!password || !data.permissions.manage}
+                        onClick={() => {
+                          const d = data.connections.find(
+                            (x) => x.id === r.connection_id,
+                          );
+                          if (d)
+                            run("attach", d, {
+                              password,
+                              operation: r.operation_id,
+                            });
+                        }}
+                      >
+                        Verify original issue
+                      </button>
+                    )}
+                </p>
+              ))}
+            </section>
+          )}
           {data.permissions.publish && data.connections.length > 0 && (
             <>
               <label>
@@ -376,6 +529,17 @@ export function Integrations({ p }: { p: Project }) {
                     ? new Date(l.verified * 1000).toLocaleString()
                     : "never"}
                 </p>
+                {["queued", "sending"].includes(l.job) && (
+                  <p>Status read pending.</p>
+                )}
+                {["retryable", "failed"].includes(l.job) && (
+                  <p>
+                    {data.scheduler && l.due
+                      ? "Next automatic read " +
+                        new Date(l.due * 1000).toLocaleString()
+                      : "Automatic sync is off. Use Sync status."}
+                  </p>
+                )}
                 {l.drift && (
                   <p>
                     Approval changed. Review the original link before acting.{" "}

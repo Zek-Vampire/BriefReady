@@ -130,9 +130,10 @@ export class Github implements DeliveryAdapter {
     const s = await this.session();
     return s.parse(await s.call('', githubBody(t)));
   }
-  async getTask(id: string, key: string) {
+  async getTask(id: string, key: string,operation?:string) {
     const s = await this.session(),
-      r = s.parse(await s.call('/' + numeric(key)));
+      raw=await s.call('/'+numeric(key)),r=s.parse(raw);
+    if(operation)check(raw.performed_via_github_app?.client_id===this.env.GH_CLIENT_ID&&raw.body?.endsWith('<!-- briefready-operation:'+operation+' -->'),'Operation mismatch.',409)
     check(r.id === id);
     return r;
   }

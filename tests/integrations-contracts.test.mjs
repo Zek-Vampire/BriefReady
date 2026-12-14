@@ -61,7 +61,7 @@ test('isolated Jira registration, inventory, renewal and removal transports', as
       assert.equal(b.url, 'https://local.example/api/integrations/webhooks/jira');
       return Response.json({ webhookRegistrationResult: [{ createdWebhookId: 71 }] });
     }
-    if (method === 'GET') return Response.json({ isLast: true, values: [{ id: 71, expirationDate }] });
+    if (method === 'GET') return Response.json({ isLast: true, values: [{ id: 71, expirationDate,url:"https://local.example/api/integrations/webhooks/jira",jqlFilter:"project = 42",events:["jira:issue_updated","jira:issue_deleted"] }] });
     assert.deepEqual(JSON.parse(body).webhookIds, [71]);
     return method === 'PUT' ? Response.json({ expirationDate }) : new Response(null, { status: 204 });
   };

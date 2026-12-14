@@ -1,6 +1,6 @@
 # Phase 8 local progress
 
-Baseline 07f1290, schema 16. The Worker uses atomicMutation with authorizationGuard, auditStatement and the existing project middleware. The browser uses Strict cookies. OAuth requires a same-origin continuation to retain that protection. No live operations authorized.
+Baseline 386b735, schema 17, updated locally to schema 18. The Worker uses atomicMutation with authorizationGuard, auditStatement and the existing project middleware. The browser uses Strict cookies. OAuth requires a same-origin continuation to retain that protection. No live operations authorized.
 
 ## Local ledger
 
@@ -8,6 +8,11 @@ Baseline 07f1290, schema 16. The Worker uses atomicMutation with authorizationGu
 - Stages 4–5 implemented GitHub App and Jira Cloud 3LO adapters. GitHub uses verified notifications and authenticated reads. Jira uses manual reads. Dynamic webhook REST operations are isolated pending verification of the Jira bearer profile.
 - Stages 6–8 added preview-bound publication, durable jobs, reconciliation, audit, Workbench controls and disconnected recovery history. No automatic create retries, cron, remote restore or new paid service.
 - Stages 9–10 ran the [acceptance matrix](PHASE_8_ACCEPTANCE_MATRIX.md) locally and prepared the [operator runbook](PHASE_8_OPERATOR_RUNBOOK.md). See [delivery behavior and budgets](PHASE_8_INTEGRATIONS.md). Live and deployed gates remain blocked.
+- Stage A replaced the notification intake. A signed ping, an unsupported event, an unrelated issue action and an unmapped installation now return 2xx with no domain change. The shared receipt helper asserts connection version, active workspace, exact mapping, identity stability and receipt quota in one transaction.
+- Stage B added the Jira registration lifecycle on POST `/integrations/hook` and the receiver on POST `/api/integrations/webhooks/jira`. Both fail closed: `jiraProfile()` returns no verifier, so they answer 503 in production. The fixture harness supplies a signed verifier and covers registration, inventory matching, renewal, removal, uncertainty, caps, duplicate deliveries and replay.
+- Stage C added the revocable read-sync grant, the shared claim and read routine and the optional scheduled handler behind `DELIVERY_AUTOSYNC_ENABLED`. A tick handles one due read or one renewal. Manual and automatic reads share the lease and the 40/400 daily limits.
+- Stage D added schema 18 restore intents, the publish block, verified attachment and the Python importer keys. Archives keep the original operation ID and no runtime secret. Schema 16 and 17 archives stay importable.
+- Stage E updated the Delivery panel with auto-sync, Jira webhook state and expiry, restored mappings, pending and failed read states and the manual fallback. Both Wrangler files document the optional five-minute trigger as an inactive comment.
 - The protected SQLite digest before and after was 7e2cb7b7b61d2db9420b3850fc64d764e6ff29b7d8c5f787f34539cb385572b9.
 
 ## Offline evaluation

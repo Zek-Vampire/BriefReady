@@ -52,6 +52,7 @@ class RestoreTests(unittest.TestCase):
                         createdAt=NOW, generation=1, entries=entries, entryCount=sum(e['count'] for e in entries),
                         totalBytes=8388609 if oversized else sum(e['bytes'] for e in entries),
                         tableCounts={k:len(v) for k,v in self.rows.items()})
+        if manifest['schemaVersion']==18:manifest['deliveryHistory']='disconnected-mappings'
         if manifest['schemaVersion']==17:manifest['deliveryHistory']='audit-only'
         manifest['manifestSha256'] = sha256(canonical(manifest).encode())
         lines = [dict(type='manifest', manifest=manifest), *(pages[:-1] if missing else pages)]
@@ -71,6 +72,44 @@ class RestoreTests(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)['organization_id']
+
+    def delivery_records(self):
+        self.schema=18
+        self.rows['entities']=[dict(project='sample',kind='rows',id=x,body=json.dumps({'id':x})) for x in ('one','two')]
+        self.rows['delivery_restore_intents']=[dict(id=x,organization_id='old',project='sample',provider='github',
+            external_site='github.com',destination_id='52',requirement_id=x,approved_hash='e'*64,
+            operation_id=op*32,external_id='45' if i==0 else None,external_key='3' if i==0 else None,
+            external_status='open' if i==0 else None,verified=99 if i==0 else None,provenance='sample',
+            state='unverified' if i==0 else 'uncertain') for i,(x,op) in enumerate([('one','a'),('two','b')])]
+
+    def test_disconnected_mappings(self):
+        self.delivery_records()
+        self.archive()
+        org=self.restore(new_ids=True)
+        self.activate(org)
+        rows=self.conn.execute('SELECT r.operation_id,r.state,r.project FROM delivery_restore_intents r JOIN entities e ON e.project=r.project AND e.id=r.requirement_id ORDER BY r.operation_id').fetchall()
+        self.assertEqual([(op,state) for op,state,_ in rows],[('a'*32,'unverified'),('b'*32,'uncertain')])
+        self.assertNotEqual(rows[0][2],'sample')
+        for name in ('credentials','connections','jobs','grants','hooks','receipts'):
+            self.assertEqual(self.conn.execute('SELECT count(*) FROM delivery_'+name).fetchone()[0],0)
+        self.assertEqual(self.conn.execute('PRAGMA foreign_key_check').fetchall(),[])
+
+    def test_invalid_delivery_mapping(self):
+        for field,value,error in [('requirement_id','foreign','Foreign delivery'),('project','foreign','Foreign project'),
+             ('operation_id','oops','Invalid delivery identity'),('external_id','http://bad','Invalid external'),
+             ('state','verified','Invalid delivery state'),('external_site','foreign','Invalid delivery provider')]:
+            self.delivery_records()
+            self.rows['delivery_restore_intents'][0][field]=value
+            self.archive()
+            self.restore(error)
+
+    def test_delivery_staging_seal(self):
+        self.delivery_records()
+        self.archive()
+        org=self.restore(new_ids=True)
+        self.conn.execute("UPDATE delivery_restore_intents SET external_id='78' WHERE external_id='45'")
+        self.conn.execute("UPDATE organizations SET generation=generation-1 WHERE id=?",(org,))
+        self.activate(org,'changed')
 
     def test_inert_delivery_history(self):
         self.schema=17

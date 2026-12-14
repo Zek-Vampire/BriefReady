@@ -3,6 +3,9 @@ import { nowIso, uid } from './crypto';
 const integrationFields = ['provider','destination','site','connection','operation','requirement','hash','external','previous','status','service'] as const;
 
 export type AuditAction =
+  | 'integration.hook_change'
+  | 'integration.delegation'
+  | 'integration.attached'
   | 'integration.connected' | 'integration.disconnected' | 'integration.intent' | 'integration.linked' | 'integration.sync' | 'integration.review' | 'integration.webhook' | 'integration.rejected' | 'integration.reconcile' | 'integration.paused' | 'integration.sending' | 'integration.uncertain' | 'integration.failed' | 'integration.retryable'
   | 'work.created' | 'work.updated' | 'work.compared'
   | 'project.created' | 'project.updated'
@@ -20,6 +23,9 @@ type AuditResource = { type: string; id: string | null };
 type AuditContext = { organizationId: string; projectId?: string | null; actorId: string | null };
 
 const detailAllowlist: Record<AuditAction, readonly string[]> = {
+  'integration.hook_change': integrationFields,
+  'integration.delegation': integrationFields,
+  'integration.attached': integrationFields,
   'integration.connected': integrationFields,
   'integration.disconnected': integrationFields,
   'integration.intent': integrationFields,

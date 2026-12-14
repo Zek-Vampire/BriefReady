@@ -104,7 +104,7 @@ export async function journey(base, dir, approve, closeIssue) {
 window.press=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(t))?.click()
 window.pass=()=>{const e=document.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Local-Only-Password!');e.dispatchEvent(new Event('input',{bubbles:true}))}
 window.has=t=>document.body.innerText.includes(t)`,
-      "has('Connect GitHub')",
+      "has('Connect GitHub') && has('Automatic sync is off')",
     );
     const click = async (t, condition, password = true) => {
       if (password) {
@@ -123,6 +123,8 @@ window.has=t=>document.body.innerText.includes(t)`,
     await click('Reconcile', "!!document.querySelector('a') && has('open')", false);
     await closeIssue();
     await click('Sync status', "has('done')", false);
+    await click('Enable auto-sync', "has('Automatic status sync: on')");
+    await click('Disable auto-sync', "has('Automatic status sync: off')");
     await click('Disconnect', "has('disconnected')");
     await step('display(true)', "has('Connect GitHub') && !has('org/') && !document.querySelector('a')");
   } finally {

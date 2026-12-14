@@ -46,6 +46,7 @@ TABLES = {
     'semantic_runs': ('run_id','project','revision','basis_hash','statements','stage','embedding_cursor','candidate_cursor','candidate_count','classified_count','omitted_count','warnings','error','created','updated','embedding_model','preprocessing','classifier_model','prompt_version','candidate_queue','evidence_generation'),
     'semantic_pairs': ('run_id','project','pair_id','left_id','right_id','reasons','similarity','relation','confidence','explanation','method','model','prompt_version','status','review_note','created','updated'),
     'semantic_pair_reviews': ('id','project','run_id','pair_id','actor','action','note','at'),
+    'delivery_restore_intents': ('id', 'organization_id', 'project', 'provider', 'external_site', 'destination_id', 'requirement_id', 'approved_hash', 'operation_id', 'external_id', 'external_key', 'external_status', 'verified', 'provenance', 'state'),
     'audit_events': ('id','organization_id','project','actor','action','resource_type','resource_id','outcome','request_id','detail','at'),
 }
 
@@ -58,13 +59,13 @@ PRIMARY_KEYS = {
     'work_items': ('id',), 'work_versions': ('item','version'), 'activity': ('id',), 'notices': ('id',),
     'project_repairs': ('project','repair_key','version'), 'analysis_runs': ('id',), 'findings': ('id',),
     'semantic_runs': ('run_id',), 'semantic_pairs': ('run_id','pair_id'),
-    'semantic_pair_reviews': ('id',), 'audit_events': ('id',),
+    'semantic_pair_reviews': ('id',), 'delivery_restore_intents': ('id',), 'audit_events': ('id',),
 }
 
 INSERT_ORDER = [
     'projects','members','entities','events','snapshots','sources','source_versions','source_extractions','source_segments','source_events',
     'document_store','document_chunks','work_items','work_versions','activity','notices','project_repairs','analysis_runs','findings',
-    'semantic_runs','semantic_pairs','semantic_pair_reviews','audit_events',
+    'semantic_runs','semantic_pairs','semantic_pair_reviews','delivery_restore_intents','audit_events',
 ]
 
 IDENTITY_KEYS = {'user_id','actor_id','owner_id','assignee_id','reviewer_id','created_by','invited_user_id','member_id','owner_user_id','created_by_user_id','replacement_owner'}
@@ -122,6 +123,9 @@ def load_archive(path: Path):
         raise ValueError('The first JSONL record must be the manifest.')
     manifest=envelope['manifest']
     required={'format','schemaVersion','organizationId','generation','createdAt','entries','totalBytes','entryCount','tableCounts','manifestSha256'}
+    if manifest.get('schemaVersion')==18:
+        if manifest.get('deliveryHistory')!='disconnected-mappings':raise ValueError('Unsupported archive delivery history.')
+        required.add('deliveryHistory')
     if manifest.get('schemaVersion')==17:
         if manifest.get('deliveryHistory')!='audit-only':raise ValueError('Unsupported archive delivery history.')
         required.add('deliveryHistory')
@@ -132,7 +136,7 @@ def load_archive(path: Path):
     if not isinstance(manifest['createdAt'],str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z',manifest['createdAt']):
         raise ValueError('Invalid snapshot timestamp.')
     digest=manifest.pop('manifestSha256',None)
-    if manifest.get('format')!='briefready.workspace.v1' or manifest.get('schemaVersion') not in (16,17):
+    if manifest.get('format')!='briefready.workspace.v1' or manifest.get('schemaVersion') not in (16,17,18):
         raise ValueError('Unsupported archive format or schema version.')
     if not isinstance(digest,str) or sha256(canonical(manifest).encode('utf-8'))!=digest:
         raise ValueError('Manifest checksum verification failed.')
@@ -202,6 +206,8 @@ def load_archive(path: Path):
         if type(table_counts.get(name,0)) is not int or table_counts.get(name,0)!=len(rows):raise ValueError(f"Manifest table count mismatch for {name}.")
         keys=[tuple(row.get(column) for column in PRIMARY_KEYS[name]) for row in rows]
         if len(keys)!=len(set(keys)):raise ValueError(f"Archive contains duplicate primary keys in {name}.")
+    if manifest['schemaVersion']<18 and grouped['delivery_restore_intents']:
+        raise ValueError('Delivery mappings require schema 18.')
     return manifest,grouped
 
 def normalize_document_chunks(rows):
@@ -243,6 +249,33 @@ def validate_relations(rows, old_org):
         scoped(table)
     if any(row['organization_id']!=old_org for row in rows['organization_members']):raise ValueError('Foreign organization membership reference.')
     if any(row['organization_id']!=old_org or (row['project'] is not None and row['project'] not in project_ids) for row in rows['workspace_restore_identity_intents']):raise ValueError('Foreign membership-intent reference.')
+    scoped('delivery_restore_intents')
+    requirements={(r['project'],r['id']) for r in rows['entities'] if r['kind']=='rows'}
+    reserved, operations, external = set(), set(), set()
+    for m in rows['delivery_restore_intents']:
+        target=(m['provider'],m['external_site'],m['destination_id'])
+        def valid(field, pattern):
+            return isinstance(m[field],str) and re.fullmatch(pattern,m[field])
+        if m['organization_id']!=old_org or (m['project'],m['requirement_id']) not in requirements:
+            raise ValueError('Foreign delivery requirement or workspace.')
+        github=m['provider']=='github'
+        if not (github and m['external_site']=='github.com' or m['provider']=='jira' and valid('external_site',r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')):
+            raise ValueError('Invalid delivery provider or site.')
+        if not (valid('destination_id',r'[1-9][0-9]{0,18}') and valid('operation_id',r'[a-f0-9]{32}') and valid('approved_hash',r'[a-f0-9]{64}') and valid('provenance',r'[A-Za-z0-9_-]{1,128}')):
+            raise ValueError('Invalid delivery identity.')
+        if m['state'] not in ('unverified','uncertain','blocked') or m['external_status'] not in (None,'open','in_progress','done','unknown','deleted'):
+            raise ValueError('Invalid delivery state.')
+        if m['verified'] is not None and (type(m['verified']) is not int or m['verified']<0):
+            raise ValueError('Invalid delivery timestamp.')
+        if m['external_id'] is not None or m['external_key'] is not None or m['state']=='unverified':
+            if not valid('external_id',r'[1-9][0-9]{0,18}') or not valid('external_key',r'[1-9][0-9]{0,18}' if github else r'[A-Z][A-Z0-9_]{0,64}-[0-9]{1,19}'):
+                raise ValueError('Invalid external identity.')
+            if (target,m['external_id']) in external:raise ValueError('Duplicate external issue.')
+            external.add((target,m['external_id']))
+        reservation=(m['project'],target,m['requirement_id'])
+        if reservation in reserved or m['operation_id'] in operations:raise ValueError('Duplicate delivery intent.')
+        reserved.add(reservation)
+        operations.add(m['operation_id'])
     def check_parent(child, field, parent, primary='id', optional=False):
         allowed={(row['project'],row[primary]) for row in rows[parent]}
         for row in rows[child]:
@@ -495,7 +528,7 @@ def execute(args, authorize=None):
     conn.execute('PRAGMA foreign_keys=ON')
     try:
         migrations={row[0] for row in conn.execute('SELECT name FROM d1_migrations').fetchall()}
-        if '0016_restore_identity_intents.sql' not in migrations:raise ValueError('Target D1 must have migrations through 0016.')
+        if '0018_delivery_automation.sql' not in migrations:raise ValueError('Target D1 must have migrations through 0018.')
         owner=conn.execute('SELECT id,handle FROM users WHERE handle=? COLLATE NOCASE',(args.owner_handle,)).fetchone()
         if not owner:raise ValueError('Destination owner handle does not exist in the local D1.')
         handles={row['handle'].lower():row['id'] for row in conn.execute('SELECT id,handle FROM users').fetchall()}
@@ -504,6 +537,10 @@ def execute(args, authorize=None):
         if len(set(mapping.values()))!=len(mapping):raise ValueError('Distinct historical identities cannot map to the same destination account.')
         owner_id=owner['id'];new_org=f"restore_{uuid.uuid4().hex}"
         rewrite_links(rows,old_org,new_org,args.new_ids)
+        # Requirement IDs are logical keys inside the newly mapped project.
+        for intent in rows['delivery_restore_intents']:
+            intent['id']=uuid.uuid4().hex
+            intent['organization_id']=new_org
         project_ids={row['token'] for row in rows['projects']}
         if any(conn.execute('SELECT 1 FROM projects WHERE token=?',(token,)).fetchone() for token in project_ids):raise ValueError('A project ID already exists in the destination; restore requires collision-free project identities.')
         mapped_users=set(mapping.values())|{owner_id}

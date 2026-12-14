@@ -1,3 +1,4 @@
+import {atomicMutation,MutationPrecondition} from '../mutations'
 import {
   api,
   check,
@@ -32,7 +33,7 @@ export async function grant(e: Env, send: Transport, fields: object) {
   );
   return { token: r.access_token, refresh: r.refresh_token, expires: nowUnix() + r.expires_in };
 }
-export async function jiraToken(e: Env, c: Connection, send: Transport) {
+export async function jiraToken(e: Env, c: Connection, send: Transport, guards:MutationPrecondition[]=[]) {
   const row = await e.DB.prepare('SELECT * FROM delivery_credentials WHERE connection_id=?')
     .bind(c.id)
     .first<any>();
@@ -43,20 +44,16 @@ export async function jiraToken(e: Env, c: Connection, send: Transport) {
     if (row.lease <= nowUnix()) throw new RemoteError(401);
     throw new RemoteError(429);
   }
-  const acquired = await e.DB.prepare(
-    'UPDATE delivery_credentials SET lease=unixepoch()+30 WHERE connection_id=? AND sealed=? AND lease=0',
-  )
-    .bind(c.id, row.sealed)
-    .run();
-  if (!acquired.meta.changes) throw new RemoteError(429);
+  const connection={sql:"SELECT 1 FROM delivery_connections WHERE id=? AND state='active' AND version=?",values:[c.id,c.version]}
+  try{
+    await atomicMutation(e.DB,'SELECT 1 FROM delivery_credentials WHERE connection_id=? AND sealed=? AND lease=0',[c.id,row.sealed],
+    [e.DB.prepare('UPDATE delivery_credentials SET lease=unixepoch()+60 WHERE connection_id=?').bind(c.id)],[connection,...guards])
+  }catch{throw new RemoteError(429)}
   try {
     const next = await grant(e, send, { grant_type: 'refresh_token', refresh_token: secrets.refresh });
-    const saved = await e.DB.prepare(
-      'UPDATE delivery_credentials SET sealed=?,expires=?,lease=0 WHERE connection_id=? AND sealed=? AND lease>unixepoch()',
-    )
-      .bind(await seal(e, c, 'jira', next), next.expires, c.id, row.sealed)
-      .run();
-    if (!saved.meta.changes) throw Error();
+    await atomicMutation(e.DB,'SELECT 1 FROM delivery_credentials WHERE connection_id=? AND sealed=? AND lease>unixepoch()',[c.id,row.sealed],
+    [e.DB.prepare('UPDATE delivery_credentials SET sealed=?,expires=?,lease=0 WHERE connection_id=?')
+      .bind(await seal(e,c,'jira',next),next.expires,c.id)],[connection,...guards])
     return next.token;
   } catch {
     throw new RemoteError(401);
@@ -83,6 +80,7 @@ export class Jira implements DeliveryAdapter {
     private send: Transport,
     private token: string,
     private d?: Destination,
+    private hooks=false,
   ) {}
   private call(path: string, data?: object, site = this.d?.external_site) {
     check(site && /^[0-9a-f-]{36}$/i.test(site));
@@ -103,7 +101,7 @@ export class Jira implements DeliveryAdapter {
     const items: Destination[] = [];
     for (const s of sites.slice(0, 3)) {
       if (
-        !jiraScopes.every((k) => s.scopes?.includes(k)) ||
+        (this.hooks&&!s.scopes?.includes("manage:jira-webhook"))||!jiraScopes.every((k) => s.scopes?.includes(k)) ||
         !/^https:\/\/[a-z0-9-]+\.atlassian\.net$/.test(s.url)
       )
         continue;
@@ -187,8 +185,10 @@ export class Jira implements DeliveryAdapter {
       throw new RemoteError();
     }
   }
-  async getTask(id: string) {
-    const r = this.parse(await this.call('/issue/' + numeric(id) + '?fields=project,status,updated'));
+  async getTask(id: string,_key?:string,operation?:string) {
+    const raw=await this.call('/issue/'+numeric(id)+'?fields=project,status,updated'+(operation?'&properties=briefready.operation':''))
+    if(operation)check(raw.properties?.['briefready.operation']?.id===operation,'Operation mismatch.',409)
+    const r=this.parse(raw)
     check(r.id === id);
     return r;
   }
@@ -219,6 +219,7 @@ export class JiraWebhookAdmin {
     private token: string,
     private destination: Destination,
     private env: Env,
+ private routing?:string,
   ) {}
   private request(method: string, body?: object, suffix = '') {
     const site = this.destination.external_site;
@@ -231,15 +232,24 @@ export class JiraWebhookAdmin {
       method,
     );
   }
+  get callback(){return this.env.DELIVERY_ORIGIN+'/api/integrations/webhooks/jira'+(this.routing?'?route='+this.routing:'')}
+  get filter(){return 'project = '+numeric(this.destination.destination_id)}
   async list() {
     const response = await this.request('GET', undefined, '?maxResults=50');
     check(Array.isArray(response.values) && response.isLast, 'Webhook inventory incomplete.', 409);
-    return response.values.map((v: any) => ({ id: numeric(v.id), expires: Date.parse(v.expirationDate) }));
+    check(response.values.length<=50&&(!('total' in response)||response.total===response.values.length),'Incomplete inventory.',409)
+    return response.values.map((v:any)=>({id:numeric(v.id),expires:Date.parse(v.expirationDate),url:v.url,
+    exact:v.url===this.callback&&v.jqlFilter===this.filter&&Array.isArray(v.events)&&[...v.events].sort().join(',')==='jira:issue_deleted,jira:issue_updated'}))
   }
-  async register() {
+  async match(id?:string|null){
+    const rows=(await this.list()).filter((x:any)=>x.url===this.callback)
+    check(rows.length===1&&rows[0].exact&&(!id||rows[0].id===id)&&Number.isFinite(rows[0].expires),'Webhook inventory mismatch.',409)
+    return rows[0]
+  }
+  async register(created?:(id:string)=>void) {
     check(/^https:\/\/[a-z0-9.-]+$/.test(this.env.DELIVERY_ORIGIN || ''));
     const r = await this.request('POST', {
-      url: this.env.DELIVERY_ORIGIN + '/api/integrations/webhooks/jira',
+      url: this.callback,
       webhooks: [
         {
           jqlFilter: 'project = ' + numeric(this.destination.destination_id),
@@ -248,7 +258,7 @@ export class JiraWebhookAdmin {
       ],
     });
     const id = numeric(r.webhookRegistrationResult?.[0]?.createdWebhookId);
-    const item = (await this.list()).find((x: { id: string }) => x.id === id);
+    created?.(id);const item=await this.match(id);
     check(item?.expires > Date.now(), 'Webhook verification failed.', 409);
     return item;
   }
